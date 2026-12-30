@@ -340,12 +340,12 @@ int main(int argc, char** argv) {
   if (argc >= 1 && strcmp(argv[0], "--hd2d-dev") == 0) SDL_setenv("HD2D_DEV", "1", 1);
   Hd2dSettings_Load();
   AssetStatus assets = ZeldaReadAssets(false);
+  if (argc >= 1 && strcmp(argv[0], "--prepare") == 0)
+    return Hd2dFirstStart_Silent(argc - 1, argv + 1, assets == kAssetsReady);
   if (assets == kAssetsInvalid) {
     fprintf(stderr, "zelda3_assets.dat is unreadable, damaged or incompatible. Move it to a backup name, then start the game to rebuild it from your own USA ROM.\n");
     return 1;
   }
-  if (argc >= 1 && strcmp(argv[0], "--prepare") == 0)
-    return Hd2dFirstStart_Silent(argc - 1, argv + 1, assets == kAssetsReady);
   if (assets == kAssetsMissing) {
     assets = ZeldaReadLegacyAssetPatch();
     if (assets == kAssetsInvalid)

@@ -26,6 +26,8 @@ void ByteArray_AppendByte(ByteArray *arr, uint8 v);
 
 uint8 *ReadWholeFile(const char *name, size_t *length);
 uint8 *ReadWholeFileBounded(const char *name, size_t max_size, size_t *length);
+FILE *OpenRegularFileForRead(const char *name);
+bool ArchiveFile(const char *prefix, const char *filename, FILE *source);
 bool AtomicWriteFile(const char *name, bool (*write_file)(FILE *, void *), void *context);
 bool WriteFileContents(FILE *to, void *source_file);
 

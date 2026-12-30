@@ -58,16 +58,20 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
     return false;
   }
 
-  int major = 0, minor = 0;
-  if (SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, &major) != 0 ||
-      SDL_GL_GetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, &minor) != 0 ||
-      major < 3 || (!g_opengl_es && major == 3 && minor < 3)) {
+  if (ogl_LoadFunctions() == ogl_LOAD_FAILED || !glGetIntegerv) {
+    fprintf(stderr, "Could not load OpenGL context functions.\n");
+    goto CONTEXT_FAIL;
+  }
+  GLint major = 0, minor = 0;
+  glGetIntegerv(GL_MAJOR_VERSION, &major);
+  glGetIntegerv(GL_MINOR_VERSION, &minor);
+  if (major < 3 || (!g_opengl_es && major == 3 && minor < 3)) {
     fprintf(stderr, "This renderer requires %s. Select SDL or SDL-Software in zelda3.ini.\n",
             g_opengl_es ? "OpenGL ES 3.0" : "OpenGL 3.3");
     goto CONTEXT_FAIL;
   }
-  if (ogl_LoadFunctions() == ogl_LOAD_FAILED || !glGenVertexArrays || !glBindFramebuffer ||
-      !glCreateProgram || !glCreateShader || !glTexSubImage2D || !glDrawArrays) {
+  if (!glGenVertexArrays || !glBindFramebuffer || !glCreateProgram || !glCreateShader ||
+      !glTexSubImage2D || !glDrawArrays) {
     fprintf(stderr, "Could not load required OpenGL functions.\n");
     goto CONTEXT_FAIL;
   }

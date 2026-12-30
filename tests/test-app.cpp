@@ -3,9 +3,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <SDL.h>
 #include <csignal>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 extern "C" {
@@ -165,17 +167,41 @@ static void GL_APIENTRY FailShaderCompile(GLuint shader) {
   native_compile(shader);
 }
 
+static bool report_requested_version;
+extern "C" int SDLCALL __real_SDL_GL_GetAttribute(SDL_GLattr attr, int *value);
+extern "C" int SDLCALL __wrap_SDL_GL_GetAttribute(SDL_GLattr attr, int *value) {
+  // Simulate SDL reporting the original request despite a lower context.
+  if (report_requested_version &&
+      (attr == SDL_GL_CONTEXT_MAJOR_VERSION || attr == SDL_GL_CONTEXT_MINOR_VERSION)) {
+    *value = 3;
+    return 0;
+  }
+  return __real_SDL_GL_GetAttribute(attr, value);
+}
+
 static void TestGraphics(const char *mode, const char *shader_path) {
   Require(SDL_Init(SDL_INIT_VIDEO) == 0, SDL_GetError());
   RendererFuncs funcs{};
-  const bool unsupported = std::strcmp(mode, "unsupported") == 0;
+  const bool lower_version = std::strcmp(mode, "lower-version") == 0;
+  const bool unsupported = lower_version || std::strcmp(mode, "unsupported") == 0;
   const bool custom = std::strcmp(mode, "shader") == 0 || std::strcmp(mode, "effect") == 0;
   g_config.shader = custom ? shader_path : nullptr;
   OpenGLRenderer_Create(&funcs, false);
+  if (lower_version) {
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, 0);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+  }
   auto *window = SDL_CreateWindow("Synthetic test", 0, 0, 200, 200,
                                    SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
   Require(window != nullptr, SDL_GetError());
+  if (lower_version) {
+    SDL_GLContext probe = SDL_GL_CreateContext(window);
+    Require(probe != nullptr, "software driver can create the lower-version context");
+    SDL_GL_DeleteContext(probe);
+  }
+  report_requested_version = lower_version;
   const bool initialized = funcs.Initialize(window);
+  report_requested_version = false;
   if (unsupported) {
     Require(!initialized && !SDL_GL_GetCurrentContext(), "unsupported context gives controlled failure");
   } else {
@@ -282,6 +308,9 @@ static void TestAssetTable() {
   FILE *fp = std::fopen("zelda3_assets.dat", "wb");
   Require(fp && fwrite(file.data(), 1, file.size(), fp) == file.size() && std::fclose(fp) == 0,
           "write synthetic asset envelope");
+  fp = std::fopen("synthetic-good-assets.dat", "wb");
+  Require(fp && fwrite(file.data(), 1, file.size(), fp) == file.size() && std::fclose(fp) == 0,
+          "save synthetic fixture for the launcher");
   Require(ZeldaReadAssets(true) == kAssetsReady, "publish valid synthetic assets");
   auto *before = g_asset_ptrs[0];
   Require(truncate("zelda3_assets.dat", file.size() - 1) == 0, "truncate fixture");
@@ -333,13 +362,6 @@ static void TestPersistence() {
   SaveLoadSlot(kSaveLoad_Load, 7);
   Require(g_ram[0x1234] == 42, "existing-format snapshot round trip");
 
-  g_zenv.sram[0] = 17;
-  ZeldaWriteSram();
-  g_zenv.sram[0] = 23;
-  ZeldaWriteSram();
-  Require(ReadBytes("saves/sram.bak")[0] == 17 && ReadBytes("saves/sram.dat")[0] == 23,
-          "SRAM backup contains the previous file");
-
   struct rlimit old_limit{};
   Require(getrlimit(RLIMIT_FSIZE, &old_limit) == 0, "read file size limit");
   struct rlimit limit{16, old_limit.rlim_max};
@@ -355,11 +377,108 @@ static void TestPersistence() {
   Require(truncate(slot, 12) == 0, "make a truncated snapshot");
   SaveLoadSlot(kSaveLoad_Load, 7);
   Require(g_ram[0x1234] == 99, "invalid snapshot does not overwrite current RAM");
-  Require(truncate("saves/sram.dat", 1) == 0, "make a truncated SRAM file");
-  g_zenv.sram[0] = 77;
-  ZeldaReadSram();
-  Require(g_zenv.sram[0] == 77, "invalid SRAM does not overwrite live data");
   std::puts("PASS snapshot round trip, transactional reads and failed writes");
+}
+static void WriteBytes(const char *path, const std::vector<uint8> &bytes) {
+  FILE *file = std::fopen(path, "wb");
+  Require(file && (bytes.empty() || fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size()) &&
+          fclose(file) == 0,
+          path);
+}
+
+static unsigned FileMode(const char *path) {
+  struct stat info{};
+  Require(lstat(path, &info) == 0, path);
+  return info.st_mode & 0777;
+}
+
+static void TestSram() {
+  ZeldaInitialize();
+  constexpr size_t kSize = 8192;
+  const char *save = "saves/sram.dat", *backup = "saves/sram.bak";
+  std::vector<uint8> complete(kSize, 17), updated(kSize, 23);
+  mode_t previous_mask = umask(0027);
+  std::memcpy(g_zenv.sram, complete.data(), kSize);
+  ZeldaWriteSram();
+  Require(ReadBytes(save) == complete && FileMode(save) == 0640, "new SRAM honors umask");
+  Require(chmod(save, 0660) == 0, "set ordinary existing SRAM permissions");
+  std::memset(g_zenv.sram, 0, kSize);
+  ZeldaReadSram();
+  Require(std::memcmp(g_zenv.sram, complete.data(), kSize) == 0, "legacy valid SRAM loads in full");
+  std::memcpy(g_zenv.sram, updated.data(), kSize);
+  ZeldaWriteSram();
+  Require(ReadBytes(backup) == complete && ReadBytes(save) == updated && FileMode(save) == 0660,
+          "valid SRAM backs up and retains the existing mode across replacement");
+  umask(previous_mask);
+
+  const size_t unusual_sizes[] = {0, 100, kSize + 1, 32768};
+  std::vector<std::vector<uint8>> expected_recovery;
+  for (size_t bytes : unusual_sizes) {
+    std::vector<uint8> unusual(bytes, 41);
+    WriteBytes(save, unusual);
+    std::memset(g_zenv.sram, 77, kSize);
+    ZeldaReadSram();
+    const std::vector<uint8> expected_read(kSize, bytes >= kSize ? 41 : 77);
+    Require(std::memcmp(g_zenv.sram, expected_read.data(), kSize) == 0,
+            "short SRAM is rejected and oversized SRAM loads the supported prefix");
+    std::memcpy(g_zenv.sram, updated.data(), kSize);
+    ZeldaWriteSram();
+    Require(ReadBytes(save) == updated && ReadBytes(backup) == complete,
+            "unusual SRAM is replaced without overwriting the valid backup");
+    expected_recovery.push_back(unusual);
+  }
+
+  // A short old file can be archived within the limit, but the new 8 KiB write fails.
+  const std::vector<uint8> prior(4, 54);
+  WriteBytes(save, prior);
+  struct rlimit old_limit{};
+  Require(getrlimit(RLIMIT_FSIZE, &old_limit) == 0, "read file size limit");
+  struct rlimit limit{16, old_limit.rlim_max};
+  auto previous_handler = signal(SIGXFSZ, SIG_IGN);
+  Require(previous_handler != SIG_ERR && setrlimit(RLIMIT_FSIZE, &limit) == 0, "inject SRAM write failure");
+  ZeldaWriteSram();
+  Require(setrlimit(RLIMIT_FSIZE, &old_limit) == 0, "restore file size limit");
+  signal(SIGXFSZ, previous_handler);
+  Require(ReadBytes(save) == prior && ReadBytes(backup) == complete,
+          "failed SRAM publication leaves both canonical and good backup files intact");
+  expected_recovery.push_back(prior);
+
+  std::vector<std::vector<uint8>> recovered;
+  for (const auto &entry : std::filesystem::directory_iterator("saves")) {
+    const auto name = entry.path().filename().string();
+    if (name.rfind("sram-recovery.", 0) == 0)
+      recovered.push_back(ReadBytes((entry.path() / "sram.dat").c_str()));
+    Require(name.find(".tmp.") == std::string::npos, "failed SRAM write cleans staging");
+  }
+  std::sort(recovered.begin(), recovered.end());
+  std::sort(expected_recovery.begin(), expected_recovery.end());
+  Require(recovered == expected_recovery, "each complete unusual file has a distinct recovery copy");
+
+  Require(unlink(save) == 0 && symlink("sram.bak", save) == 0, "create final-component SRAM symlink");
+  std::memcpy(g_zenv.sram, updated.data(), kSize);
+  ZeldaReadSram();
+  ZeldaWriteSram();
+  Require(std::memcmp(g_zenv.sram, updated.data(), kSize) == 0 && std::filesystem::is_symlink(save) &&
+          ReadBytes(backup) == complete, "SRAM symlink and target are left alone");
+  std::puts("PASS SRAM compatibility, unusual backups, permissions and failed writes");
+}
+
+static bool WriteOneByte(FILE *file, void *) {
+  return fputc('x', file) == 'x';
+}
+
+static void TestAtomicPermissions() {
+  const char *path = "target", *link = "link";
+  mode_t previous_mask = umask(0027);
+  Require(AtomicWriteFile(path, WriteOneByte, nullptr) && FileMode(path) == 0640, "new native file honors umask");
+  Require(chmod(path, 0664) == 0, "set native target permissions");
+  Require(AtomicWriteFile(path, WriteOneByte, nullptr) && FileMode(path) == 0664, "native replacement keeps mode");
+  umask(previous_mask);
+  Require(symlink(path, link) == 0, "create native destination symlink");
+  Require(!AtomicWriteFile(link, WriteOneByte, nullptr) && std::filesystem::is_symlink(link),
+          "native replacement refuses a symlink");
+  Require(ReadBytes(path) == std::vector<uint8>{'x'} && FileMode(path) == 0664, "native link target unchanged");
+  std::puts("PASS native atomic replacement permissions and symlink policy");
 }
 #endif
 
@@ -376,6 +495,10 @@ int main(int argc, char **argv) {
     TestNative();
   else if (std::strcmp(argv[1], "persistence") == 0)
     TestPersistence();
+  else if (std::strcmp(argv[1], "sram") == 0)
+    TestSram();
+  else if (std::strcmp(argv[1], "atomic-permissions") == 0)
+    TestAtomicPermissions();
   #endif
   else
     TestGraphics(argv[1], argc > 2 ? argv[2] : nullptr);

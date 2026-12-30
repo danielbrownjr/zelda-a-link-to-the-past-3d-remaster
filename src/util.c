@@ -3,11 +3,11 @@
 #include <string.h>
 #include <stdarg.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h>
-#include <fcntl.h>
-#include <sys/stat.h>
 #else
 #include <unistd.h>
 #endif
@@ -328,53 +328,193 @@ FAIL:
   return NULL;
 }
 
-bool AtomicWriteFile(const char *name, bool (*write_file)(FILE *file, void *context), void *context) {
-  char *temporary = malloc(strlen(name) + 48);
-  if (!temporary) {
-    fprintf(stderr, "Could not stage %s: out of memory.\n", name);
-    return false;
+FILE *OpenRegularFileForRead(const char *name) {
+#ifdef _WIN32
+  HANDLE handle = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  if (handle == INVALID_HANDLE_VALUE) {
+    DWORD error = GetLastError();
+    errno = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? ENOENT : EIO;
+    return NULL;
   }
+  BY_HANDLE_FILE_INFORMATION info;
+  if (GetFileType(handle) != FILE_TYPE_DISK || !GetFileInformationByHandle(handle, &info) ||
+      (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+    CloseHandle(handle);
+    errno = EINVAL;
+    return NULL;
+  }
+  int fd = _open_osfhandle((intptr_t)handle, _O_RDONLY | _O_BINARY);
+  if (fd < 0) {
+    CloseHandle(handle);
+    return NULL;
+  }
+#else
+  int fd = open(name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) return NULL;
+  struct stat info;
+  if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+    close(fd);
+    errno = EINVAL;
+    return NULL;
+  }
+#endif
+  FILE *file = fdopen(fd, "rb");
+  if (!file) {
+    int error = errno;
+#ifdef _WIN32
+    _close(fd);
+#else
+    close(fd);
+#endif
+    errno = error;
+  }
+  return file;
+}
+
+static bool MakeTemporaryDirectory(char *directory, size_t size, const char *prefix) {
 #ifdef _WIN32
   static LONG next_file;
-  sprintf(temporary, "%s.tmp.%lu.%lu.%ld", name, (unsigned long)GetCurrentProcessId(),
-          (unsigned long)GetTickCount(), (long)InterlockedIncrement(&next_file));
-  int fd = _open(temporary, _O_CREAT | _O_EXCL | _O_BINARY | _O_WRONLY, _S_IREAD | _S_IWRITE);
+  snprintf(directory, size, "%s.%lu.%lu.%ld", prefix, (unsigned long)GetCurrentProcessId(),
+           (unsigned long)GetTickCount(), (long)InterlockedIncrement(&next_file));
+  if (CreateDirectoryA(directory, NULL)) return true;
+  errno = EIO;
+  return false;
 #else
-  sprintf(temporary, "%s.tmp.XXXXXX", name);
-  int fd = mkstemp(temporary);
+  snprintf(directory, size, "%s.XXXXXX", prefix);
+  return mkdtemp(directory) != NULL;
 #endif
-  if (fd < 0) {
+}
+
+static void RemoveTemporaryDirectory(const char *directory) {
+#ifdef _WIN32
+  RemoveDirectoryA(directory);
+#else
+  rmdir(directory);
+#endif
+}
+
+// Stage beside the destination in a private directory. Publication never opens a
+// destination symlink for writing, and an existing symlink is rejected.
+bool AtomicWriteFile(const char *name, bool (*write_file)(FILE *, void *), void *context) {
+  bool exists = false;
+#ifdef _WIN32
+  {
+    DWORD attrs = GetFileAttributesA(name);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+      DWORD error = GetLastError();
+      if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
+        fprintf(stderr, "Could not inspect %s (Windows error %lu).\n", name, (unsigned long)error);
+        return false;
+      }
+    } else if (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) {
+      fprintf(stderr, "Refusing to replace non-regular file %s.\n", name);
+      return false;
+    } else {
+      exists = true;
+    }
+  }
+#else
+  struct stat info;
+  {
+    if (lstat(name, &info) == 0) {
+      if (!S_ISREG(info.st_mode)) {
+        fprintf(stderr, "Refusing to replace non-regular file %s.\n", name);
+        return false;
+      }
+      exists = true;
+    } else if (errno != ENOENT) {
+      fprintf(stderr, "Could not inspect %s: %s\n", name, strerror(errno));
+      return false;
+    }
+  }
+#endif
+
+  size_t size = strlen(name) + 64;
+  char *directory = malloc(size), *temporary = malloc(size);
+  if (!directory || !temporary) {
+    fprintf(stderr, "Could not stage %s: out of memory.\n", name);
+    free(directory);
+    free(temporary);
+    return false;
+  }
+  snprintf(temporary, size, "%s.tmp", name);
+  if (!MakeTemporaryDirectory(directory, size, temporary)) {
     fprintf(stderr, "Could not stage %s: %s\n", name, strerror(errno));
+    free(directory);
     free(temporary);
     return false;
   }
 
-  FILE *file = fdopen(fd, "wb");
+  snprintf(temporary, size, "%s/data", directory);
+#ifdef _WIN32
+  int fd = _open(temporary, _O_CREAT | _O_EXCL | _O_BINARY | _O_WRONLY, _S_IREAD | _S_IWRITE);
+#else
+  int fd = open(temporary, O_CREAT | O_EXCL | O_WRONLY, exists ? 0600 : 0666);
+#endif
+  FILE *file = fd < 0 ? NULL : fdopen(fd, "wb");
   bool ok = file && write_file(file, context) && !ferror(file) && fflush(file) == 0;
 #ifdef _WIN32
   if (ok) ok = _commit(fd) == 0;
 #else
+  if (ok && exists) ok = fchmod(fd, info.st_mode & 0777) == 0;
   if (ok) ok = fsync(fd) == 0;
 #endif
   if (file) {
     if (fclose(file) != 0) ok = false;
-  } else {
+  } else if (fd >= 0) {
 #ifdef _WIN32
     _close(fd);
 #else
     close(fd);
 #endif
   }
+
 #ifdef _WIN32
-  if (ok) ok = MoveFileExA(temporary, name, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+  if (ok && exists) {
+    char *previous = malloc(size);
+    ok = previous != NULL;
+    if (previous) {
+      snprintf(previous, size, "%s/previous", directory);
+      // ReplaceFile preserves the existing DACL. Keep its backup if recovery fails.
+      ok = ReplaceFileA(name, temporary, previous, 0, NULL, NULL) != 0;
+      if (ok) {
+        if (!DeleteFileA(previous))
+          fprintf(stderr, "Previous file retained at %s.\n", previous);
+      } else if (GetFileAttributesA(previous) != INVALID_FILE_ATTRIBUTES &&
+                 !MoveFileExA(previous, name, MOVEFILE_WRITE_THROUGH)) {
+        fprintf(stderr, "Previous file retained at %s after replacement failed.\n", previous);
+      }
+      free(previous);
+    }
+  } else if (ok) {
+    ok = MoveFileExA(temporary, name, MOVEFILE_WRITE_THROUGH) != 0;
+  }
 #else
   if (ok) ok = rename(temporary, name) == 0;
 #endif
-  if (!ok) {
-    fprintf(stderr, "Could not complete write of %s; previous file preserved.\n", name);
-    remove(temporary);
-  }
+  remove(temporary);
+  RemoveTemporaryDirectory(directory);
+  free(directory);
   free(temporary);
+  if (!ok) fprintf(stderr, "Could not complete write of %s.\n", name);
+  return ok;
+}
+
+bool ArchiveFile(const char *prefix, const char *filename, FILE *source) {
+  size_t size = strlen(prefix) + strlen(filename) + 64;
+  char *directory = malloc(size), *path = malloc(size);
+  bool ok = directory && path && MakeTemporaryDirectory(directory, size, prefix);
+  if (ok) {
+    snprintf(path, size, "%s/%s", directory, filename);
+    ok = AtomicWriteFile(path, WriteFileContents, source);
+    if (ok)
+      fprintf(stderr, "Previous file retained at %s.\n", path);
+    else
+      RemoveTemporaryDirectory(directory);
+  }
+  free(directory);
+  free(path);
   return ok;
 }
 

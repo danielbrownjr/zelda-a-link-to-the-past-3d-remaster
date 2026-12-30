@@ -2,6 +2,7 @@
 # With a ROM in another language it makes zelda3_language_<code>.dat instead, the texts of the game.
 # Called by the game at its first start. Nothing leaves this computer.
 import hashlib, os, shutil, subprocess, sys, tempfile
+import ctypes  # Include the Windows asset publisher dependency in the frozen tool.
 
 def is_usa(rom):
     with open(rom, 'rb') as f:
@@ -54,7 +55,8 @@ def main():
             if is_usa(rom):
                 run(work, rom)
                 os.chdir(os.path.dirname(target))
-                os.replace(os.path.join(work, 'zelda3_assets.dat'), target)
+                from util import replace_staged_file
+                replace_staged_file(os.path.join(work, 'zelda3_assets.dat'), target)
             else:
                 run_language(work, rom, os.path.dirname(target))
                 os.chdir(os.path.dirname(target))

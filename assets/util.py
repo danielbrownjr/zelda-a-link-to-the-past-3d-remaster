@@ -2,6 +2,7 @@ import array
 import sys
 import hashlib
 import os
+import stat
 import tempfile
 from functools import lru_cache
 
@@ -9,19 +10,69 @@ def cache(user_function):
   'Simple lightweight unbounded cache.  Sometimes called "memoize".'
   return lru_cache(maxsize=None)(user_function)
 
+def _replace_windows_file(staged, path):
+  import ctypes
+  from ctypes import wintypes
+
+  replace = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
+  replace.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                      wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID)
+  replace.restype = wintypes.BOOL
+  recovery = tempfile.mkdtemp(prefix=".asset-backup-", dir=os.path.dirname(path))
+  previous = os.path.join(recovery, "previous")
+  try:
+    if not replace(path, staged, previous, 0, None, None):
+      error = ctypes.WinError(ctypes.get_last_error())
+      if os.path.lexists(previous):
+        try:
+          os.rename(previous, path)
+        except OSError:
+          raise OSError(f"Replacement failed. The previous file is at {previous}") from error
+      raise error
+    try:
+      os.unlink(previous)
+    except OSError:
+      print(f"Previous file retained at {previous}", file=sys.stderr)
+  finally:
+    if not os.path.lexists(previous):
+      os.rmdir(recovery)
+
+
+def replace_staged_file(staged, path):
+  """Publish a file from a private same-volume staging directory."""
+  path = os.path.abspath(path)
+  try:
+    current = os.lstat(path)
+  except FileNotFoundError:
+    current = None
+  if current is not None:
+    if not stat.S_ISREG(current.st_mode) or (
+        getattr(current, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+      raise OSError(f"Refusing to replace non-regular file {path}")
+    if os.name == "nt":
+      # Preserve the destination DACL and keep a recovery copy through replacement.
+      _replace_windows_file(staged, path)
+      return
+    fd = os.open(staged, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+      os.fchmod(fd, current.st_mode & 0o777)
+    finally:
+      os.close(fd)
+  if os.name == "nt":
+    os.rename(staged, path)  # Windows rename refuses to replace an existing entry.
+  else:
+    os.replace(staged, path)
+
+
 def write_file_atomically(path, data):
   directory = os.path.dirname(os.path.abspath(path))
-  output = tempfile.NamedTemporaryFile(dir=directory, delete=False)
-  tmp = output.name
-  try:
-    with output:
+  with tempfile.TemporaryDirectory(prefix=".asset-stage-", dir=directory) as work:
+    staged = os.path.join(work, "data")
+    with open(staged, "xb") as output:
       output.write(data)
       output.flush()
       os.fsync(output.fileno())
-    os.replace(tmp, path)
-  finally:
-    if os.path.exists(tmp):
-      os.unlink(tmp)
+    replace_staged_file(staged, path)
 
 
 # Both are common SNES rom extensions. For Zelda3 (NA), they are equivalent files.

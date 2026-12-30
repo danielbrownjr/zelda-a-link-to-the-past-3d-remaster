@@ -925,38 +925,51 @@ void PatchCommand(char c) {
 }
 
 
+enum { kSramFileSize = 8192 };
+
 void ZeldaReadSram() {
-  FILE *f = fopen("saves/sram.dat", "rb");
-  if (f) {
-    uint8 data[8192];
-    const bool read_ok = fread(data, 1, sizeof(data), f) == sizeof(data);
-    if (fclose(f) == 0 && read_ok) {
-      memcpy(g_zenv.sram, data, sizeof(data));
-      EmuSynchronizeWholeState();
-    } else {
-      fprintf(stderr, "Error reading saves/sram.dat; current SRAM was kept.\n");
-    }
+  FILE *f = OpenRegularFileForRead("saves/sram.dat");
+  if (!f) {
+    if (errno != ENOENT)
+      fprintf(stderr, "Error opening saves/sram.dat; current SRAM was kept.\n");
+    return;
+  }
+  uint8 data[kSramFileSize];
+  const bool read_ok = fread(data, 1, sizeof(data), f) == sizeof(data);
+  if (fclose(f) == 0 && read_ok) {
+    memcpy(g_zenv.sram, data, sizeof(data));
+    EmuSynchronizeWholeState();
+  } else {
+    fprintf(stderr, "Error reading saves/sram.dat; current SRAM was kept.\n");
   }
 }
 
 static bool WriteSramContents(FILE *file, void *data) {
-  return fwrite(data, 1, 8192, file) == 8192;
+  return fwrite(data, 1, kSramFileSize, file) == kSramFileSize;
+}
+
+static bool BackUpSram(FILE *from) {
+  uint8 previous[kSramFileSize];
+  const size_t length = fread(previous, 1, sizeof(previous), from);
+  if (length == sizeof(previous) && fgetc(from) == EOF && !ferror(from))
+    return AtomicWriteFile("saves/sram.bak", WriteSramContents, previous);
+  if (ferror(from)) return false;
+
+  // Keep the entire unusual file, including any padding, away from the normal backup.
+  return fseek(from, 0, SEEK_SET) == 0 &&
+         ArchiveFile("saves/sram-recovery", "sram.dat", from);
 }
 
 void ZeldaWriteSram() {
-  // Retain the previous complete SRAM without moving the canonical file out of the way.
-  FILE *from = fopen("saves/sram.dat", "rb");
+  FILE *from = OpenRegularFileForRead("saves/sram.dat");
   if (from) {
-    uint8 previous[8192];
-    const bool complete = fread(previous, 1, sizeof(previous), from) == sizeof(previous) &&
-                          fgetc(from) == EOF && !ferror(from);
-    if (fclose(from) != 0 || !complete) {
-      fprintf(stderr, "Existing saves/sram.dat is damaged or unreadable. Move it to a backup name before saving.\n");
+    bool backed_up = BackUpSram(from);
+    if (fclose(from) != 0 || !backed_up) {
+      fprintf(stderr, "Unable to back up saves/sram.dat; new SRAM was not saved.\n");
       return;
     }
-    if (!AtomicWriteFile("saves/sram.bak", WriteSramContents, previous)) return;
   } else if (errno != ENOENT) {
-    fprintf(stderr, "Unable to read saves/sram.dat before saving.\n");
+    fprintf(stderr, "Unable to open saves/sram.dat; new SRAM was not saved.\n");
     return;
   }
   AtomicWriteFile("saves/sram.dat", WriteSramContents, g_zenv.sram);
