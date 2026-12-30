@@ -892,11 +892,11 @@ int Hd2dDev_Main(int argc, char **argv) {
         for (int x = 0; x <= size - 256; x += 128) {
           BG2HOFS_copy2 = (area & 7) * 512 + x, BG2VOFS_copy2 = (area >> 3 & 7) * 512 + y;
           Sprite_ReloadAll_Overworld();
-          Hd2dFar_SetView(NULL);
+          Hd2dScene_SetView(NULL);
           int before = Hd2dScene_Capture()->num_parts, live = 0;
           for (int k = 0; k < 16; k++) live += sprite_state[k] != 0;
           Hd2dRect r = { BG2HOFS_copy2 - 110, BG2VOFS_copy2 - 90, BG2HOFS_copy2 + 366, BG2VOFS_copy2 + 240 };
-          Hd2dFar_SetView(&r);
+          Hd2dScene_SetView(&r);
           memcpy(ram, g_ram, sizeof(ram)), memcpy(vram, g_zenv.vram, sizeof(vram)), memcpy(sram, g_zenv.sram, sizeof(sram));
           uint64 t = SDL_GetPerformanceCounter();
           int parts = Hd2dScene_Capture()->num_parts;
@@ -923,10 +923,10 @@ int Hd2dDev_Main(int argc, char **argv) {
       for (int y = 0; y <= 288; y += 96)
         for (int x = 0; x <= 256; x += 128) {
           BG2HOFS_copy2 = x0 + x, BG2VOFS_copy2 = y0 + y;
-          Hd2dFar_SetView(NULL);
+          Hd2dScene_SetView(NULL);
           int before = Hd2dScene_Capture()->num_parts;
           Hd2dRect r = { BG2HOFS_copy2 - 110, BG2VOFS_copy2 - 90, BG2HOFS_copy2 + 366, BG2VOFS_copy2 + 240 };
-          Hd2dFar_SetView(&r);
+          Hd2dScene_SetView(&r);
           memcpy(ram, g_ram, sizeof(ram)), memcpy(vram, g_zenv.vram, sizeof(vram)), memcpy(sram, g_zenv.sram, sizeof(sram));
           int parts = Hd2dScene_Capture()->num_parts;
           bool same = !memcmp(ram, g_ram, sizeof(ram)) && !memcmp(vram, g_zenv.vram, sizeof(vram)) && !memcmp(sram, g_zenv.sram, sizeof(sram));
@@ -949,7 +949,7 @@ int Hd2dDev_Main(int argc, char **argv) {
       if (i % 50 == 0) seed = seed * 1103515245 + 12345, buttons = (int[]){ 0x10, 0x20, 0x40, 0x80, 0x50, 0x90, 0x60, 0xa0 }[seed >> 16 & 7];
       link_health_current = link_health_capacity;
       Hd2dRect r = { BG2HOFS_copy2 + 128 - 215, BG2VOFS_copy2 + 112 - 185, BG2HOFS_copy2 + 128 + 215, BG2VOFS_copy2 + 112 + 114 };
-      Hd2dFar_SetView(far ? &r : NULL);
+      Hd2dScene_SetView(far ? &r : NULL);
       ZeldaRunFrame(buttons);
       const Hd2dScene *s = Hd2dScene_Capture();
       const int place = player_is_indoors ? 0x1000 + dungeon_room_index : overworld_screen_index;

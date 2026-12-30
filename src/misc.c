@@ -16,6 +16,7 @@
 #include "attract.h"
 #include "snes/snes_regs.h"
 #include "assets.h"
+#include "util.h"
 
 static void KillAgahnim_LoadMusic();
 static void KillAghanim_Init();
@@ -421,25 +422,30 @@ void NMI_PrepareSprites() {  // 8085fc
   dma_source_addr_10 = kLinkDmaSources8[pushedblocks_some_index & 3];
   dma_source_addr_15 = dma_source_addr_10 + 0x100;
 
-  if (--bg_tile_animation_countdown == 0) {
-    bg_tile_animation_countdown = (BYTE(overlay_index) == 0xb5 || BYTE(overlay_index) == 0xbc) ? 0x17 : 9;
+  // This group of animation words is stored at odd WRAM offsets.
+  uint16 background_countdown = ReadLe16(g_ram + 0xc00d) - 1;
+  if (background_countdown == 0) {
+    background_countdown = (BYTE(overlay_index) == 0xb5 || BYTE(overlay_index) == 0xbc) ? 0x17 : 9;
 
-    uint16 t = word_7EC00F + 0x400;
+    uint16 t = ReadLe16(g_ram + 0xc00f) + 0x400;
     if (t == 0xc00)
       t = 0;
-    word_7EC00F = t;
-    animated_tile_data_src = 0xa680 + word_7EC00F;
+    WriteLe16(g_ram + 0xc00f, t);
+    animated_tile_data_src = 0xa680 + t;
   }
+  WriteLe16(g_ram + 0xc00d, background_countdown);
 
-  if (--word_7EC013 == 0) {
-    int t = word_7EC015 + 2;
+  uint16 foreground_countdown = ReadLe16(g_ram + 0xc013) - 1;
+  if (foreground_countdown == 0) {
+    int t = ReadLe16(g_ram + 0xc015) + 2;
     if (t == 12)
       t = 0;
-    word_7EC015 = t;
-    word_7EC013 = kLinkDmaCtrs0[t >> 1];
+    WriteLe16(g_ram + 0xc015, t);
+    foreground_countdown = kLinkDmaCtrs0[t >> 1];
     dma_source_addr_9 = kLinkDmaSources9[t >> 1] + 0xb280;
     dma_source_addr_14 = dma_source_addr_9 + 0x60;
   }
+  WriteLe16(g_ram + 0xc013, foreground_countdown);
 
   dma_source_addr_16 = 0xB940 + dma_var6 * 2;
   dma_source_addr_18 = dma_source_addr_16 + 0x200;

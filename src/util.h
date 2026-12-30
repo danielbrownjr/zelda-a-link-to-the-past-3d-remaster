@@ -35,6 +35,11 @@ static inline uint16 ReadLe16(const uint8 *ptr) {
   return (uint16)(ptr[0] | ptr[1] << 8);
 }
 
+static inline void WriteLe16(uint8 *ptr, uint16 value) {
+  ptr[0] = (uint8)value;
+  ptr[1] = (uint8)(value >> 8);
+}
+
 static inline uint32 ReadLe32(const uint8 *ptr) {
   return ReadLe16(ptr) | (uint32)ReadLe16(ptr + 2) << 16;
 }

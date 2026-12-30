@@ -1,6 +1,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "hd2d/seamless.h"
+#include "hd2d/gameplay_state.h"
 #include "hd2d/scene.h"
 #include "src/variables.h"
 #include "src/zelda_rtl.h"
@@ -29,7 +30,14 @@ typedef struct Kept {
 static Kept g_kept[128];
 
 // All others, unpacked when they are needed.
-static struct { bool on; uint8 flags; uint16 blocks[kBlocks]; } g_fresh[128];
+static struct { bool on, preview; uint8 flags; uint16 blocks[kBlocks]; } g_fresh[128];
+static bool g_preview;
+static int g_preview_area = -1;
+static uint16 g_preview_blocks[kBlocks];
+
+void Seamless_SetPreview(bool on) { g_preview = on; }
+bool Seamless_IsPreview(void) { return g_preview; }
+
 
 // The way of each enemy from where it was born, without its detours. A soldier, or any enemy that has come over a border
 // with Link, walks all of it back when it goes too far, or has strayed and lost him.
@@ -44,6 +52,7 @@ typedef struct Follower {
   int16 x[kWay], y[kWay];     // the way. The first point is where it was born
 } Follower;
 static Follower g_followers[16];
+static void SendHome(Follower *f);
 // Places in the lists whose enemy Link has beaten away from its area: it does not come back while he is close.
 static uint8 g_beaten[128][0x200];
 
@@ -90,8 +99,9 @@ bool Seamless_Outside(uint16 x, uint16 y) {
 const uint16 *Seamless_Map(int area) {
   const int index = area | (overworld_screen_index & 0x40);
   const uint8 flags = save_ow_event_info[index];
+  if (g_preview && index == g_preview_area) return g_preview_blocks;
   if (g_kept[index].on && g_kept[index].flags == flags) return g_kept[index].blocks;
-  if (!g_fresh[index].on || g_fresh[index].flags != flags) {
+  if (!g_fresh[index].on || g_fresh[index].flags != flags || g_fresh[index].preview != g_preview) {
     static uint8 ram[0x20000];
     memcpy(ram, g_ram, sizeof(ram));
     overworld_screen_index = index, ow_entrance_value = 0;
@@ -100,7 +110,7 @@ const uint16 *Seamless_Map(int area) {
     Overworld_HandleOverlaysAndBombDoors();
     memcpy(g_fresh[index].blocks, dung_bg2, sizeof(g_fresh[index].blocks));
     memcpy(g_ram, ram, sizeof(ram));
-    g_fresh[index].on = true, g_fresh[index].flags = flags;
+    g_fresh[index].on = true, g_fresh[index].flags = flags, g_fresh[index].preview = g_preview;
   }
   return g_fresh[index].blocks;
 }
@@ -123,19 +133,17 @@ void Seamless_MarkAway(int area) {
 }
 
 void Seamless_Forget(void) {
+  if (g_preview) return;
+  Hd2dFar_Forget();
   memset(g_followers, 0, sizeof(g_followers));
   memset(g_beaten, 0, sizeof(g_beaten));
-  for (int i = 0; i < 128; i++) g_kept[i].on = false;
+  for (int i = 0; i < 128; i++) g_kept[i].on = g_fresh[i].on = false;
   Hd2dFar_ForgetAreas();
 }
 
 void Seamless_ShowLoaded(bool on) {
-  Kept *k = &g_kept[overworld_screen_index & 0x7f];
-  static int shown;
-  if (!on) { g_kept[shown].on = false; return; }
-  shown = overworld_screen_index & 0x7f;
-  k->on = true, k->flags = save_ow_event_info[shown];
-  memcpy(k->blocks, dung_bg2, sizeof(k->blocks));
+  g_preview_area = on ? overworld_screen_index & 0x7f : -1;
+  if (on) memcpy(g_preview_blocks, dung_bg2, sizeof(g_preview_blocks));
 }
 
 static bool Touch(int a, int b) {
@@ -196,10 +204,18 @@ static void Settle(void) {
 }
 
 void Seamless_BeginStep(void) {
-  if (!Outdoors()) return;
+  if (g_preview || !Outdoors()) return;
   const bool on = Seamless_On(), world = HasWorldBounds();
   if (on && !world) SetWorldBounds();
-  if (!on && world) Settle();
+  if (!on && world) {
+    for (int k = 0; k < 16; k++)
+      if (Seamless_IsFollowing(k)) {
+        sprite_state[k] = 0;
+        SendHome(&g_followers[k]);
+      }
+    Seamless_Forget();
+    Settle();
+  }
   // The old music fades out while Link goes on, then the new one begins.
   if (seamless_music_timer && !--seamless_music_timer && music_unk1 == 0xf1)
     music_control = overworld_music[BYTE(overworld_screen_index)] & 0xf;
@@ -354,7 +370,7 @@ static void SendHome(Follower *f) {
   f->on = false;
 }
 
-static bool IsFollower(int k) {
+bool Seamless_IsFollowing(int k) {
   return g_followers[k].on && g_followers[k].over && sprite_state[k] && sprite_type[k] == g_followers[k].type && sprite_N_word[k] == 0xffff;
 }
 
@@ -372,12 +388,11 @@ static void TakeAlong(int old, int sp5, int sp6) {
     if (sprite_state[k] != 9 || !sprite_bump_damage[k] || sprite_room[k] != (uint8)old) continue;
     const int palette = sprite_oam_flags[k] >> 1 & 7;
     if ((palette == 5 && sp5 != palette_sp5l) || (palette == 6 && sp6 != palette_sp6l)) continue;
-    const int x = Sprite_GetX(k) - (int16)BG2HOFS_copy2, y = Sprite_GetY(k) - (int16)BG2VOFS_copy2;
-    if (x < -32 || x > 288 || y < -32 || y > 256) continue;
+    if (!Hd2dFar_InActivationRange(Sprite_GetX(k), Sprite_GetY(k))) continue;
     const uint16 home = sprite_N_word[k];
     Follower *f = &g_followers[k];
     if (home < 0x1000) {  // it is gone from there, and no picture of it stays
-      if (!f->on || f->home != home || f->type != sprite_type[k])
+      if (!f->on || f->over || f->area != old || f->home != home || f->type != sprite_type[k])
         f->n = 1, f->x[0] = Sprite_GetX(k), f->y[0] = Sprite_GetY(k), f->home = home, f->type = sprite_type[k];
       f->on = f->over = true, f->back = false, f->idle = 0, f->area = old;
       f->from_x = Sprite_GetX(k), f->from_y = Sprite_GetY(k);
@@ -411,7 +426,6 @@ static void SetPlace(int k, int x, int y) {
 // Enemies of the areas around wake up as soon as they are seen, before Link is over the border, if their drawings
 // and colours are the loaded ones. From then on they are like the ones that have come with him.
 static void WakeNeighbours(void) {
-  const int left = (int16)BG2HOFS_copy2 - 32, top = (int16)BG2VOFS_copy2 - 32;
   const int here = overworld_screen_index & 0x3f;
   int free = 0;
   for (int k = 0; k < 16; k++) free += !sprite_state[k];
@@ -427,7 +441,7 @@ static void WakeNeighbours(void) {
       if ((dead && Marked(dead, home)) || Seamless_Away(index, home)) continue;
       int x = LeftOf(area) + ((home & 0xf) << 4 | (home >> 8 & 3) << 8), y = TopOf(area) + ((home & 0xf0) | (home >> 10) << 8);
       Hd2dFar_Where(index, home, &x, &y);  // where Link has left it
-      if ((x < left || x > left + 320 || y < top || y > top + 288) && !Hd2dFar_Sees(x, y)) continue;
+      if (!Hd2dFar_InActivationRange(x, y)) continue;
       if (free <= 3) return;  // some places stay for what the game itself needs
       free--;
       const int k = Overworld_AllocSprite(src[2] + 1);
@@ -438,9 +452,14 @@ static void WakeNeighbours(void) {
       Follower *f = &g_followers[k];
       f->on = f->over = true, f->back = false, f->idle = 0, f->type = src[2], f->area = index, f->home = home;
       f->n = 1, f->x[0] = x, f->y[0] = y, f->from_x = x, f->from_y = y;
-      Hd2dFar_Drop(index, home);
     }
   }
+}
+
+// A neighboring actor is initialized through the engine's state-8 path.
+void Seamless_RestoreActor(int k) {
+  if (Seamless_IsFollowing(k))
+    Hd2dFar_RestoreAreaActor(g_followers[k].area, g_followers[k].home, k);
 }
 
 // A resident is taken up: its way begins where the list of its area has it.
@@ -455,25 +474,24 @@ static void Register(Follower *f, int k) {
 }
 
 void Seamless_Followers(void) {
-  if (!Seamless_On()) return;
+  if (g_preview || !Seamless_On()) return;
   WakeNeighbours();
   for (int k = 0; k < 16; k++) {
     Follower *f = &g_followers[k];
     const int x = Sprite_GetX(k), y = Sprite_GetY(k);
-    if (f->on && f->over && !IsFollower(k)) f->on = false, Mark(g_beaten[f->area & 127], f->home);  // Link has beaten it
+    if (f->on && f->over && !Seamless_IsFollowing(k)) f->on = false, Mark(g_beaten[f->area & 127], f->home);  // Link has beaten it
     // Not the ones that patrol along the walls: they may go far from where they begin.
     const bool soldier = sprite_type[k] >= 0x41 && sprite_type[k] <= 0x48 && (sprite_subtype[k] & 7) < 5;
     if (!f->on || !f->over) {  // a resident of the loaded area
       const uint16 home = sprite_N_word[k];
       if (sprite_state[k] != 9 || !sprite_bump_damage[k] || home >= 0x1000) { f->on = false; continue; }
-      if (!f->on || f->home != home || f->type != sprite_type[k]) Register(f, k);
+      if (!f->on || f->area != sprite_room[k] || f->home != home || f->type != sprite_type[k]) Register(f, k);
       if (!soldier) {  // the others roam as in the original, only their way is kept
         Remember(f, x, y);
         continue;
       }
     } else {
-      const int sx = x - (int16)BG2HOFS_copy2, sy = y - (int16)BG2VOFS_copy2;
-      if ((sx < -48 || sx > 304 || sy < -48 || sy > 272) && !Hd2dFar_Moves(k)) {  // nobody sees it
+      if (!Hd2dFar_InRetentionRange(k)) {  // outside the logical retention region
         sprite_state[k] = 0;
         SendHome(f);
         continue;
@@ -545,8 +563,8 @@ static void Enter(int area) {
   if (drawn == (sprite_gfx_subset_0 | sprite_gfx_subset_1 << 8 | sprite_gfx_subset_2 << 16 | (uint32)sprite_gfx_subset_3 << 24))
     TakeAlong(old, sp5, sp6);
   for (int k = 0; k < 16; k++)  // the ones that cannot come further go home
-    if (g_followers[k].on && g_followers[k].over && (!IsFollower(k) || sprite_room[k] != BYTE(overworld_area_index))) {
-      if (IsFollower(k)) SendHome(&g_followers[k]);
+    if (g_followers[k].on && g_followers[k].over && (!Seamless_IsFollowing(k) || sprite_room[k] != BYTE(overworld_area_index))) {
+      if (Seamless_IsFollowing(k)) SendHome(&g_followers[k]);
       g_followers[k].on = false;
     }
   Sprite_InitializeSlots();  // the others of the old area go
@@ -567,16 +585,124 @@ static void Enter(int area) {
   Hd2dFar_ForgetAreas();
 }
 
+int Seamless_PlayerFeetY(void) { return (int16)(link_y_coord + 16); }
+
 bool Seamless_EndStep(void) {
-  if (!Seamless_On()) return false;
+  if (g_preview || !Seamless_On()) return false;
   overworld_screen_trans_dir_bits2 = 0;  // nothing scrolls in from the side, the 3D view has all of the map
   if (submodule_index || main_module_index != 9 || trigger_special_entrance) return true;
   // His feet decide, and he has to be over there by some pixels: who walks along a border does not change the area all the time.
-  const int x = (int16)(link_x_coord + 8), y = (int16)(link_y_coord + 16), here = overworld_screen_index & 0x3f, kPast = 3;
+  const int x = (int16)(link_x_coord + 8), y = Seamless_PlayerFeetY(), here = overworld_screen_index & 0x3f, kPast = 3;
   const int area = Seamless_AreaAt(x, y);
   if (area < 0 || area == here) return true;
   const int left = LeftOf(here), top = TopOf(here), size = SizeOf(here);
   if (x >= left - kPast && y >= top - kPast && x < left + size + kPast && y < top + size + kPast) return true;
   Enter(area);
+  return true;
+}
+
+// Snapshot v2 logical sidecar. Serialize area rows and active trail points
+// only. Decompression caches, camera state and preview maps are derived.
+void Seamless_SaveGameplay(ByteArray *out) {
+  ByteArray_AppendByte(out, g_seamless_wanted);
+  for (int area = 0; area < 128; area++) {
+    const Kept *k = &g_kept[area];
+    bool beaten = false;
+    for (size_t i = 0; i < sizeof(g_beaten[area]); i++)
+      beaten |= g_beaten[area][i] != 0;
+    ByteArray_AppendByte(out, k->on | (beaten << 1));
+    if (k->on) {
+      ByteArray_AppendByte(out, k->flags);
+      const int width = SizeOf(area) / 16;
+      for (int y = 0; y < width; y++)
+        for (int x = 0; x < width; x++)
+          Gameplay_Put16(out, k->blocks[y * 64 + x]);
+      ByteArray_AppendData(out, k->loaded, sizeof(k->loaded));
+    }
+    if (beaten) ByteArray_AppendData(out, g_beaten[area], sizeof(g_beaten[area]));
+  }
+  for (int slot = 0; slot < 16; slot++) {
+    const Follower *f = &g_followers[slot];
+    ByteArray_AppendByte(out, f->on ? 1 | (f->over << 1) | (f->back << 2) : 0);
+    if (!f->on) continue;
+    ByteArray_AppendByte(out, f->type);
+    ByteArray_AppendByte(out, f->area);
+    Gameplay_Put16(out, f->home);
+    Gameplay_Put16(out, f->idle);
+    Gameplay_Put16(out, f->n);
+    Gameplay_Put16(out, f->at_x);
+    Gameplay_Put16(out, f->at_y);
+    Gameplay_Put16(out, f->from_x);
+    Gameplay_Put16(out, f->from_y);
+    for (int i = 0; i < f->n; i++) {
+      Gameplay_Put16(out, f->x[i]);
+      Gameplay_Put16(out, f->y[i]);
+    }
+  }
+}
+
+bool Seamless_LoadGameplay(MemBlk *in, bool apply) {
+  const uint8 *wanted = Gameplay_Take(in, 1);
+  if (!wanted || *wanted > 1) return false;
+  for (int area = 0; area < 128; area++) {
+    const uint8 *format = Gameplay_Take(in, 1);
+    if (!format || *format > 3 || (*format && HeadOf(area) != (area & 63))) return false;
+    Kept *k = &g_kept[area];
+    if (apply) k->on = (*format & 1) != 0;
+    if (*format & 1) {
+      const int width = SizeOf(area) / 16;
+      const uint8 *flags = Gameplay_Take(in, 1);
+      const uint8 *blocks = Gameplay_Take(in, width * width * 2);
+      const uint8 *loaded = Gameplay_Take(in, sizeof(k->loaded));
+      if (!flags || !blocks || !loaded) return false;
+      if (apply) {
+        k->flags = *flags;
+        memset(k->blocks, 0, sizeof(k->blocks));
+        memcpy(k->loaded, loaded, sizeof(k->loaded));
+      }
+      const uint32 tile_limit = kSomeTileAttr_SIZE ? kSomeTileAttr_SIZE : 3824;
+      for (int y = 0; y < width; y++)
+        for (int x = 0; x < width; x++) {
+          const uint16 tile = ReadLe16(blocks + (y * width + x) * 2);
+          if (tile >= tile_limit) return false;
+          if (apply) k->blocks[y * 64 + x] = tile;
+        }
+    }
+    if (*format & 2) {
+      const uint8 *mask = Gameplay_Take(in, sizeof(g_beaten[area]));
+      if (!mask) return false;
+      if (apply) memcpy(g_beaten[area], mask, sizeof(g_beaten[area]));
+    } else if (apply) {
+      memset(g_beaten[area], 0, sizeof(g_beaten[area]));
+    }
+  }
+  for (int slot = 0; slot < 16; slot++) {
+    const uint8 *flags = Gameplay_Take(in, 1);
+    if (!flags || *flags > 7 || (*flags && !(*flags & 1))) return false;
+    Follower *f = &g_followers[slot];
+    if (apply) memset(f, 0, sizeof(*f));
+    if (!*flags) continue;
+    const uint8 *header = Gameplay_Take(in, 16);
+    if (!header) return false;
+    const int area = header[1], home = ReadLe16(header + 2), idle = ReadLe16(header + 4);
+    const int points = ReadLe16(header + 6);
+    if (area >= 128 || HeadOf(area) != (area & 63) || home >= 0x1000 ||
+        idle > kPatience || points < 1 || points > kWay) return false;
+    const uint8 *trail = Gameplay_Take(in, points * 4);
+    if (!trail) return false;
+    if (!apply) continue;
+    f->on = true, f->over = (*flags & 2) != 0, f->back = (*flags & 4) != 0;
+    f->type = header[0], f->area = area, f->home = home, f->idle = idle, f->n = points;
+    f->at_x = (int16)ReadLe16(header + 8), f->at_y = (int16)ReadLe16(header + 10);
+    f->from_x = (int16)ReadLe16(header + 12), f->from_y = (int16)ReadLe16(header + 14);
+    for (int i = 0; i < points; i++) {
+      f->x[i] = ReadLe16(trail + i * 4);
+      f->y[i] = ReadLe16(trail + i * 4 + 2);
+    }
+  }
+  if (apply) {
+    g_seamless_wanted = *wanted;
+    for (int i = 0; i < 128; i++) g_fresh[i].on = false;
+  }
   return true;
 }

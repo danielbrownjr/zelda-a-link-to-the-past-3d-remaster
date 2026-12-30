@@ -793,7 +793,7 @@ void Module09_00_PlayerControl() {  // 82a53c
 
 void OverworldHandleTransitions() {  // 82a9c4
   if (Seamless_EndStep()) {
-    if (!Seamless_Outside(link_x_coord + 8, link_y_coord + 12))
+    if (!Seamless_Outside(link_x_coord + 8, Seamless_PlayerFeetY()))
       Overworld_CheckSpecialSwitchArea();
     return;
   }
@@ -2665,7 +2665,11 @@ int Decompress_bank02(uint8 *dst, const uint8 *src) {  // 82febb
 uint8 Overworld_ReadTileAttribute(uint16 x, uint16 y) {  // 85faa2
   int t = ((x - overworld_offset_base_x) & overworld_offset_mask_x);
   t |= ((y - overworld_offset_base_y) & overworld_offset_mask_y) << 3;
-  return kSomeTileAttr[Seamless_Outside(x << 3, y) ? Seamless_BlockAt(x << 3, y) : dung_bg2[t >> 1]];
+  if (Seamless_Outside(x << 3, y)) {
+    if (Seamless_AreaAt((int16)(x << 3), (int16)y) < 0) return 1;
+    return kSomeTileAttr[Seamless_BlockAt(x << 3, y)];
+  }
+  return kSomeTileAttr[dung_bg2[t >> 1]];
 }
 
 void Overworld_SetFixedColAndScrollIfNeeded() {

@@ -4856,7 +4856,7 @@ void Guard_AnimateWeapon(int k, const PrepOamCoordsRet *poc) {  // 85cb64
   OamEnt *oam = GetOamCurPtr() + oam_idx;
   for (int i = 1; i >= 0; i--, oam++) {
     int j = i + g;
-    dungmap_var8 = kSoldier_Draw3_Xd[j] << 8 | (uint8)kSoldier_Draw3_Yd[j];
+    dungmap_var8 = (uint8)kSoldier_Draw3_Xd[j] << 8 | (uint8)kSoldier_Draw3_Yd[j];
     SetOamHelper0(oam, poc->x + kSoldier_Draw3_Xd[j], poc->y + kSoldier_Draw3_Yd[j],
                   kSoldier_Draw3_Char[j] + (type < 0x43 ? 3 : 0),
                   kSoldier_Draw3_Flags[j] | poc->flags, 0);

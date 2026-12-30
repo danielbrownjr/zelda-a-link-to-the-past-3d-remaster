@@ -448,7 +448,7 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
     } else if (StringEqualsNoCase(key, "ExtendedAspectRatio")) {
       const char* s;
       int h = 224;
-      bool nospr = false, novis = false;
+      bool novis = false;
       // todo: make it not depend on the order
       while ((s = NextDelim(&value, ',')) != NULL) {
         if (strcmp(s, "extend_y") == 0)
@@ -462,14 +462,12 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
         else if (strcmp(s, "4:3") == 0)
           g_config.extended_aspect_ratio = 0;
         else if (strcmp(s, "unchanged_sprites") == 0)
-          nospr = true;
+          continue;  // the legacy aspect suffix is accepted; actor range is a separate feature
         else if (strcmp(s, "no_visual_fixes") == 0)
           novis = true;
         else
           return false;
       }
-      if (g_config.extended_aspect_ratio && !nospr)
-        g_config.features0 |= kFeatures0_ExtendScreen64;
       if (g_config.extended_aspect_ratio && !novis)
         g_config.features0 |= kFeatures0_WidescreenVisualFixes;
       return true;
@@ -482,7 +480,9 @@ static bool HandleIniConfig(int section, const char *key, char *value) {
       return true;
     }
   } else if (section == 4) {
-    if (StringEqualsNoCase(key, "ItemSwitchLR")) {
+    if (StringEqualsNoCase(key, "ExtendedActorRange")) {
+      return ParseBoolBit(value, &g_config.features0, kFeatures0_ExtendScreen64);
+    } else if (StringEqualsNoCase(key, "ItemSwitchLR")) {
       return ParseBoolBit(value, &g_config.features0, kFeatures0_SwitchLR);
     } else if (StringEqualsNoCase(key, "ItemSwitchLRLimit")) {
       return ParseBoolBit(value, &g_config.features0, kFeatures0_SwitchLRLimit);

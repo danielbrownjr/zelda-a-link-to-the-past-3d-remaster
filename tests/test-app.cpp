@@ -13,8 +13,14 @@
 extern "C" {
 #include "src/assets.h"
 #include "src/config.h"
+#include "src/features.h"
+#include "src/nmi.h"
+#include "src/overworld.h"
+#include "src/sprite.h"
+#include "hd2d/gameplay_state.h"
 #include "src/util.h"
 #include "src/variables.h"
+#include "src/sprite_main.h"
 #include "src/zelda_rtl.h"
 #include "snes/ppu.h"
 #include "hd2d/hd2d.h"
@@ -482,6 +488,346 @@ static void TestAtomicPermissions() {
 }
 #endif
 
+// Synthetic route fixtures stub resource decoding and unrelated module/NMI
+// dispatch. The recorder, area transfer, map ownership and actor code are live.
+static bool simulation_fixture;
+static constexpr uint8 kNeighbourList[] = {0x08, 0x01, 0x41, 0xff};
+static constexpr uint8 kEmptyList[] = {0xff};
+static uint8 fixture_tile_attributes[3824] = {};
+static uint8 fixture_area_sizes[64], fixture_area_look[128];
+static uint32_t fixture_pixels[256 * 224];
+
+extern "C" void __real_Module_MainRouting();
+extern "C" void __real_Interrupt_NMI(uint16 input);
+extern "C" void __real_Overworld_DecompressAndDrawAllQuadrants();
+extern "C" void __real_Overworld_DecompressAndDrawOneQuadrant(uint16 *dst, int screen);
+extern "C" void __real_InitializeTilesets();
+extern "C" void __real_Overworld_LoadPalettes(uint8 bg, uint8 spr);
+extern "C" void __real_Palette_SpecialOw();
+extern "C" void __real_DecompressAnimatedOverworldTiles(uint8 which);
+extern "C" void __real_OverworldLoadScreensPaletteSet();
+extern "C" void __real_Sprite_OverworldReloadAll_justLoad_Seamless(int area);
+extern "C" bool __real_Gfx_SpritesLoaded(int index);
+extern "C" bool __real_Gfx_SpriteColoursLoaded(int set, int palette);
+extern "C" const uint8 *__real_Sprite_ListOfArea(int area);
+extern "C" void __wrap_Interrupt_NMI(uint16 input) {
+  if (simulation_fixture) NMI_ReadJoypads(input);
+  else __real_Interrupt_NMI(input);
+}
+extern "C" void __wrap_Overworld_DecompressAndDrawOneQuadrant(uint16 *dst, int screen) {
+  if (!simulation_fixture) return __real_Overworld_DecompressAndDrawOneQuadrant(dst, screen);
+  for (int y = 0; y < 32; y++) std::fill_n(dst + y * 64, 32, (uint16)(screen == 2 ? 0 : 1));
+}
+extern "C" void __wrap_Overworld_DecompressAndDrawAllQuadrants() {
+  if (!simulation_fixture) return __real_Overworld_DecompressAndDrawAllQuadrants();
+  std::fill_n(dung_bg2, 4096, (uint16)1);
+}
+extern "C" void __wrap_InitializeTilesets() {
+  if (!simulation_fixture) __real_InitializeTilesets();
+}
+extern "C" void __wrap_Overworld_LoadPalettes(uint8 bg, uint8 spr) {
+  if (!simulation_fixture) __real_Overworld_LoadPalettes(bg, spr);
+}
+extern "C" void __wrap_DecompressAnimatedOverworldTiles(uint8 which) {
+  if (!simulation_fixture) __real_DecompressAnimatedOverworldTiles(which);
+}
+extern "C" void __wrap_OverworldLoadScreensPaletteSet() {
+  if (!simulation_fixture) __real_OverworldLoadScreensPaletteSet();
+}
+extern "C" void __wrap_Palette_SpecialOw() {
+  if (!simulation_fixture) __real_Palette_SpecialOw();
+}
+extern "C" bool __wrap_Gfx_SpritesLoaded(int index) {
+  return simulation_fixture || __real_Gfx_SpritesLoaded(index);
+}
+extern "C" bool __wrap_Gfx_SpriteColoursLoaded(int set, int palette) {
+  return simulation_fixture || __real_Gfx_SpriteColoursLoaded(set, palette);
+}
+extern "C" const uint8 *__wrap_Sprite_ListOfArea(int area) {
+  return simulation_fixture ? (area == 3 ? kNeighbourList : kEmptyList) : __real_Sprite_ListOfArea(area);
+}
+extern "C" void __wrap_Sprite_OverworldReloadAll_justLoad_Seamless(int area) {
+  if (!simulation_fixture) return __real_Sprite_OverworldReloadAll_justLoad_Seamless(area);
+  const uint8 *dead = Seamless_Loaded(area & 63);
+  std::fill_n(overworld_sprite_was_loaded, 512, 0);
+  std::fill_n(sprite_where_in_overworld, 4096, 0);
+  if (dead) std::memcpy(overworld_sprite_was_loaded, dead, 512);
+  sprcoll_x_base = (area & 7) * 512;
+  sprcoll_y_base = (area & 63) / 8 * 512;
+  sprcoll_x_size = sprcoll_y_size = area == 3 ? 1024 : 512;
+  if (area == 2) sprite_where_in_overworld[0x18a] = 0x42;
+  if (area == 3) sprite_where_in_overworld[0x81] = 0x42;
+  Seamless_MarkAway(area);
+  Hd2dFar_EnterArea(area);
+}
+
+extern "C" void __wrap_Module_MainRouting() {
+  if (!simulation_fixture) return __real_Module_MainRouting();
+  Seamless_BeginStep();
+  if (joypad1H_last & 1) link_x_coord += 6;
+  if (joypad1H_last & 2) link_x_coord -= 6;
+  BG2HOFS_copy2 = link_x_coord - 120;
+  BG2VOFS_copy2 = link_y_coord - 100;
+  Seamless_EndStep();
+  Hd2dFar_WakeUp();
+  Seamless_Followers();
+  for (int k = 0; k < 16; k++) {
+    if (sprite_state[k] == 8) {
+      sprite_state[k] = 9;
+      sprite_bump_damage[k] = 1;
+      sprite_room[k] = overworld_area_index;
+      Hd2dFar_Ready(k);
+    }
+    if (sprite_state[k] == 9) {
+      cur_sprite_x = Sprite_GetX(k);
+      cur_sprite_y = Sprite_GetY(k);
+      PrepOamCoordsRet coords{};
+      Sprite_PrepOamCoordOrDoubleRet(k, &coords);
+    }
+  }
+  if (frame_counter % 4 == 1) irq_flag = 0xff;
+}
+
+static void InitSimulation(bool seamless) {
+  simulation_fixture = true;
+  ZeldaInitialize();
+  g_seamless_wanted = seamless;
+  g_hd2d_prefs.seamless = seamless;
+  enhanced_features0 = seamless ? kFeatures0_SeamlessWorld : 0;
+  animated_tile_data_src = 0xa680;  // begin at an initialized game state
+  main_module_index = 9;
+  overworld_screen_index = overworld_area_index = 2;
+  link_x_coord = 1510;
+  link_y_coord = 128;
+  BG2HOFS_copy2 = link_x_coord - 120;
+  BG2VOFS_copy2 = link_y_coord - 100;
+  g_zenv.ppu->extraLeftRight = 0;
+  fixture_tile_attributes[1] = 9;
+  for (int area = 0; area < 64; area++)
+    fixture_area_sizes[area] = Seamless_AreaAt((area & 7) * 512 + 512, (area >> 3) * 512) != area;
+  g_asset_ptrs[107] = fixture_area_sizes;
+  g_asset_sizes[107] = sizeof(fixture_area_sizes);
+  g_asset_ptrs[108] = g_asset_ptrs[109] = fixture_area_look;
+  g_asset_ptrs[164] = fixture_tile_attributes;
+  g_asset_sizes[164] = sizeof(fixture_tile_attributes);
+  Overworld_LoadGFXAndScreenSize();
+  Overworld_SetCameraBoundaries(false, 2);
+  Sprite_OverworldReloadAll_justLoad_Seamless(2);
+  sprite_N_word[0] = 0x18a;
+  sprite_state[0] = 9;
+  sprite_type[0] = 0x41;
+  sprite_bump_damage[0] = 1;
+  sprite_room[0] = 2;
+  Sprite_SetX(0, 1440);
+  Sprite_SetY(0, 128);
+  PatchCommand('k');
+}
+
+static uint64_t MixBytes(uint64_t hash, const uint8 *bytes, size_t size) {
+  for (size_t i = 0; i < size; i++) hash = (hash ^ bytes[i]) * UINT64_C(1099511628211);
+  return hash;
+}
+
+static uint64_t GameplayDigest() {
+  ByteArray sidecar{};
+  Seamless_SaveGameplay(&sidecar);
+  Hd2dFar_SaveGameplay(&sidecar);
+  auto hash = MixBytes(UINT64_C(14695981039346656037), g_ram, sizeof(g_ram));
+  hash = MixBytes(hash, g_zenv.sram, 8192);
+  hash = MixBytes(hash, sidecar.data, sidecar.size);
+  ByteArray_Destroy(&sidecar);
+  return hash;
+}
+
+static void TestBoundaries() {
+  InitSimulation(true);
+  Seamless_Followers();
+  Require(Seamless_Away(3, 0x81), "neighbor wakes before crossing");
+  int neighbour = -1;
+  for (int k = 0; k < 16; k++)
+    if (sprite_state[k] && sprite_N_word[k] == 0xffff) neighbour = k;
+  Require(neighbour >= 0, "neighbor holds an active slot");
+  const int start_x = Sprite_GetX(neighbour);
+  sprite_state[neighbour] = 9;
+  sprite_bump_damage[neighbour] = 1;
+  link_x_coord = 1600;
+  for (int offset = 24; offset <= 168; offset += 24) {
+    Sprite_SetX(neighbour, start_x + offset);
+    Seamless_Followers();
+  }
+  SaveLoadSlot(kSaveLoad_Save, 11);
+  Seamless_Forget();
+  SaveLoadSlot(kSaveLoad_Load, 11);
+  Seamless_Followers();
+  Require(Sprite_GetX(neighbour) == start_x + 167 && Seamless_IsFollowing(neighbour),
+          "loaded pursuer continues returning along its saved trail");
+  link_x_coord = 1510;
+  Sprite_SetX(neighbour, 1900);
+  Require(Hd2dFar_Moves(neighbour), "generic culling leaves migration eviction to the follower step");
+  Seamless_Followers();
+  Require(!sprite_state[neighbour] && !Seamless_Away(3, 0x81), "out-of-range neighbor is sent home");
+  Seamless_Followers();
+  for (int k = 0; k < 16; k++)
+    if (sprite_state[k] && sprite_N_word[k] == 0xffff) sprite_state[k] = 0;
+  Seamless_Followers();
+  Require(Seamless_Away(3, 0x81), "defeated neighbor remains absent");
+  Sprite_SetX(0, 1281);
+  sprite_ai_state[0] = 7;
+  dung_bg2[0] = 2;
+  Require(Overworld_ReadTileAttribute(1536 >> 3, 144) == 9, "neighbor collision uses neighbor map");
+  const auto before = GameplayDigest();
+  Overworld_BombTile(1536, 144);
+  Require(before == GameplayDigest(), "neighbor tile mutation is refused");
+  link_x_coord = 1529;
+  Seamless_EndStep();
+  Require(overworld_screen_index == 2, "hysteresis keeps the loaded area at the edge");
+  link_x_coord = 1534;
+  trigger_special_entrance = 1;
+  Seamless_EndStep();
+  Require(overworld_screen_index == 2, "scripted entrance retains ownership");
+  trigger_special_entrance = 0;
+  Seamless_EndStep();
+  Require(overworld_screen_index == 3 && overworld_area_is_big, "small to large transfer");
+  Require(Overworld_ReadTileAttribute(1536 >> 3, 144) == 9, "new owner agrees with prior collision lookup");
+  SaveLoadSlot(kSaveLoad_Save, 10);
+  Seamless_Forget();
+  SaveLoadSlot(kSaveLoad_Load, 10);
+  Require(Seamless_Away(3, 0x81), "saved defeated-neighbor mask survives reload");
+  link_x_coord = 1523;
+  Seamless_EndStep();
+  Require(overworld_screen_index == 2 && !overworld_area_is_big && dung_bg2[0] == 2,
+          "large to small transfer restores retained tile edits");
+  link_x_coord = 1310;
+  Hd2dFar_WakeUp();
+  int restored = -1;
+  for (int k = 0; k < 16; k++)
+    if (sprite_state[k] == 8 && sprite_N_word[k] == 0x18a) restored = k;
+  Require(restored >= 0, "retained resident wakes at its saved home identity");
+  sprite_state[restored] = 9;
+  Hd2dFar_Ready(restored);
+  Require(Sprite_GetX(restored) == 1281 && sprite_ai_state[restored] == 7,
+          "resident position and AI survive a boundary and snapshot round trip");
+  enhanced_features0 &= ~kFeatures0_SeamlessWorld;
+  link_x_coord = 1538;
+  Require(!Seamless_EndStep() && overworld_screen_index == 2, "disabled seamless defers to stock transition");
+  std::puts("PASS seamless crossing, ownership, retained map and actor eviction");
+}
+
+static unsigned SimulationInput(int step) {
+  if (step < 10 || (step >= 20 && step < 33) || (step >= 57 && step < 68)) return 0x80;
+  if (step < 20 || step < 52) return 0x40;
+  return 0;
+}
+
+static void TestSimulation(const char *condition, bool seamless) {
+  InitSimulation(seamless);
+  constexpr int kSteps = 72;
+  auto is = [condition](const char *mode) { return std::strcmp(condition, mode) == 0; };
+  const bool draw = is("flat") || is("narrow") || is("wide") || is("skip");
+  if (draw) Require(SDL_Init(SDL_INIT_VIDEO) == 0, SDL_GetError());
+  RendererFuncs funcs{};
+  SDL_Window *window = nullptr;
+  if (draw) {
+    OpenGLRenderer_Create(&funcs, false);
+    window = SDL_CreateWindow("Simulation fixture", 0, 0, is("wide") ? 480 : 220, 220,
+                              SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    Require(window && funcs.Initialize(window), "initialize software GL for determinism trace");
+    SetOverworld(2, false);
+    Hd2d_SetEnabled(!is("flat"), true);
+    g_hd2d_prefs.angle = is("wide") ? 13 : -9;
+  }
+  if (is("replay")) {
+    for (int i = 0; i < kSteps; i++) ZeldaRunFrame(SimulationInput(i));
+    SaveLoadSlot(kSaveLoad_Save, 11);
+    g_seamless_wanted = !seamless;
+    SaveLoadSlot(kSaveLoad_Replay, 11);
+  }
+  for (int i = 0; i < kSteps; i++) {
+    const bool replay = ZeldaRunFrame(is("replay") ? 0 : SimulationInput(i));
+    Require(replay == is("replay"), "replay consumes the recorded logical inputs");
+    const uint64_t before = GameplayDigest();
+    if (draw && (!is("skip") || i % 5 == 0)) {
+      ZeldaDrawPpuFrame(reinterpret_cast<uint8 *>(fixture_pixels), 256 * 4, 0);
+      DrawColorFrame(funcs, false, false);
+      if (is("wide") && i % 4 == 0) DrawColorFrame(funcs, false, false);
+      Require(before == GameplayDigest(), "draw leaves full gameplay RAM, SRAM and actor sidecar intact");
+    }
+    if (is("snapshot") && (i == 5 || i == 17)) {
+      SaveLoadSlot(kSaveLoad_Save, 12);
+      Seamless_Forget();
+      link_x_coord = 0;
+      SaveLoadSlot(kSaveLoad_Load, 12);
+      Require(before == GameplayDigest(), "v2 save/load restores full logical state");
+      if (i == 5) {
+        auto bytes = ReadBytes("saves/save12.sav");
+        const size_t prefix = 32 + ReadLe32(&bytes[8]) +
+            ReadLe32(&bytes[24]) * (1 + (bytes[20] & 1));
+        const size_t current_sidecar = prefix + 8 + ReadLe32(bytes.data() + prefix);
+        Require(bytes[0] == 2 && current_sidecar < bytes.size(), "v2 sidecar exists");
+        bytes[current_sidecar] = 2;  // invalid gameplay preference field
+        WriteBytes("saves/save14.sav", bytes);
+        SaveLoadSlot(kSaveLoad_Load, 14);
+        Require(before == GameplayDigest(), "invalid v2 sidecar cannot publish state");
+      }
+    }
+    if (is("replay") && i == 31) {
+      SaveLoadSlot(kSaveLoad_Save, 13);
+      Seamless_Forget();
+      SaveLoadSlot(kSaveLoad_Load, 13);
+      Require(before == GameplayDigest(), "mid-replay v2 restores the current logical state");
+    }
+    std::printf("TRACE %02d %016llx\n", i, (unsigned long long)GameplayDigest());
+  }
+  if (draw) {
+    funcs.Destroy();
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+  }
+  std::puts("PASS deterministic simulation trace");
+}
+
+static void TestReferenceSnapshots() {
+  ZeldaInitialize();
+  for (int command : {kSaveLoad_Load, kSaveLoad_Replay}) {
+    for (int slot = 256; slot < 269; slot++) {
+      SaveLoadSlot(command, slot);
+      std::printf("STATE %d %d %u %u %u %u %u\n", command, slot,
+                  (unsigned)main_module_index, (unsigned)overworld_area_index,
+                  (unsigned)dungeon_room_index, (unsigned)link_x_coord, (unsigned)link_y_coord);
+    }
+  }
+}
+
+static void TestCaptureRestoration() {
+  ZeldaInitialize();
+  player_is_indoors = 1;
+  main_module_index = 7;
+  overworld_map_state = 5;
+  dungeon_room_index = 1;
+  g_zenv.ppu->mode = 1;
+  g_zenv.ppu->forcedBlank = false;
+  g_zenv.ppu->screenEnabled[0] = 2;
+  link_x_coord = 640;
+  link_y_coord = 128;
+  BG2HOFS_copy2 = 750;
+  std::fill_n(dung_bg2, 4096, (uint16)0x100);
+  for (int i = 0; i < 128; i++) oam_buf[i].y = 0xf0;
+  Sprite_SetX(0, 640);
+  Sprite_SetY(0, 132);
+  sprite_state[0] = 9;
+  sprite_type[0] = 0x41;
+  const Hd2dRect view{530, 40, 790, 270};
+  Hd2dScene_SetView(&view);
+  const uint64_t before = GameplayDigest();
+  const auto before_ppu = *g_zenv.ppu;
+  const auto *picture = __real_Hd2dScene_Capture();
+  Require(picture->valid && picture->num_parts != 0, "preview runs outside the 2D picture");
+  Require(before == GameplayDigest() && std::memcmp(&before_ppu, g_zenv.ppu, sizeof(Ppu)) == 0,
+          "actual sprite capture restores live gameplay and PPU state");
+  Hd2dScene_SetView(nullptr);
+  std::puts("PASS real scene capture restores gameplay and PPU state");
+}
+
 int main(int argc, char **argv) {
   Require(argc >= 2, "choose a test");
   if (std::strcmp(argv[1], "terrain") == 0)
@@ -490,6 +836,16 @@ int main(int argc, char **argv) {
     TestTerrainEdge();
   else if (std::strcmp(argv[1], "room") == 0)
     TestRoom();
+  else if (std::strcmp(argv[1], "boundaries") == 0)
+    TestBoundaries();
+  else if (std::strcmp(argv[1], "references") == 0)
+    TestReferenceSnapshots();
+  else if (std::strcmp(argv[1], "capture-state") == 0)
+    TestCaptureRestoration();
+  else if (std::strcmp(argv[1], "simulation") == 0) {
+    Require(argc == 4, "choose the trace condition and seamless setting");
+    TestSimulation(argv[2], std::strcmp(argv[3], "on") == 0);
+  }
   #ifndef BASELINE_HARNESS
   else if (std::strcmp(argv[1], "native") == 0)
     TestNative();

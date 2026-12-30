@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run desktop regressions with temporary, ROM-free inputs."""
 import argparse
+import ast
 import os
 from pathlib import Path
 import runpy
@@ -16,7 +17,7 @@ def run(args, work, env, expected=0, diagnostic=None):
     print("$", " ".join(str(arg) for arg in args), flush=True)
     result = subprocess.run(args, cwd=work, env=env, capture_output=True, text=True, timeout=180)
     output = result.stdout + result.stderr
-    print(output, end="", flush=True)
+    print("".join(line for line in output.splitlines(keepends=True) if not line.startswith(("TRACE ", "STATE "))), end="", flush=True)
     if result.returncode != expected or (diagnostic and diagnostic not in output):
         raise RuntimeError(f"expected status {expected} and {diagnostic!r}, got {result.returncode}")
     if "runtime error:" in output or "ERROR: AddressSanitizer" in output:
@@ -85,6 +86,44 @@ def test_python_permissions(work):
     print("PASS Python atomic replacement permissions, symlink policy and failed publication", flush=True)
 
 
+def test_simulation(harness, work, env, graphics):
+    run([harness, "boundaries"], work, env)
+    for policy in ("off", "on"):
+        control = None
+        modes = ("none", "snapshot", "replay")
+        if graphics:
+            modes += ("flat", "narrow", "wide", "skip")
+        for condition in modes:
+            output = run([harness, "simulation", condition, policy], work, env)
+            trace = [line for line in output.splitlines() if line.startswith("TRACE ")]
+            if len(trace) != 72:
+                raise RuntimeError(f"simulation trace has {len(trace)} steps for {condition}/{policy}")
+            if control is None:
+                control = trace
+            elif trace != control:
+                index = next(i for i, (left, right) in enumerate(zip(control, trace)) if left != right)
+                raise RuntimeError(f"{condition}/{policy} differs at logical step {index}")
+        print(f"PASS matching 72-step traces with seamless {policy} ({', '.join(modes)})", flush=True)
+
+
+def test_reference_snapshots(harness, work, env):
+    references = Path(__file__).resolve().parents[1] / "saves" / "ref"
+    (work / "saves" / "ref").symlink_to(references, target_is_directory=True)
+    output = run([harness, "references"], work, env)
+    if output.count("*** Loaded slot") != 13 or output.count("*** Replaying slot") != 13:
+        raise RuntimeError("historical reference snapshot load or replay setup failed")
+    print("PASS 13 historical reference snapshots, load and replay setup", flush=True)
+
+
+def test_packaging_import():
+    source = Path(__file__).resolve().parents[1] / "hd2d" / "prepare.py"
+    declarations = [name.name for node in ast.parse(source.read_bytes()).body
+                    if isinstance(node, ast.Import) for name in node.names]
+    if "ctypes.wintypes" not in declarations:
+        raise RuntimeError("the frozen preparation entry point omits ctypes.wintypes")
+    print("PASS explicit frozen Windows ctypes.wintypes import", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("harness", type=Path)
@@ -108,6 +147,11 @@ def main():
             run([harness, "atomic-permissions"], work, env)
             test_launcher(game, work, env)
             test_python_permissions(work)
+            test_packaging_import()
+            test_reference_snapshots(harness, work, env)
+            run([harness, "capture-state"], work, env)
+            simulation_env = env | {"SDL_VIDEODRIVER": "offscreen"}
+            test_simulation(harness, work, simulation_env, args.suite == "all")
         if args.suite != "native":
             run([harness, "terrain"], work, env)
             run([harness, "terrain-edge"], work, env)

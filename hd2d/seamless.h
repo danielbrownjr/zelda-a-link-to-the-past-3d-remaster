@@ -26,6 +26,11 @@ void Seamless_Forget(void);                 // other places: what was cut or kil
 
 // For the 3D view: while this is on, Seamless_Map knows the loaded area as well.
 void Seamless_ShowLoaded(bool on);
+void Seamless_SetPreview(bool on);
+bool Seamless_IsPreview(void);
+void Seamless_RestoreActor(int k);
+bool Seamless_IsFollowing(int k);
+int Seamless_PlayerFeetY(void);
 // Another area takes the place of the loaded one, only in g_ram. The caller puts that back.
 void Seamless_Pretend(int area);
 // For the camera: an area, and the ones around it that no way leads to, all as left, top, right, bottom.
@@ -34,7 +39,7 @@ enum { kSeamlessBlend = 128, kSeamlessViews = 8 };  // this close to a border bo
 int Seamless_Views(int x, int y, SeamlessView *views, int most);
 void Seamless_LoadDrawings(int old);         // its tiles and colours. old: the area whose ones are loaded
 const uint8 *Seamless_Loaded(int area);     // the sprites of an area that shall not come back yet, as bits, or NULL
-extern bool g_seamless_wanted;              // by the player, and the 3D view is on
+extern bool g_seamless_wanted;              // explicit gameplay setting, recorded on logical steps
 
 #ifdef __cplusplus
 }

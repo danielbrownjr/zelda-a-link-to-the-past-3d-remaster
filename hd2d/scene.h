@@ -100,7 +100,6 @@ typedef struct Hd2dStone {
 typedef struct Hd2dLook {
   uint16_t chars[1024 * 16];
   uint16_t colours[128];
-  bool moves;                 // water and flowers are the ones that move in the loaded area
 } Hd2dLook;
 // The same for the figures of a neighbouring area: the second half of their tiles and all of their colours.
 typedef struct Hd2dSheet {
@@ -184,6 +183,7 @@ typedef struct Hd2dScene {
   uint8_t look[kHd2dMaxCells * kHd2dMaxCells];    // 0: as loaded in vram and cgram, else looks[look - 1]
   const uint16_t *full_colours;  // the same when nothing is faded out
   const Hd2dLook *looks;
+  uint64 moving_looks;  // per-scene animation policy for immutable look data
   const Hd2dSheet *sheets;
   bool open_world;            // the areas have no borders, see seamless.h
   int num_views;              // then: what the camera does not show all the same, see Seamless_Views
@@ -261,19 +261,21 @@ void Hd2d_BoulderStarts(int k);  // sprite k is a new boulder
 
 // Enemies beyond the 2D picture. The 3D view sees further than the game cares for.
 typedef struct Hd2dRect { float x0, y0, x1, y1; } Hd2dRect;
-void Hd2dFar_SetView(const Hd2dRect *seen);   // what the camera sees of the map; NULL: no 3D view
+void Hd2dScene_SetView(const Hd2dRect *seen);   // what the camera sees of the map; NULL: no 3D view
 void Hd2dFar_Forget(void);                    // another area or saved state
 void Hd2dFar_ForgetAreas(void);
 void Hd2dFar_Where(int area, int home, int *x, int *y);  // where Link has left it, if he has
-bool Hd2dFar_Sees(int x, int y);                         // is this place of the overworld in the 3D picture?
+bool Hd2dFar_InActivationRange(int x, int y);                         // within the logical actor activation region?
 void Hd2dFar_Drop(int area, int home);  // it has walked on into another area               // the enemies in areas that seamless.c does not keep any more
 void Hd2dFar_KeepArea(int area);              // he leaves it, they stay where they are
+void Hd2dFar_RestoreAreaActor(int area, int home, int k);
 void Hd2dFar_EnterArea(int area);             // and there they are when he comes back
 void Hd2dFar_Leave(int k, int home);          // the game drops sprite k, `home` is its place in the list of the area
 bool Hd2dFar_Waits(int home);                 // it stands somewhere else, do not start it at home
 void Hd2dFar_Ready(int k);                    // sprite k has been set up again
 void Hd2dFar_WakeUp(void);                    // starts the ones that are close again or can be seen
-bool Hd2dFar_Moves(int k);                    // sprite k can be seen, so it acts although it is outside of the 2D picture
+bool Hd2dFar_InRetentionRange(int k);
+bool Hd2dFar_Moves(int k);                    // extended logical retention for an overworld actor
 bool Hd2dFar_MakeRoom(int last);              // frees one of the sprites 0..last for one close by
 
 extern float g_hd2d_dev_zoom;  // for whole rooms in one picture: the camera is this much further away, and all parts of a room are visible

@@ -9,6 +9,7 @@
 #include "hd2d/language.h"
 #include "hd2d/notice.h"
 #include "hd2d/settings.h"
+#include "hd2d/seamless.h"
 extern "C" {
 #include "src/config.h"
 #include "src/util.h"
@@ -198,7 +199,7 @@ void Change(int item, int by) {  // by 0: the main button
     break;
   case kCamera: flip(p.camera); break;
   case kSoft: flip(p.soft); break;
-  case kSeamless: flip(p.seamless); break;
+  case kSeamless: flip(p.seamless); g_seamless_wanted = p.seamless != 0; break;
   case kGlow: Hd2d_Switch(1); break;
   case kDay: hd2d::ClockSet(!hd2d::ClockOn()); break;
   case kHour: hd2d::ClockSkip(by < 0 ? -1.0f : 1.0f); break;
@@ -299,6 +300,7 @@ extern "C" void Hd2dSettings_Load(void) {
   SDL_Locale *l = SDL_GetPreferredLocales();
   p.german = l && l->language && !strcmp(l->language, "de");
   SDL_free(l);
+  g_seamless_wanted = p.seamless != 0;
   if (getenv("HD2D_DEV")) { p.german = 1, p.vsync = 0; return; }  // checks have nothing to do with what the player chose
   if (FILE *f = fopen(kFile, "r")) {
     char name[32];
@@ -333,6 +335,7 @@ extern "C" void Hd2dSettings_Load(void) {
     }
     fclose(f);
   }
+  g_seamless_wanted = p.seamless != 0;
   Hd2d_NoNotice();
   ApplyItems();
   if (!g_config.enable_msu && p.own_music) g_config.enable_msu = MusicFiles();

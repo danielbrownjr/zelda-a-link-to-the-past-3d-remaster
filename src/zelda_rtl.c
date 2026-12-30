@@ -1,6 +1,8 @@
 #include <errno.h>
 #include <limits.h>
 #include "hd2d/seamless.h"
+#include "hd2d/gameplay_state.h"
+#include "hd2d/settings.h"
 #include "hd2d/scene.h"
 #include "zelda_rtl.h"
 #include "variables.h"
@@ -176,7 +178,18 @@ static void ConfigurePpuSideSpace() {
   PpuSetExtraSideSpace(g_zenv.ppu, extra_left, extra_right, extra_bottom);
 }
 
+// A one-shot scanline interrupt is consumed on the logical frame, even if
+// no picture is drawn. Presentation may read the latch more than once.
+static uint8 g_display_irq;
+
 void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
+  static Ppu display_ppu;
+  Dma display_dma = *g_zenv.dma;
+  Ppu *const live_ppu = g_zenv.ppu;
+  Dma *const live_dma = g_zenv.dma;
+  display_ppu = *live_ppu;
+  g_zenv.ppu = &display_ppu;
+  g_zenv.dma = &display_dma;
   SimpleHdma hdma_chans[2];
 
   PpuBeginDrawing(g_zenv.ppu, pixel_buffer, pitch, render_flags);
@@ -204,20 +217,18 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
   int height = render_flags & kPpuRenderFlags_Height240 ? 240 : 224;
 
   for (int i = 0; i <= height; i++) {
-    if (i == 128 && irq_flag) {
+    if (i == 128 && g_display_irq) {
       zelda_ppu_write(BG3HOFS, selectfile_var8);
       zelda_ppu_write(BG3HOFS, selectfile_var8 >> 8);
       zelda_ppu_write(BG3VOFS, 0);
       zelda_ppu_write(BG3VOFS, 0);
-      if (irq_flag & 0x80) {
-        irq_flag = 0;
-        zelda_snes_dummy_write(NMITIMEN, 0x81);
-      }
     }
     ppu_runLine(g_zenv.ppu, i);
     SimpleHdma_DoLine(&hdma_chans[0]);
     SimpleHdma_DoLine(&hdma_chans[1]);
   }
+  g_zenv.ppu = live_ppu;
+  g_zenv.dma = live_dma;
 }
 
 void HdmaSetup(uint32 addr6, uint32 addr7, uint8 transfer_unit, uint8 reg6, uint8 reg7, uint8 indirect_bank) {
@@ -383,6 +394,8 @@ static void InternalSaveLoad(SaveLoadFunc *func, void *ctx) {
 
 void ZeldaReset(bool preserve_sram) {
   frame_ctr_dbg = 0;
+  g_display_irq = 0;
+  Seamless_Forget();
   dma_reset(g_zenv.dma);
   ppu_reset(g_zenv.ppu);
   memset(g_zenv.ram, 0, 0x20000);
@@ -395,11 +408,12 @@ void ZeldaReset(bool preserve_sram) {
 
 }
 
-static void LoadSnesState(SaveLoadFunc *func, void *ctx) {
+static void LoadSnesState(SaveLoadFunc *func, void *ctx, bool legacy) {
   // Do the actual loading
   ZeldaApuLock();
   InternalSaveLoad(func, ctx);
-  memcpy(g_zenv.ram + 0x1DBA0, g_zenv.ram + 0x1b00, 224 * 2); // hdma table was moved
+  if (legacy) memcpy(g_zenv.ram + 0x1DBA0, g_zenv.ram + 0x1b00, 224 * 2);
+  g_display_irq = irq_flag;
 
   ZeldaRestoreMusicAfterLoad_Locked(false);
   ZeldaApuUnlock();
@@ -407,7 +421,6 @@ static void LoadSnesState(SaveLoadFunc *func, void *ctx) {
 }
 
 static void SaveSnesState(SaveLoadFunc *func, void *ctx) {
-  memcpy(g_zenv.ram + 0x1b00, g_zenv.ram + 0x1DBA0, 224 * 2); // hdma table was moved
   ZeldaApuLock();
   ZeldaSaveMusicStateToRam_Locked();
   InternalSaveLoad(func, ctx);
@@ -427,7 +440,7 @@ typedef struct StateRecorder {
   bool replay_mode;
 
   ByteArray log;
-  ByteArray base_snapshot;
+  ByteArray base_snapshot, base_gameplay;
 } StateRecorder;
 
 static StateRecorder state_recorder;
@@ -459,8 +472,6 @@ void StateRecorder_Record(StateRecorder *sr, uint16 inputs) {
     //      printf("%.2x ", sr->log.data[lb++]);
     //    printf("\n");
   }
-  sr->frames_since_last++;
-  sr->total_frames++;
 }
 
 void StateRecorder_RecordPatchByte(StateRecorder *sr, uint32 addr, const uint8 *value, int num) {
@@ -518,36 +529,84 @@ static bool ValidateReplayLog(MemBlk log, size_t resume_position) {
   return boundary;
 }
 
+enum { kGameplaySnapshotVersion = 2, kMaxGameplaySnapshotSize = 2 * 1024 * 1024 };
+
+static bool TransferGameplay(MemBlk bytes, bool apply) {
+  return Seamless_LoadGameplay(&bytes, apply) && Hd2dFar_LoadGameplay(&bytes, apply) && !bytes.size;
+}
+
+static void SaveGameplay(ByteArray *out) {
+  Seamless_SaveGameplay(out);
+  Hd2dFar_SaveGameplay(out);
+}
+
+static void WriteSnapshotWord(uint8 *out, uint32 value) {
+  for (unsigned i = 0; i < 4; i++) out[i] = value >> (i * 8);
+}
+
+static bool CopySnapshotBytes(ByteArray *out, MemBlk bytes) {
+  if (!bytes.size) return true;
+  out->data = malloc(bytes.size);
+  if (!out->data) return false;
+  out->size = out->capacity = bytes.size;
+  memcpy(out->data, bytes.ptr, bytes.size);
+  return true;
+}
+
+static void FreeRecorderPayload(StateRecorder *sr) {
+  ByteArray_Destroy(&sr->log);
+  ByteArray_Destroy(&sr->base_snapshot);
+  ByteArray_Destroy(&sr->base_gameplay);
+}
+
 static bool StateRecorder_Load(StateRecorder *sr, MemBlk file, bool replay_mode) {
   if (file.size < kSnapshotHeaderSize) return false;
   uint32 hdr[8];
   for (size_t i = 0; i < countof(hdr); i++) hdr[i] = ReadLe32(file.ptr + i * 4);
-  if (hdr[0] != 1 || hdr[3] >= (1 << 12) || hdr[4] > hdr[1] || hdr[7] > hdr[1] ||
-      (hdr[5] >> 1) > hdr[2] || hdr[2] > file.size - kSnapshotHeaderSize)
+  const bool legacy = hdr[0] == 1;
+  if ((!legacy && hdr[0] != kGameplaySnapshotVersion) || hdr[3] >= (1 << 12) ||
+      hdr[4] > hdr[1] || hdr[7] > hdr[1] || (hdr[5] >> 1) > hdr[2])
     return false;
 
   size_t snapshot_size = 0;
   InternalSaveLoad(MeasureSnapshot, &snapshot_size);
+  if (hdr[6] != snapshot_size) return false;
+  MemBlk rest = {file.ptr + kSnapshotHeaderSize, file.size - kSnapshotHeaderSize};
   const size_t base_size = (hdr[5] & 1) ? snapshot_size : 0;
-  if (hdr[6] != snapshot_size ||
-      file.size - kSnapshotHeaderSize - hdr[2] != base_size + snapshot_size)
-    return false;
+  MemBlk log = {Gameplay_Take(&rest, hdr[2]), hdr[2]};
+  MemBlk base = {Gameplay_Take(&rest, base_size), base_size};
+  const uint8 *current = Gameplay_Take(&rest, snapshot_size);
+  if (!log.ptr || !base.ptr || !current || !ValidateReplayLog(log, hdr[5] >> 1)) return false;
+  MemBlk base_gameplay = {0}, current_gameplay = {0};
+  if (!legacy) {
+    const uint8 *sizes = Gameplay_Take(&rest, 8);
+    if (!sizes) return false;
+    base_gameplay.size = ReadLe32(sizes);
+    current_gameplay.size = ReadLe32(sizes + 4);
+    if ((!base_size && base_gameplay.size) || base_gameplay.size > kMaxGameplaySnapshotSize ||
+        !current_gameplay.size || current_gameplay.size > kMaxGameplaySnapshotSize)
+      return false;
+    base_gameplay.ptr = Gameplay_Take(&rest, base_gameplay.size);
+    current_gameplay.ptr = Gameplay_Take(&rest, current_gameplay.size);
+    if (!base_gameplay.ptr || !current_gameplay.ptr ||
+        (base_gameplay.size && !TransferGameplay(base_gameplay, false)) ||
+        !TransferGameplay(current_gameplay, false))
+      return false;
+  }
+  if (rest.size) return false;
 
-  MemBlk log = {file.ptr + kSnapshotHeaderSize, hdr[2]};
-  if (!ValidateReplayLog(log, hdr[5] >> 1)) return false;
-  const uint8 *base = log.ptr + log.size;
   StateRecorder incoming = {0};
-  incoming.log.size = incoming.log.capacity = log.size;
-  incoming.base_snapshot.size = incoming.base_snapshot.capacity = base_size;
-  if (log.size) incoming.log.data = malloc(log.size);
-  if (base_size) incoming.base_snapshot.data = malloc(base_size);
-  if ((log.size && !incoming.log.data) || (base_size && !incoming.base_snapshot.data)) {
-    ByteArray_Destroy(&incoming.log);
-    ByteArray_Destroy(&incoming.base_snapshot);
+  if (!CopySnapshotBytes(&incoming.log, log) ||
+      !CopySnapshotBytes(&incoming.base_snapshot, base) ||
+      !CopySnapshotBytes(&incoming.base_gameplay, base_gameplay)) {
+    FreeRecorderPayload(&incoming);
     return false;
   }
-  if (log.size) memcpy(incoming.log.data, log.ptr, log.size);
-  if (base_size) memcpy(incoming.base_snapshot.data, base, base_size);
+  if (legacy && base_size) {
+    // A legacy base can be saved again as v2 without losing its relocated HDMA data.
+    uint8 *ram = incoming.base_snapshot.data + snapshot_size - 0x20000 - 4;
+    memcpy(ram + 0x1dba0, ram + 0x1b00, 224 * 2);
+  }
   incoming.total_frames = hdr[1];
   incoming.last_inputs = replay_mode ? 0 : hdr[3];
   incoming.frames_since_last = replay_mode ? 0 : hdr[4];
@@ -555,18 +614,23 @@ static bool StateRecorder_Load(StateRecorder *sr, MemBlk file, bool replay_mode)
   incoming.replay_frame_counter = replay_mode ? 0 : hdr[7];
   incoming.replay_mode = replay_mode || incoming.replay_frame_counter != 0;
 
-  Hd2dFar_Forget();
   Seamless_Forget();
   if (replay_mode && !base_size) {
     ZeldaReset(false);
   } else {
-    uint8 *snapshot = (uint8 *)(base + (replay_mode ? 0 : base_size));
+    uint8 *snapshot = (uint8 *)(replay_mode ? base.ptr : current);
     LoadFuncState state = {snapshot, snapshot + snapshot_size};
-    LoadSnesState(&loadFunc, &state);
+    LoadSnesState(&loadFunc, &state, legacy);
     assert(state.p == state.pend);
+    MemBlk gameplay = replay_mode ? base_gameplay : current_gameplay;
+    if (gameplay.size) {
+      const bool loaded = TransferGameplay(gameplay, true);  // both records validated before publication
+      assert(loaded);
+      (void)loaded;
+      g_hd2d_prefs.seamless = g_seamless_wanted;
+    }
   }
-  ByteArray_Destroy(&sr->log);
-  ByteArray_Destroy(&sr->base_snapshot);
+  FreeRecorderPayload(sr);
   *sr = incoming;
   return true;
 }
@@ -574,45 +638,50 @@ static bool StateRecorder_Load(StateRecorder *sr, MemBlk file, bool replay_mode)
 static bool StateRecorder_Save(FILE *f, void *context) {
   StateRecorder *sr = context;
   uint32 hdr[8] = { 0 };
-  ByteArray arr = { 0 };
+  ByteArray arr = {0}, gameplay = {0};
   SaveSnesState(&saveFunc, &arr);
+  SaveGameplay(&gameplay);
   assert(sr->base_snapshot.size == 0 || sr->base_snapshot.size == arr.size);
 
-  if (sr->log.size > kMaxSnapshotFile - kSnapshotHeaderSize - sr->base_snapshot.size - arr.size) {
+  const size_t fixed = kSnapshotHeaderSize + sr->base_snapshot.size + arr.size + 8;
+  if (sr->base_gameplay.size > kMaxGameplaySnapshotSize || gameplay.size > kMaxGameplaySnapshotSize ||
+      sr->log.size > kMaxSnapshotFile - fixed - sr->base_gameplay.size - gameplay.size) {
     ByteArray_Destroy(&arr);
+    ByteArray_Destroy(&gameplay);
     return false;
   }
-  hdr[0] = 1;
+  hdr[0] = kGameplaySnapshotVersion;
   hdr[1] = sr->total_frames;
   hdr[2] = (uint32)sr->log.size;
   hdr[3] = sr->last_inputs;
   hdr[4] = sr->frames_since_last;
   hdr[5] = sr->base_snapshot.size ? 1 : 0;
   hdr[6] = (uint32)arr.size;
-  // If saving while in replay mode, also need to persist
-  // sr->replay_pos_last_complete and sr->replay_frame_counter
-  // so the replaying can be resumed.
   if (sr->replay_mode) {
     hdr[5] |= sr->replay_pos_last_complete << 1;
     hdr[7] = sr->replay_frame_counter;
   }
-  uint8 header[kSnapshotHeaderSize];
-  for (size_t i = 0; i < countof(hdr); i++)
-    for (size_t j = 0; j < 4; j++)
-      header[i * 4 + j] = hdr[i] >> (j * 8);
+  uint8 header[kSnapshotHeaderSize], sizes[8];
+  for (size_t i = 0; i < countof(hdr); i++) WriteSnapshotWord(header + i * 4, hdr[i]);
+  WriteSnapshotWord(sizes, (uint32)sr->base_gameplay.size);
+  WriteSnapshotWord(sizes + 4, (uint32)gameplay.size);
   bool ok = fwrite(header, 1, sizeof(header), f) == sizeof(header) &&
             (!sr->log.size || fwrite(sr->log.data, 1, sr->log.size, f) == sr->log.size) &&
             (!sr->base_snapshot.size || fwrite(sr->base_snapshot.data, 1, sr->base_snapshot.size, f) == sr->base_snapshot.size) &&
-            fwrite(arr.data, 1, arr.size, f) == arr.size;
+            fwrite(arr.data, 1, arr.size, f) == arr.size &&
+            fwrite(sizes, 1, sizeof(sizes), f) == sizeof(sizes) &&
+            (!sr->base_gameplay.size || fwrite(sr->base_gameplay.data, 1, sr->base_gameplay.size, f) == sr->base_gameplay.size) &&
+            fwrite(gameplay.data, 1, gameplay.size, f) == gameplay.size;
   ByteArray_Destroy(&arr);
+  ByteArray_Destroy(&gameplay);
   return ok;
 }
 
 void StateRecorder_ClearKeyLog(StateRecorder *sr) {
   printf("Clearing key log!\n");
-  Seamless_Forget();
-  sr->base_snapshot.size = 0;
+  sr->base_snapshot.size = sr->base_gameplay.size = 0;
   SaveSnesState(&saveFunc, &sr->base_snapshot);
+  SaveGameplay(&sr->base_gameplay);
   ByteArray old_log = sr->log;
   int old_frames_since_last = sr->frames_since_last;
   memset(&sr->log, 0, sizeof(sr->log));
@@ -769,13 +838,17 @@ bool ZeldaRunFrame(int inputs) {
         StateRecorder_RecordPatchByte(&state_recorder, kRam_BugsFixed, &g_ram[kRam_BugsFixed], 1);
       }
 
-      const uint32 wanted_features = g_wanted_zelda_features | (g_seamless_wanted ? kFeatures0_SeamlessWorld : 0);
+      const uint32 wanted_features = (g_wanted_zelda_features & ~kFeatures0_SeamlessWorld) |
+          (g_seamless_wanted ? kFeatures0_SeamlessWorld : 0);
       if (enhanced_features0 != wanted_features) {
         enhanced_features0 = wanted_features;
         EmuSyncMemoryRegion(&enhanced_features0, sizeof(enhanced_features0));
         StateRecorder_RecordPatchByte(&state_recorder, kRam_Features0, (uint8 *)&enhanced_features0, 4);
       }
     }
+    // Input and automatic feature/APU patches take effect on this same step.
+    state_recorder.frames_since_last++;
+    state_recorder.total_frames++;
   }
 
   int run_what;
@@ -798,6 +871,12 @@ bool ZeldaRunFrame(int inputs) {
     g_emu_runframe(inputs, run_what);
   }
 
+  g_display_irq = irq_flag;
+  if (irq_flag & 0x80) {
+    irq_flag = 0;
+    EmuSyncMemoryRegion(&irq_flag, 1);
+    zelda_snes_dummy_write(NMITIMEN, 0x81);
+  }
   ZeldaPushApuState();
 
   return is_replay;
@@ -844,6 +923,7 @@ static const char *const kReferenceSaves[] = {
 };
 
 void SaveLoadSlot(int cmd, int which) {
+  if (Seamless_IsPreview()) return;
   char name[128];
   if (which < 0) return;
   if (which & 256) {
@@ -961,6 +1041,7 @@ static bool BackUpSram(FILE *from) {
 }
 
 void ZeldaWriteSram() {
+  if (Seamless_IsPreview()) return;
   FILE *from = OpenRegularFileForRead("saves/sram.dat");
   if (from) {
     bool backed_up = BackUpSram(from);

@@ -263,7 +263,7 @@ public:
         const uint8_t look_index = extra ? extra->look : s.look[i];
         // A neighbour keeps its tiles and colours, only its water moves along.
         const Hd2dLook *look = look_index ? &s.looks[look_index - 1] : nullptr;
-        bool live = !look || (look->moves && (unsigned)((t & 0x3ff) - kHd2dMovingTile) < kHd2dMovingTiles);
+        bool live = !look || ((s.moving_looks >> (look_index - 1) & 1) && (unsigned)((t & 0x3ff) - kHd2dMovingTile) < kHd2dMovingTiles);
         if (!all && t == words_[i] && look_index == look_[i] && !(live && tile_changed[t & 0x3ff]) && !(!look && pal_changed[t >> 10 & 7])) continue;
         words_[i] = t, look_[i] = look_index;
         const uint16_t *colours = look ? look->colours : pal_;
@@ -1886,7 +1886,6 @@ GLuint Renderer::PostEffects(int rw, int rh, float aspect, float link_z) {
 }
 
 bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int width, int height) {
-  g_seamless_wanted = enabled_ && g_hd2d_prefs.seamless;  // the original picture can only show the loaded area
   auto now = std::chrono::steady_clock::now();
   if (g_hd2d_dev_tick >= 0) now = start_ + std::chrono::microseconds((long long)g_hd2d_dev_tick * 1000000 / 60);  // a film: every picture is 1/60 s
   float dt = std::min(std::chrono::duration<float>(now - last_).count(), 0.1f);
@@ -1906,7 +1905,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
       Draw(flat_tex, flat_w, flat_h, target, width, height);
       g_hd2d_dev_zoom = zoom;
       in_land_ = false;
-      Hd2dFar_SetView(nullptr);
+      Hd2dScene_SetView(nullptr);
     }
     if (!title || !stage.land) last_ = now, mix_ = 0, have_ground_ = have_window_ = false;
     mix_ = 1;
@@ -1920,7 +1919,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   else mix_ = std::min(std::max(mix_ + (on ? dt : -dt) / 0.35f, 0.0f), 1.0f);
   if (s.black && enabled_ && width >= 16 && height >= 16) {
     mix_ = 1, have_ground_ = have_window_ = false;  // the next place begins in 3D at once
-    Hd2dFar_SetView(nullptr);
+    Hd2dScene_SetView(nullptr);
     glBindFramebuffer(GL_FRAMEBUFFER, target), glDisable(GL_SCISSOR_TEST), glClearColor(0, 0, 0, 1), glClear(GL_COLOR_BUFFER_BIT);
     return true;
   }
@@ -1930,7 +1929,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   if (in_land_ || instant_ || !have_ground_ || std::fabs(pitch - g_pitch) < 0.002f) g_pitch = pitch;
   else g_pitch += (pitch - g_pitch) * (1 - std::exp(-dt / 0.07f));
   if (mix_ <= 0 || width < 16 || height < 16) {
-    Hd2dFar_SetView(nullptr);
+    Hd2dScene_SetView(nullptr);
     return false;
   }
   if (!ready_) Init();
@@ -2164,7 +2163,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
     seen.y0 = std::min(seen.y0, cy - north), seen.x0 = std::min(seen.x0, cx - wide_there + side * half_w), seen.x1 = std::max(seen.x1, cx + wide_there + side * half_w);
   }
   seen.y1 = cy + low + 140;
-  Hd2dFar_SetView(&seen);
+  Hd2dScene_SetView(&seen);
   Mat4 view = LookAt(eye, at + lens, { 0, 1, 0 });
   Mat4 vp = Mul(Perspective(kTanHalfFov, aspect, 40, 1600 * g_hd2d_dev_zoom, side, up), view);
   const Hd2dDrama &drama = g_hd2d_drama;
@@ -2490,8 +2489,7 @@ bool g_setup_failed;
 void FallBackTo2d(GLuint target) {
   g_setup_failed = true;
   g_renderer.SetEnabled(false, true);
-  g_seamless_wanted = false;
-  Hd2dFar_SetView(nullptr);
+  Hd2dScene_SetView(nullptr);
   glBindFramebuffer(GL_FRAMEBUFFER, target);
   glDisable(GL_BLEND), glDisable(GL_DEPTH_TEST), glDisable(GL_CULL_FACE), glDisable(GL_SCISSOR_TEST);
   glDepthMask(GL_TRUE);

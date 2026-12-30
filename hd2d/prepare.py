@@ -2,7 +2,7 @@
 # With a ROM in another language it makes zelda3_language_<code>.dat instead, the texts of the game.
 # Called by the game at its first start. Nothing leaves this computer.
 import hashlib, os, shutil, subprocess, sys, tempfile
-import ctypes  # Include the Windows asset publisher dependency in the frozen tool.
+import ctypes.wintypes  # PyInstaller does not scan the asset modules bundled as data.
 
 def is_usa(rom):
     with open(rom, 'rb') as f:
