@@ -9,6 +9,7 @@ extern "C" {
 enum { kLanguage_None = -1, kLanguage_Unreadable = -2, kLanguage_Usa = 0, kLanguage_Count = 11 };
 int Hd2dLanguage_OfRom(const char *path);       // which ROM is this? Or one of the two above
 const char *Hd2dLanguage_Name(int language);
+bool Hd2dLanguage_IsPrepared(int language);
 void Hd2dLanguage_File(int language, char *to, size_t size);
 bool Hd2dLanguage_Has(int language);            // its texts are there
 bool Hd2dLanguage_Others(void);                 // there is something to choose from

@@ -5,6 +5,7 @@
 #include "hd2d/first_start.h"
 #include "hd2d/language.h"
 #include "hd2d/settings.h"
+#include "src/assets.h"
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h>
@@ -49,7 +50,6 @@ static bool Exists(const char *path) {
   if (f) fclose(f);
   return f != NULL;
 }
-bool Hd2dFirstStart_Needed(void) { return !Exists(kData); }
 
 // SHA-1, to tell a wrong file at once instead of failing in the middle.
 static void Sha1(const Uint8 *data, size_t size, char *hex) {
@@ -159,7 +159,8 @@ bool Hd2dRom_Make(const char *path, const char *file) {
     code = Close(p);
   }
   if (log) fclose(log);
-  return code == 0 && Exists(file);
+  if (code != 0) return false;
+  return strcmp(file, kData) == 0 ? ZeldaReadAssets(false) == kAssetsReady : Exists(file);
 }
 static const char *g_file;  // what comes out of it
 static int Make(void *path) {
@@ -192,7 +193,7 @@ int Hd2dFirstStart_Silent(int argc, char **argv, bool ready) {
       return 1;
     }
     Hd2dLanguage_File(language, file, sizeof(file));
-    if (Exists(file)) language = 0;  // added before
+    if (Hd2dLanguage_IsPrepared(language)) language = 0;  // already added and valid
   }
   if (ready && !language) { printf("progress 1 Already built\n"); return 0; }
   if (!ready) {
@@ -202,7 +203,10 @@ int Hd2dFirstStart_Silent(int argc, char **argv, bool ready) {
   }
   if (language) {
     printf("progress 0.8 Adding the language: %s\n", Hd2dLanguage_Name(language)), fflush(stdout);
-    if (!Hd2dRom_Make(other, file)) { printf("The language could not be added. The last message was: %s\n", g_last); return 1; }
+    if (!Hd2dRom_Make(other, file) || !Hd2dLanguage_IsPrepared(language)) {
+      printf("The language could not be added. The last message was: %s\n", g_last);
+      return 1;
+    }
     Hd2dLanguage_Choose(language);
   }
   printf("progress 1 Ready\n");
@@ -219,8 +223,18 @@ bool Hd2dFirstStart(void) {
   if (SDL_Init(SDL_INIT_VIDEO) != 0) { fprintf(stderr, "%s is missing. Make it with: python3 hd2d/prepare.py <your ROM>\n", kData); return false; }
   SDL_Window *window = SDL_CreateWindow("Zelda 3 HD-2D", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, kW * 3, kH * 3, SDL_WINDOW_ALLOW_HIGHDPI);
   SDL_Renderer *renderer = window ? SDL_CreateRenderer(window, -1, 0) : NULL;
-  if (!renderer) { fprintf(stderr, "%s\n", SDL_GetError()); return false; }
+  if (!renderer) {
+    fprintf(stderr, "%s\n", SDL_GetError());
+    if (window) SDL_DestroyWindow(window);
+    return false;
+  }
   SDL_Texture *texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, kW, kH);
+  if (!texture) {
+    fprintf(stderr, "%s\n", SDL_GetError());
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    return false;
+  }
   SDL_RenderSetLogicalSize(renderer, kW, kH);
   enum { kAsk, kChoosing, kMaking } state = kAsk;
   bool usa = false;  // the game is there, now it is about a language
@@ -252,7 +266,13 @@ bool Hd2dFirstStart(void) {
     if (usa && state == kAsk && !other[0] && (open || (script && !shot))) { done = true; break; }  // to the game
     if (state == kAsk && open && !got && !usa) {
       SDL_AtomicSet(&g_busy, 1), state = kChoosing;
-      SDL_DetachThread(SDL_CreateThread(Choose, "choose", NULL));
+      SDL_Thread *worker = SDL_CreateThread(Choose, "choose", NULL);
+      if (worker) SDL_DetachThread(worker);
+      else {
+        SDL_AtomicSet(&g_busy, 0);
+        state = kAsk;
+        trouble = T("DATEIAUSWAHL NICHT VERF]GBAR", "FILE PICKER COULD NOT START");
+      }
     } else if (state == kChoosing && !SDL_AtomicGet(&g_busy)) {
       state = kAsk;
       const int what = g_choice[0] ? Hd2dLanguage_OfRom(g_choice) : 0;
@@ -260,7 +280,8 @@ bool Hd2dFirstStart(void) {
       else if (g_choice[0]) snprintf(path, sizeof(path), "%s", g_choice), got = true;
     } else if (state == kMaking && !SDL_AtomicGet(&g_busy)) {
       state = kAsk;
-      const bool good = SDL_AtomicGet(&g_result) == 1;
+      const bool good = SDL_AtomicGet(&g_result) == 1 &&
+                        (!usa || Hd2dLanguage_IsPrepared(language));
       if (good && !usa) usa = true, trouble = NULL;
       else if (good) { Hd2dLanguage_Choose(language), done = true; break; }
       if (usa && !good) other[0] = 0;
@@ -271,13 +292,17 @@ bool Hd2dFirstStart(void) {
       trouble = kind == kLanguage_Unreadable ? T("DIE DATEI L[SST SICH NICHT LESEN.", "THE FILE CANNOT BE READ.") : kind != kLanguage_Usa ? T("DAS IST NICHT DIE USA-FASSUNG DES SPIELS.", "THIS IS NOT THE USA VERSION OF THE GAME.") : NULL;
       if (kind == kLanguage_Usa) {
         SDL_AtomicSet(&g_busy, 1), SDL_AtomicSet(&g_result, 0), state = kMaking, g_file = kData;
-        SDL_DetachThread(SDL_CreateThread(Make, "make", path));
+        SDL_Thread *worker = SDL_CreateThread(Make, "make", path);
+        if (worker) SDL_DetachThread(worker);
+        else SDL_AtomicSet(&g_busy, 0);
       }
     }
     if (usa && other[0] && state == kAsk) {
       Hd2dLanguage_File(language, file, sizeof(file));
       SDL_AtomicSet(&g_busy, 1), SDL_AtomicSet(&g_result, 0), state = kMaking, g_file = file;
-      SDL_DetachThread(SDL_CreateThread(Make, "make", other));
+      SDL_Thread *worker = SDL_CreateThread(Make, "make", other);
+      if (worker) SDL_DetachThread(worker);
+      else SDL_AtomicSet(&g_busy, 0);
     }
     const unsigned gold = 0xffd8a830, white = 0xfff8f8f8, grey = 0xffa8a8b8, red = 0xfff87060;
     for (int y = 0; y < kH; y++)
@@ -318,9 +343,11 @@ bool Hd2dFirstStart(void) {
     SDL_RenderClear(renderer), SDL_RenderCopy(renderer, texture, NULL, NULL), SDL_RenderPresent(renderer);
     if (shot && (usa ? state == kAsk : frame == 40)) {
       FILE *f = fopen(shot, "wb");
-      fprintf(f, "P6 %d %d 255\n", kW, kH);
-      for (int i = 0; i < kW * kH; i++) fputc(px[i] >> 16 & 255, f), fputc(px[i] >> 8 & 255, f), fputc(px[i] & 255, f);
-      fclose(f);
+      if (f) {
+        fprintf(f, "P6 %d %d 255\n", kW, kH);
+        for (int i = 0; i < kW * kH; i++) fputc(px[i] >> 16 & 255, f), fputc(px[i] >> 8 & 255, f), fputc(px[i] & 255, f);
+        fclose(f);
+      } else fprintf(stderr, "Could not write the first-start test picture.\n");
       if (!script || trouble || usa) closed = true;
     }
     SDL_Delay(16);

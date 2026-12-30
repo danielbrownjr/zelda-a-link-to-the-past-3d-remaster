@@ -1,3 +1,5 @@
+#include <errno.h>
+#include <limits.h>
 #include "hd2d/seamless.h"
 #include "hd2d/scene.h"
 #include "zelda_rtl.h"
@@ -479,68 +481,107 @@ void StateRecorder_RecordPatchByte(StateRecorder *sr, uint32 addr, const uint8 *
   //  printf("\n");
 }
 
-void ReadFromFile(FILE *f, void *data, size_t n) {
-  if (fread(data, 1, n, f) != n)
-    Die("fread failed\n");
+enum { kSnapshotHeaderSize = 32, kMaxSnapshotFile = 64 * 1024 * 1024 };
+
+static void MeasureSnapshot(void *ctx, void *data, size_t length) {
+  (void)data;
+  *(size_t *)ctx += length;
 }
 
-void StateRecorder_Load(StateRecorder *sr, FILE *f, bool replay_mode) {
+static bool ReadReplayExtra(const uint8 **cur, const uint8 *end, int *total) {
+  uint8 byte;
+  do {
+    if (*cur == end || *total > INT_MAX - **cur) return false;
+    byte = *(*cur)++;
+    *total += byte;
+  } while (byte == 255);
+  return true;
+}
+
+static bool ValidateReplayLog(MemBlk log, size_t resume_position) {
+  const uint8 *cur = log.ptr, *end = log.ptr + log.size;
+  bool boundary = resume_position == log.size;
+  while (cur != end) {
+    if ((size_t)(cur - log.ptr) == resume_position) boundary = true;
+    uint8 cmd = *cur++;
+    if (cmd >= 0xd0) return false;
+    int mask = cmd < 0xc0 ? 15 : 1;
+    int delay = cmd & mask;
+    if (delay == mask && !ReadReplayExtra(&cur, end, &delay)) return false;
+    if (cmd >= 0xc0) {
+      int length = 1 + ((cmd >> 2) & 3);
+      if (length == 4 && !ReadReplayExtra(&cur, end, &length)) return false;
+      if ((size_t)(end - cur) < 2 || (size_t)length > (size_t)(end - cur) - 2) return false;
+      cur += 2 + (size_t)length;
+    }
+  }
+  return boundary;
+}
+
+static bool StateRecorder_Load(StateRecorder *sr, MemBlk file, bool replay_mode) {
+  if (file.size < kSnapshotHeaderSize) return false;
+  uint32 hdr[8];
+  for (size_t i = 0; i < countof(hdr); i++) hdr[i] = ReadLe32(file.ptr + i * 4);
+  if (hdr[0] != 1 || hdr[3] >= (1 << 12) || hdr[4] > hdr[1] || hdr[7] > hdr[1] ||
+      (hdr[5] >> 1) > hdr[2] || hdr[2] > file.size - kSnapshotHeaderSize)
+    return false;
+
+  size_t snapshot_size = 0;
+  InternalSaveLoad(MeasureSnapshot, &snapshot_size);
+  const size_t base_size = (hdr[5] & 1) ? snapshot_size : 0;
+  if (hdr[6] != snapshot_size ||
+      file.size - kSnapshotHeaderSize - hdr[2] != base_size + snapshot_size)
+    return false;
+
+  MemBlk log = {file.ptr + kSnapshotHeaderSize, hdr[2]};
+  if (!ValidateReplayLog(log, hdr[5] >> 1)) return false;
+  const uint8 *base = log.ptr + log.size;
+  StateRecorder incoming = {0};
+  incoming.log.size = incoming.log.capacity = log.size;
+  incoming.base_snapshot.size = incoming.base_snapshot.capacity = base_size;
+  if (log.size) incoming.log.data = malloc(log.size);
+  if (base_size) incoming.base_snapshot.data = malloc(base_size);
+  if ((log.size && !incoming.log.data) || (base_size && !incoming.base_snapshot.data)) {
+    ByteArray_Destroy(&incoming.log);
+    ByteArray_Destroy(&incoming.base_snapshot);
+    return false;
+  }
+  if (log.size) memcpy(incoming.log.data, log.ptr, log.size);
+  if (base_size) memcpy(incoming.base_snapshot.data, base, base_size);
+  incoming.total_frames = hdr[1];
+  incoming.last_inputs = replay_mode ? 0 : hdr[3];
+  incoming.frames_since_last = replay_mode ? 0 : hdr[4];
+  incoming.replay_pos = incoming.replay_pos_last_complete = replay_mode ? 0 : hdr[5] >> 1;
+  incoming.replay_frame_counter = replay_mode ? 0 : hdr[7];
+  incoming.replay_mode = replay_mode || incoming.replay_frame_counter != 0;
+
   Hd2dFar_Forget();
   Seamless_Forget();
-  // todo: fix robustness on invalid data.
-  uint32 hdr[8] = { 0 };
-  ReadFromFile(f, hdr, sizeof(hdr));
-
-  assert(hdr[0] == 1);
-
-  sr->total_frames = hdr[1];
-  ByteArray_Resize(&sr->log, hdr[2]);
-  ReadFromFile(f, sr->log.data, sr->log.size);
-  sr->last_inputs = hdr[3];
-  sr->frames_since_last = hdr[4];
-
-  ByteArray_Resize(&sr->base_snapshot, (hdr[5] & 1) ? hdr[6] : 0);
-  ReadFromFile(f, sr->base_snapshot.data, sr->base_snapshot.size);
-
-  sr->replay_next_cmd_at = 0;
-
-  sr->replay_mode = replay_mode;
-  if (replay_mode) {
-    sr->frames_since_last = 0;
-    sr->last_inputs = 0;
-    sr->replay_pos = sr->replay_pos_last_complete = 0;
-    sr->replay_frame_counter = 0;
-    // Load snapshot from |base_snapshot_|, or reset if empty.
-
-    if (sr->base_snapshot.size) {
-      LoadFuncState state = { sr->base_snapshot.data, sr->base_snapshot.data + sr->base_snapshot.size };
-      LoadSnesState(&loadFunc, &state);
-      assert(state.p == state.pend);
-    } else {
-      ZeldaReset(false);
-    }
+  if (replay_mode && !base_size) {
+    ZeldaReset(false);
   } else {
-    // Resume replay from the saved position?
-    sr->replay_pos = sr->replay_pos_last_complete = hdr[5] >> 1;
-    sr->replay_frame_counter = hdr[7];
-    sr->replay_mode = (sr->replay_frame_counter != 0);
-
-    ByteArray arr = { 0 };
-    ByteArray_Resize(&arr, hdr[6]);
-    ReadFromFile(f, arr.data, arr.size);
-    LoadFuncState state = { arr.data, arr.data + arr.size };
+    uint8 *snapshot = (uint8 *)(base + (replay_mode ? 0 : base_size));
+    LoadFuncState state = {snapshot, snapshot + snapshot_size};
     LoadSnesState(&loadFunc, &state);
-    ByteArray_Destroy(&arr);
     assert(state.p == state.pend);
   }
+  ByteArray_Destroy(&sr->log);
+  ByteArray_Destroy(&sr->base_snapshot);
+  *sr = incoming;
+  return true;
 }
 
-void StateRecorder_Save(StateRecorder *sr, FILE *f) {
+static bool StateRecorder_Save(FILE *f, void *context) {
+  StateRecorder *sr = context;
   uint32 hdr[8] = { 0 };
   ByteArray arr = { 0 };
   SaveSnesState(&saveFunc, &arr);
   assert(sr->base_snapshot.size == 0 || sr->base_snapshot.size == arr.size);
 
+  if (sr->log.size > kMaxSnapshotFile - kSnapshotHeaderSize - sr->base_snapshot.size - arr.size) {
+    ByteArray_Destroy(&arr);
+    return false;
+  }
   hdr[0] = 1;
   hdr[1] = sr->total_frames;
   hdr[2] = (uint32)sr->log.size;
@@ -555,12 +596,16 @@ void StateRecorder_Save(StateRecorder *sr, FILE *f) {
     hdr[5] |= sr->replay_pos_last_complete << 1;
     hdr[7] = sr->replay_frame_counter;
   }
-  fwrite(hdr, 1, sizeof(hdr), f);
-  fwrite(sr->log.data, 1, hdr[2], f);
-  fwrite(sr->base_snapshot.data, 1, sr->base_snapshot.size, f);
-  fwrite(arr.data, 1, arr.size, f);
-
+  uint8 header[kSnapshotHeaderSize];
+  for (size_t i = 0; i < countof(hdr); i++)
+    for (size_t j = 0; j < 4; j++)
+      header[i * 4 + j] = hdr[i] >> (j * 8);
+  bool ok = fwrite(header, 1, sizeof(header), f) == sizeof(header) &&
+            (!sr->log.size || fwrite(sr->log.data, 1, sr->log.size, f) == sr->log.size) &&
+            (!sr->base_snapshot.size || fwrite(sr->base_snapshot.data, 1, sr->base_snapshot.size, f) == sr->base_snapshot.size) &&
+            fwrite(arr.data, 1, arr.size, f) == arr.size;
   ByteArray_Destroy(&arr);
+  return ok;
 }
 
 void StateRecorder_ClearKeyLog(StateRecorder *sr) {
@@ -800,25 +845,30 @@ static const char *const kReferenceSaves[] = {
 
 void SaveLoadSlot(int cmd, int which) {
   char name[128];
+  if (which < 0) return;
   if (which & 256) {
-    if (cmd == kSaveLoad_Save)
-      return;
-    sprintf(name, "saves/ref/%s", kReferenceSaves[which - 256]);
+    if (cmd == kSaveLoad_Save || (size_t)(which - 256) >= countof(kReferenceSaves)) return;
+    snprintf(name, sizeof(name), "saves/ref/%s", kReferenceSaves[which - 256]);
   } else {
-    sprintf(name, "saves/save%d.sav", which);
+    snprintf(name, sizeof(name), "saves/save%d.sav", which);
   }
-  FILE *f = fopen(name, cmd != kSaveLoad_Save ? "rb" : "wb");
-  if (f) {
-    printf("*** %s slot %d\n",
-      cmd == kSaveLoad_Save ? "Saving" : cmd == kSaveLoad_Load ? "Loading" : "Replaying", which);
-
-    if (cmd != kSaveLoad_Save)
-      StateRecorder_Load(&state_recorder, f, cmd == kSaveLoad_Replay);
-    else
-      StateRecorder_Save(&state_recorder, f);
-
-    fclose(f);
+  if (cmd == kSaveLoad_Save) {
+    if (AtomicWriteFile(name, StateRecorder_Save, &state_recorder))
+      printf("*** Saved slot %d\n", which);
+    return;
   }
+
+  size_t length = 0;
+  uint8 *file = ReadWholeFileBounded(name, kMaxSnapshotFile, &length);
+  if (!file) {
+    if (errno != ENOENT) fprintf(stderr, "Unable to read %s.\n", name);
+    return;
+  }
+  if (StateRecorder_Load(&state_recorder, (MemBlk){file, length}, cmd == kSaveLoad_Replay))
+    printf("*** %s slot %d\n", cmd == kSaveLoad_Load ? "Loaded" : "Replaying", which);
+  else
+    fprintf(stderr, "%s is invalid or incompatible. The current game was kept.\n", name);
+  free(file);
 }
 
 typedef struct StateRecoderMultiPatch {
@@ -878,20 +928,36 @@ void PatchCommand(char c) {
 void ZeldaReadSram() {
   FILE *f = fopen("saves/sram.dat", "rb");
   if (f) {
-    if (fread(g_zenv.sram, 1, 8192, f) != 8192)
-      fprintf(stderr, "Error reading saves/sram.dat\n");
-    fclose(f);
-    EmuSynchronizeWholeState();
+    uint8 data[8192];
+    const bool read_ok = fread(data, 1, sizeof(data), f) == sizeof(data);
+    if (fclose(f) == 0 && read_ok) {
+      memcpy(g_zenv.sram, data, sizeof(data));
+      EmuSynchronizeWholeState();
+    } else {
+      fprintf(stderr, "Error reading saves/sram.dat; current SRAM was kept.\n");
+    }
   }
 }
 
+static bool WriteSramContents(FILE *file, void *data) {
+  return fwrite(data, 1, 8192, file) == 8192;
+}
+
 void ZeldaWriteSram() {
-  rename("saves/sram.dat", "saves/sram.bak");
-  FILE *f = fopen("saves/sram.dat", "wb");
-  if (f) {
-    fwrite(g_zenv.sram, 1, 8192, f);
-    fclose(f);
-  } else {
-    fprintf(stderr, "Unable to write saves/sram.dat\n");
+  // Retain the previous complete SRAM without moving the canonical file out of the way.
+  FILE *from = fopen("saves/sram.dat", "rb");
+  if (from) {
+    uint8 previous[8192];
+    const bool complete = fread(previous, 1, sizeof(previous), from) == sizeof(previous) &&
+                          fgetc(from) == EOF && !ferror(from);
+    if (fclose(from) != 0 || !complete) {
+      fprintf(stderr, "Existing saves/sram.dat is damaged or unreadable. Move it to a backup name before saving.\n");
+      return;
+    }
+    if (!AtomicWriteFile("saves/sram.bak", WriteSramContents, previous)) return;
+  } else if (errno != ENOENT) {
+    fprintf(stderr, "Unable to read saves/sram.dat before saving.\n");
+    return;
   }
-}
+  AtomicWriteFile("saves/sram.dat", WriteSramContents, g_zenv.sram);
+}

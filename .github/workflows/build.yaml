@@ -4,8 +4,12 @@ on:
   push:
     branches:
     - master
+    - fix/hyrule-00b1-stabilization
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-unix:
@@ -20,18 +24,33 @@ jobs:
         - name: Mac
           os: macos-latest
     steps:
-    - uses: actions/checkout@v3
-    - uses: actions/setup-python@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: '3.10'
     - name: Install dependencies for Linux
       if: ${{ matrix.name == 'Linux' }}
       run: |
         sudo apt update
-        sudo apt install -y libsdl2-dev
+        sudo apt install -y libsdl2-dev libegl1 libgl1-mesa-dri
     - name: Install dependencies for Mac
       if: ${{ matrix.name == 'Mac' }}
       run: |
         brew install sdl2 coreutils
     - name: Build
       run: make -j$(nproc) zelda3
+    - name: ROM-free desktop regression
+      if: ${{ matrix.name == 'Linux' }}
+      run: |
+        cc -Werror=misleading-indentation -I . $(sdl2-config --cflags) -fsyntax-only hd2d/scene.c
+        make -j2 test-rom-free
+    - name: AddressSanitizer terrain regression
+      if: ${{ matrix.name == 'Linux' }}
+      env:
+        ASAN_OPTIONS: halt_on_error=1:quarantine_size_mb=48
+      run: |
+        make clean_obj
+        CFLAGS='-O0 -g -fno-omit-frame-pointer -fsanitize=address' make -j2 LDFLAGS=-fsanitize=address tests/hyrule-test
+        python3 tests/run.py tests/hyrule-test ./zelda3 --suite terrain

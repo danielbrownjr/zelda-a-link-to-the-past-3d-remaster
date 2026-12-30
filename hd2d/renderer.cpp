@@ -88,6 +88,8 @@ const Vec3 kSunDir = Normalize({ -0.62f, 1.0f, 0.38f });
 const int kShadowSize = 2048;
 
 // ---------------------------------------------------------------- GL helpers --
+struct GraphicsSetupError {};
+
 class Shader {
 public:
   Shader(const char *vs, const char *fs) {
@@ -97,12 +99,19 @@ public:
       const char *src = i ? fs : vs;
       glShaderSource(s, 1, &src, nullptr);
       glCompileShader(s);
-      Check(s, false);
+      if (!Check(s, false)) {
+        glDeleteShader(s);
+        glDeleteProgram(id_);
+        throw GraphicsSetupError{};
+      }
       glAttachShader(id_, s);
       glDeleteShader(s);
     }
     glLinkProgram(id_);
-    Check(id_, true);
+    if (!Check(id_, true)) {
+      glDeleteProgram(id_);
+      throw GraphicsSetupError{};
+    }
   }
   void Use() const { glUseProgram(id_); }
   void Set(const char *n, int v) const { glUniform1i(Loc(n), v); }
@@ -117,14 +126,14 @@ public:
   void Set(const char *n, const Mat4 &m) const { glUniformMatrix4fv(Loc(n), 1, GL_FALSE, m.m); }
 private:
   GLint Loc(const char *n) const { return glGetUniformLocation(id_, n); }
-  static void Check(GLuint id, bool program) {
+  static bool Check(GLuint id, bool program) {
     GLint ok = 0;
     char log[2048] = "";
     program ? glGetProgramiv(id, GL_LINK_STATUS, &ok) : glGetShaderiv(id, GL_COMPILE_STATUS, &ok);
-    if (ok) return;
+    if (ok) return true;
     program ? glGetProgramInfoLog(id, sizeof(log), nullptr, log) : glGetShaderInfoLog(id, sizeof(log), nullptr, log);
     fprintf(stderr, "hd2d shader error: %s\n", log);
-    exit(1);
+    return false;
   }
  public:
   GLuint id() const { return id_; }
@@ -154,6 +163,10 @@ struct Target {
     glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, GL_RGBA, GL_FLOAT, nullptr);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+      fprintf(stderr, "HD-2D could not allocate a complete effects target.\n");
+      throw GraphicsSetupError{};
+    }
   }
   void Bind() const { glBindFramebuffer(GL_FRAMEBUFFER, fbo), glViewport(0, 0, w, h); }
 };
@@ -1884,7 +1897,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
     const float clock = std::chrono::duration<float>(now - start_).count();
     const bool title = stage.kind == kHd2dStage_Title || stage.kind == kHd2dStage_Menu;
     if (title) land_ = Hd2dScene_Land(clock);  // in time, it takes a moment
-    if (!stage.land) land_shown_ = 0;
+    if (!stage.land || !land_) land_shown_ = 0;
     else {
       land_shown_ = instant_ ? 1 : std::min(land_shown_ + dt * 0.5f, 1.0f);
       in_land_ = true;
@@ -2242,8 +2255,10 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, scene_depth_, 0);
     const GLenum bufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
     glDrawBuffers(2, bufs);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-      fprintf(stderr, "hd2d: incomplete framebuffer\n");
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+      fprintf(stderr, "HD-2D could not allocate a complete scene target.\n");
+      throw GraphicsSetupError{};
+    }
   }
   float iris_at[2] = {};  // Link on the screen
   Vec3 fog = { 0.42f, 0.50f, 0.52f };
@@ -2470,25 +2485,48 @@ void MakeSolid(GLuint tex) {
   if (g_hd2d_prefs.refine) BindTex(0, tex), glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ONE);
 }
 
+bool g_setup_failed;
+
+void FallBackTo2d(GLuint target) {
+  g_setup_failed = true;
+  g_renderer.SetEnabled(false, true);
+  g_seamless_wanted = false;
+  Hd2dFar_SetView(nullptr);
+  glBindFramebuffer(GL_FRAMEBUFFER, target);
+  glDisable(GL_BLEND), glDisable(GL_DEPTH_TEST), glDisable(GL_CULL_FACE), glDisable(GL_SCISSOR_TEST);
+  glDepthMask(GL_TRUE);
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  glActiveTexture(GL_TEXTURE0);
+  fprintf(stderr, "HD-2D setup failed. Using the original 2D picture for this session.\n");
+}
+
 }  // namespace
 }  // namespace hd2d
 
-extern "C" bool Hd2d_Draw(unsigned flat_tex, int flat_w, int flat_h, unsigned target, int width, int height) {
+extern "C" bool Hd2d_Draw(unsigned flat_tex, int flat_w, int flat_h, unsigned target, int width, int height) try {
   using namespace hd2d;
+  if (g_setup_failed) return false;
   MakeSolid(flat_tex);
   if (!Finish::Wanted() || width < 16 || height < 16) return g_renderer.Draw(flat_tex, flat_w, flat_h, target, width, height);
   const bool tube = g_hd2d_prefs.tube != 0;
   const int whole = width;
   if (tube && g_hd2d_prefs.tube_old) width = std::min(width, height * 4 / 3);
-  if (!g_renderer.Draw(flat_tex, flat_w, flat_h, g_finish.Begin(width, height), width, height)) return false;
+  if (!g_renderer.Draw(flat_tex, flat_w, flat_h, g_finish.Begin(width, height), width, height)) {
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    return false;
+  }
   // The lines are as high as the dots of the counters and texts and lie on them.
   const float dot = std::max(std::floor(height / 224.0f), 1.0f);
   if (tube) { g_finish.Tube(target, whole, height, (whole - width) / 2, 0, width, height, std::floor((height - 224 * dot) / 2), dot); return true; }
   g_finish.Tv(target, width, height, std::floor((width - 256 * dot) / 2), std::floor((height - 224 * dot) / 2), dot);
   return true;
+} catch (const hd2d::GraphicsSetupError &) {
+  hd2d::FallBackTo2d(target);
+  return false;
 }
-extern "C" bool Hd2d_DrawFlat(unsigned flat_tex, int flat_h, unsigned target, int width, int height, int x, int y, int w, int h) {
+extern "C" bool Hd2d_DrawFlat(unsigned flat_tex, int flat_h, unsigned target, int width, int height, int x, int y, int w, int h) try {
   using namespace hd2d;
+  if (g_setup_failed) return false;
   if ((!Finish::Wanted() && !g_hd2d_prefs.refine) || w < 16 || h < 16) return false;
   MakeSolid(flat_tex);
   if (g_hd2d_prefs.tube) {  // the tube is as large as the picture
@@ -2501,6 +2539,9 @@ extern "C" bool Hd2d_DrawFlat(unsigned flat_tex, int flat_h, unsigned target, in
   g_finish.Flat(flat_tex, to, x, y, w, h);
   if (Finish::Wanted()) g_finish.Tv(target, width, height, (float)x, (float)(height - y - h), (float)h / (flat_h >= 448 ? flat_h / 4 : flat_h));
   return true;
+} catch (const hd2d::GraphicsSetupError &) {
+  hd2d::FallBackTo2d(target);
+  return false;
 }
 extern "C" void Hd2d_Toggle(void) { hd2d::g_renderer.Toggle(); }
 extern "C" void Hd2d_ToggleFilters(void) { hd2d::g_renderer.ToggleFilters(); }

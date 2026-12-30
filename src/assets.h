@@ -8,6 +8,12 @@ extern const uint8 *g_asset_ptrs[kNumberOfAssets];
 extern uint32 g_asset_sizes[kNumberOfAssets];
 extern MemBlk FindInAssetArray(int asset, int idx);
 
+typedef enum AssetStatus { kAssetsMissing, kAssetsInvalid, kAssetsReady } AssetStatus;
+AssetStatus ZeldaReadAssets(bool publish);
+AssetStatus ZeldaReadLegacyAssetPatch(void);
+bool ParseAssetTable(MemBlk file, MemBlk *records);
+bool ValidateDialogueAssets(MemBlk text, MemBlk font);
+
 #define kSoundBank_intro ((uint8*)g_asset_ptrs[0])
 #define kSoundBank_intro_SIZE (g_asset_sizes[0])
 #define kSoundBank_indoor ((uint8*)g_asset_ptrs[1])

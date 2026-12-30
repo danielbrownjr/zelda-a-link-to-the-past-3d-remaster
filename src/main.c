@@ -48,8 +48,6 @@ static void HandleGamepadInput(int button, bool pressed);
 static void HandleGamepadAxisInput(int gamepad_id, int axis, int value);
 static void OpenOneGamepad(int i);
 static void HandleVolumeAdjustment(int volume_adjustment);
-static bool AssetsFit(void);
-static void LoadAssets();
 static void SwitchDirectory();
 
 enum {
@@ -198,6 +196,7 @@ static void DrawPpuFrameWithPerf() {
   g_renderer_funcs.BeginDraw(g_snes_width * render_scale,
                              g_snes_height * render_scale,
                              &pixel_buffer, &pitch);
+  if (!pixel_buffer) return;
   if (g_display_perf || g_config.display_perf_title) {
     static float history[64], average;
     static int history_pos;
@@ -283,6 +282,8 @@ static bool SdlRenderer_Init(SDL_Window *window) {
                                 g_snes_width * tex_mult, g_snes_height * tex_mult);
   if (g_texture == NULL) {
     printf("Failed to create texture: %s\n", SDL_GetError());
+    SDL_DestroyRenderer(g_renderer);
+    g_renderer = NULL;
     return false;
   }
   return true;
@@ -298,6 +299,8 @@ static void SdlRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pi
   g_sdl_renderer_rect.h = height;
   if (SDL_LockTexture(g_texture, &g_sdl_renderer_rect, (void **)pixels, pitch) != 0) {
     printf("Failed to lock texture: %s\n", SDL_GetError());
+    *pixels = NULL;
+    *pitch = 0;
     return;
   }
 }
@@ -336,9 +339,33 @@ int main(int argc, char** argv) {
   ParseConfigFile(config_file);
   if (argc >= 1 && strcmp(argv[0], "--hd2d-dev") == 0) SDL_setenv("HD2D_DEV", "1", 1);
   Hd2dSettings_Load();
-  if (argc >= 1 && strcmp(argv[0], "--prepare") == 0) return Hd2dFirstStart_Silent(argc - 1, argv + 1, AssetsFit());
-  if (Hd2dFirstStart_Needed() && !Hd2dFirstStart()) return 1;
-  LoadAssets();
+  AssetStatus assets = ZeldaReadAssets(false);
+  if (assets == kAssetsInvalid) {
+    fprintf(stderr, "zelda3_assets.dat is unreadable, damaged or incompatible. Move it to a backup name, then start the game to rebuild it from your own USA ROM.\n");
+    return 1;
+  }
+  if (argc >= 1 && strcmp(argv[0], "--prepare") == 0)
+    return Hd2dFirstStart_Silent(argc - 1, argv + 1, assets == kAssetsReady);
+  if (assets == kAssetsMissing) {
+    assets = ZeldaReadLegacyAssetPatch();
+    if (assets == kAssetsInvalid)
+      fprintf(stderr, "The local legacy assets patch did not produce valid data. Starting normal setup.\n");
+    if (assets != kAssetsReady) {
+      if (!Hd2dFirstStart()) return 1;
+      assets = ZeldaReadAssets(true);
+    }
+  } else {
+    assets = ZeldaReadAssets(true);
+  }
+  if (assets != kAssetsReady) {
+    fprintf(stderr, "No validated zelda3_assets.dat was available after setup.\n");
+    return 1;
+  }
+  if (g_config.features0 & kFeatures0_DimFlashes) {
+    kPalette_DungBgMain[0x484] = 0x70;
+    kPalette_DungBgMain[0x485] = 0x95;
+    kPalette_DungBgMain[0x486] = 0x57;
+  }
   LoadLinkGraphics();
 
   ZeldaInitialize();
@@ -420,14 +447,18 @@ int main(int argc, char** argv) {
   SDL_Window* window = SDL_CreateWindow(kWindowTitle, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, window_width, window_height, g_win_flags);
   if(window == NULL) {
     printf("Failed to create window: %s\n", SDL_GetError());
+    SDL_Quit();
     return 1;
   }
   g_window = window;
   SDL_SetWindowHitTest(window, HitTestCallback, NULL);
   SetScreen(g_hd2d_prefs.fullscreen);
 
-  if (!g_renderer_funcs.Initialize(window))
+  if (!g_renderer_funcs.Initialize(window)) {
+    SDL_DestroyWindow(window);
+    SDL_Quit();
     return 1;
+  }
 
   SDL_AudioDeviceID device = 0;
   SDL_AudioSpec want = { 0 }, have;
@@ -443,11 +474,17 @@ int main(int argc, char** argv) {
     device = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     if (device == 0) {
       printf("Failed to open audio device: %s\n", SDL_GetError());
-      return 1;
+      goto STARTUP_FAIL;
     }
     g_audio_channels = have.channels;
     g_frames_per_block = (534 * have.freq) / 32000;
     g_audiobuffer = malloc(g_frames_per_block * have.channels * sizeof(int16));
+    if (!g_audiobuffer) {
+      fprintf(stderr, "Could not allocate the audio buffer.\n");
+      SDL_CloseAudioDevice(device);
+      goto STARTUP_FAIL;
+    }
+    g_audiobuffer_cur = g_audiobuffer_end = g_audiobuffer;
   }
 
   if (argc >= 1 && !g_run_without_emu)
@@ -625,8 +662,14 @@ int main(int argc, char** argv) {
 
   SDL_DestroyWindow(window);
   SDL_Quit();
-  //SaveConfigFile();
   return 0;
+
+STARTUP_FAIL:
+  SDL_DestroyMutex(g_audio_mutex);
+  g_renderer_funcs.Destroy();
+  SDL_DestroyWindow(window);
+  SDL_Quit();
+  return 1;
 }
 
 static void RenderDigit(uint8 *dst, size_t pitch, int digit, uint32 color, bool big) {
@@ -940,62 +983,6 @@ static void LoadLinkGraphics() {
 }
 
 
-const uint8 *g_asset_ptrs[kNumberOfAssets];
-uint32 g_asset_sizes[kNumberOfAssets];
-
-// Has it been made for this version of the game?
-static bool AssetsFit(void) {
-  static const char kSig[] = { kAssets_Sig };
-  char head[sizeof(kSig)];
-  FILE *f = fopen("zelda3_assets.dat", "rb");
-  const bool fits = f && fread(head, 1, sizeof(head), f) == sizeof(head) && !memcmp(head, kSig, sizeof(kSig));
-  if (f) fclose(f);
-  return fits;
-}
-
-static void LoadAssets() {
-  size_t length = 0;
-  uint8 *data = ReadWholeFile("zelda3_assets.dat", &length);
-  if (!data) {
-    size_t bps_length, bps_src_length;
-    uint8 *bps, *bps_src;
-    bps = ReadWholeFile("zelda3_assets.bps", &bps_length);
-    if (!bps)
-      Die("Failed to read zelda3_assets.dat. Please see the README for information about how you get this file.");
-    bps_src = ReadWholeFile("zelda3.sfc", &bps_src_length);
-    if (!bps_src)
-      Die("Missing file: zelda3.sfc");
-    data = ApplyBps(bps_src, bps_src_length, bps, bps_length, &length);
-    if (!data)
-      Die("Unable to apply zelda3_assets.bps. Please make sure you got the right version of 'zelda3.sfc'");
-  }
-
-  static const char kAssetsSig[] = { kAssets_Sig };
-
-  if (length < 16 + 32 + 32 + 8 + kNumberOfAssets * 4 ||
-      memcmp(data, kAssetsSig, 48) != 0 ||
-      *(uint32*)(data + 80) != kNumberOfAssets)
-    Die("Invalid assets file");
-
-  uint32 offset = 88 + kNumberOfAssets * 4 + *(uint32 *)(data + 84);
-
-  for (size_t i = 0; i < kNumberOfAssets; i++) {
-    uint32 size = *(uint32 *)(data + 88 + i * 4);
-    offset = (offset + 3) & ~3;
-    if ((uint64)offset + size > length)
-      Die("Assets file corruption");
-    g_asset_sizes[i] = size;
-    g_asset_ptrs[i] = data + offset;
-    offset += size;
-  }
-
-  if (g_config.features0 & kFeatures0_DimFlashes) { // patch dungeon floor palettes
-    kPalette_DungBgMain[0x484] = 0x70;
-    kPalette_DungBgMain[0x485] = 0x95;
-    kPalette_DungBgMain[0x486] = 0x57;
-  }
-}
-
 // Everything the player has lies in this folder. The first time it gets the zelda3.ini that came with the program.
 static bool UseFolder(const char *home, const char *inside) {
   char buf[4096];
@@ -1009,9 +996,10 @@ static bool UseFolder(const char *home, const char *inside) {
   if (!to) {
     snprintf(buf, sizeof(buf), "%szelda3.ini", inside);
     FILE *from = fopen(buf, "rb");
-    if (from && (to = fopen("zelda3.ini", "wb")) != NULL)
-      for (size_t n; (n = fread(buf, 1, sizeof(buf), from)) != 0;) fwrite(buf, 1, n, to);
-    if (from) fclose(from);
+    if (from) {
+      AtomicWriteFile("zelda3.ini", WriteFileContents, from);
+      fclose(from);
+    }
   }
   if (to) fclose(to);
   return true;
@@ -1069,8 +1057,4 @@ static void SwitchDirectory() {
     (void)err;
     SDL_free(base);
   }
-}
-
-MemBlk FindInAssetArray(int asset, int idx) {
-  return FindIndexInMemblk((MemBlk) { g_asset_ptrs[asset], g_asset_sizes[asset] }, idx);
 }

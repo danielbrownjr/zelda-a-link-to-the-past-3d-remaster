@@ -612,10 +612,11 @@ static void CaptureRoom(Hd2dScene *s) {
       *before = *now;
       now->number = here, now->group = -1, now->early = ahead;
     }
-    if (now->number == here)
+    if (now->number == here) {
       memcpy(now->words, words, sizeof(words)), memcpy(now->attr, attr, sizeof(attr)), memcpy(now->low, low, sizeof(low)), memcpy(now->under, under, sizeof(under)),
       memcpy(now->pipe, pipes.pipe, sizeof(now->pipe)), memcpy(now->mouths, pipes.mouths, sizeof(now->mouths)), now->num_mouths = pipes.num_mouths;
       memcpy(now->bars, pipes.bars, sizeof(now->bars)), now->num_bars = pipes.num_bars;
+    }
   }
   if (!moving) both = false;
   if (!moving && !leaving) now->early = false;
@@ -2276,6 +2277,11 @@ Hd2dScene *Hd2dScene_Land(float time) {
     uint8 *ram = malloc(0x20000);
     Ppu *ppu = malloc(sizeof(Ppu));
     Dma *dma = malloc(sizeof(Dma));
+    if (!ram || !ppu || !dma) {
+      fprintf(stderr, "Unable to allocate the HD-2D title scene\n");
+      free(ram), free(ppu), free(dma);
+      return NULL;
+    }
     memcpy(ram, g_ram, 0x20000), memcpy(ppu, g_zenv.ppu, sizeof(Ppu)), memcpy(dma, g_zenv.dma, sizeof(Dma));
     main_module_index = 26, submodule_index = subsubmodule_index = 0, is_in_dark_world = savegame_is_darkworld = 0;
     sram_progress_indicator = 3, sram_progress_flags = 0xff;

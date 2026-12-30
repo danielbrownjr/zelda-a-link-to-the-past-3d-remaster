@@ -533,7 +533,7 @@ static bool ParseOneConfigFile(const char *filename, int depth) {
     } else if (*p == '!' && SkipPrefix(p + 1, "include ")) {
       char *tt = p + 8;
       char *new_filename = ReplaceFilenameWithNewPath(filename, NextPossiblyQuotedString(&tt));
-      if (depth > 10 || !ParseOneConfigFile(new_filename, depth + 1))
+      if (!new_filename || depth > 10 || !ParseOneConfigFile(new_filename, depth + 1))
         fprintf(stderr, "Warning: Unable to read %s\n", new_filename);
       free(new_filename);
     } else if (section == -2) {

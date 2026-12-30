@@ -4,6 +4,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include "hd2d/clock.h"
+extern "C" {
+#include "src/util.h"
+}
 
 namespace hd2d {
 namespace {
@@ -28,9 +31,12 @@ void Read() {
     fclose(f);
   }
 }
+bool WriteClock(FILE *f, void *) {
+  return fprintf(f, "%.3f %d\n", g_hour, g_on ? 1 : 0) >= 0;
+}
 void Write() {
   if (getenv("TIME") || getenv("HD2D_DEV")) return;
-  if (FILE *f = fopen(kFile, "w")) fprintf(f, "%.3f %d\n", g_hour, g_on ? 1 : 0), fclose(f);
+  AtomicWriteFile(kFile, WriteClock, nullptr);
 }
 }  // namespace
 

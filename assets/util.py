@@ -2,11 +2,27 @@ import array
 import sys
 import hashlib
 import os
+import tempfile
 from functools import lru_cache
 
 def cache(user_function):
   'Simple lightweight unbounded cache.  Sometimes called "memoize".'
   return lru_cache(maxsize=None)(user_function)
+
+def write_file_atomically(path, data):
+  directory = os.path.dirname(os.path.abspath(path))
+  output = tempfile.NamedTemporaryFile(dir=directory, delete=False)
+  tmp = output.name
+  try:
+    with output:
+      output.write(data)
+      output.flush()
+      os.fsync(output.fileno())
+    os.replace(tmp, path)
+  finally:
+    if os.path.exists(tmp):
+      os.unlink(tmp)
+
 
 # Both are common SNES rom extensions. For Zelda3 (NA), they are equivalent files.
 COMMON_ROM_NAMES = ['zelda3.sfc', 'zelda3.smc']

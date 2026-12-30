@@ -18,6 +18,7 @@
 #include "attract.h"
 #include "nmi.h"
 #include "assets.h"
+#include "util.h"
 
 static void WorldMap_AddSprite(int spr, uint8 big, uint8 flags, uint8 ch, uint16 x, uint16 y);
 static bool WorldMap_CalculateOamCoordinates(Point16U *pt);
@@ -2212,7 +2213,14 @@ enum {
 #define TEXTCMD_PARAM(a) ((a) >> 6)
 #define TEXTCMD_MK(c, x, m) ((c) << 6 | (x) << 1 | (m))
 
-uint32 Text_DecodeCmd(uint8 a, const uint8 *src) {
+static const uint8 kText_CommandLengths_US[] = { 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0 };
+
+static bool Text_HasOperand(uint8 a) {
+  return (g_zenv.dialogue_flags & 1) ? a == kTextCmd_EU_Rest :
+      a >= kTextCommandStart_US && a < 0x80 && kText_CommandLengths_US[a - kTextCommandStart_US];
+}
+
+static uint32 Text_DecodeCmd(uint8 a, const uint8 *src) {
   if ((g_zenv.dialogue_flags & 1) == 0) {
     // US encoding
     if (a < kTextCommandStart_US)
@@ -2220,8 +2228,7 @@ uint32 Text_DecodeCmd(uint8 a, const uint8 *src) {
     if (a >= 0x80)
       return TEXTCMD_MK(26, kTextCmd_IsLetter, 0); // could happen when loading snapshots
     assert(a < 0x80);
-    static const uint8 kText_CommandLengths_US[] = { 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0 };
-    if (kText_CommandLengths_US[a - kTextCommandStart_US])
+    if (Text_HasOperand(a))
       return TEXTCMD_MK(*src, a - kTextCommandStart_US, 1);
     else
       return TEXTCMD_MK(0, a - kTextCommandStart_US, 0);
@@ -2242,13 +2249,17 @@ uint32 Text_DecodeCmd(uint8 a, const uint8 *src) {
     };
     if (a < kTextCmd_EU_Rest)
       return kReturns_Simple[a - 0x7f];
+    if (a != kTextCmd_EU_Rest) return TEXTCMD_MK(0, kTextCmd_EndMessage, 0);
     a = *src;
     switch (a >> 4) {
     case 0: return TEXTCMD_MK(a & 0xF, kTextCmd_Wait, 1);
     case 1: return TEXTCMD_MK(a & 0xF, kTextCmd_Color, 1);
     case 2: return TEXTCMD_MK(a & 0xF, kTextCmd_Number, 1);
     case 3: return TEXTCMD_MK(a & 0xF, kTextCmd_Speed, 1);
-    case 4: return TEXTCMD_MK(kSoundLut[a & 0xF], kTextCmd_Sound, 1);
+    case 4:
+      if ((a & 0xF) < countof(kSoundLut))
+        return TEXTCMD_MK(kSoundLut[a & 0xF], kTextCmd_Sound, 1);
+      break;
     case 8: {
       static const uint8 kReturns_Ext[] = {
         TEXTCMD_MK(0, kTextCmd_Choose, 1),
@@ -2261,52 +2272,60 @@ uint32 Text_DecodeCmd(uint8 a, const uint8 *src) {
         TEXTCMD_MK(0, kTextCmd_Position, 1),
         TEXTCMD_MK(1, kTextCmd_Position, 1),
       };
-      return kReturns_Ext[a - 0x80];
+      if ((a & 0xF) < countof(kReturns_Ext)) return kReturns_Ext[a & 0xF];
+      break;
     }
-    default:
-      assert(0);
-      return TEXTCMD_MK(26, kTextCmd_IsLetter, 0);
     }
+    return TEXTCMD_MK(0, kTextCmd_EndMessage, 1);
   }
 }
 
 // Perform initial parsing of the string, expanding words, processing some commands, etc.
+enum { kMessageBufferSize = 0x11fc0 - 0x11200 };
 void Text_LoadCharacterBuffer() {  // 8ec4e2
   MemBlk dictionary = FindIndexInMemblk(g_zenv.dialogue_blk, 0);
   MemBlk dialogue = FindIndexInMemblk(g_zenv.dialogue_blk, 1);
   MemBlk text_str = FindIndexInMemblk(dialogue, dialogue_message_index);
-  const uint8 *src = text_str.ptr, *src_end = src + text_str.size, *src_org = src;
+  const uint8 *src = text_str.ptr, *src_end = src ? src + text_str.size : NULL;
   uint8 *dst = messaging_text_buffer;
-  while (src < src_end) {
+  uint8 *limit = dst + kMessageBufferSize - 1;
+  while (src && src < src_end && dst < limit) {
     uint8 c = *src++;
     if (c >= kTextDictBase) {
       MemBlk blk = FindIndexInMemblk(dictionary, c - kTextDictBase);
+      if (!blk.ptr || blk.size > (size_t)(limit - dst)) break;
       memcpy(dst, blk.ptr, blk.size);
       dst += blk.size;
       continue;
     }
     // Decode the next byte or multibyte character (in case we support that in the future)
     // This is dependent on the current language cause US / PAL encode commands differently
+    if (Text_HasOperand(c) && src == src_end) break;
     uint32 cmd = Text_DecodeCmd(c, src);
     switch (TEXTCMD_CMD(cmd)) {
-    case kTextCmd_Name: dst = Text_WritePlayerName(dst); break;
+    case kTextCmd_Name:
+      if (limit - dst < 6) goto END_MESSAGE;
+      dst = Text_WritePlayerName(dst);
+      break;
     case kTextCmd_Window:  // RenderText_ExtendedCommand_SetWindowType
-      text_render_state = TEXTCMD_PARAM(cmd);
+      if (TEXTCMD_PARAM(cmd) < countof(kText_Render)) text_render_state = TEXTCMD_PARAM(cmd);
       break;
     case kTextCmd_Number: {  // Text_WritePreloadedNumber
       uint8 t = TEXTCMD_PARAM(cmd);
-      uint8 v = dialogue_number[t >> 1];
+      uint8 v = t < 4 ? dialogue_number[t >> 1] : 0;
       *dst++ = 0x34 + ((t & 1) ? v >> 4 : v & 0xf);
       break;
     }
     case kTextCmd_Position:
-      text_msgbox_topleft = kText_Positions[TEXTCMD_PARAM(cmd)];
+      if (TEXTCMD_PARAM(cmd) < countof(kText_Positions))
+        text_msgbox_topleft = kText_Positions[TEXTCMD_PARAM(cmd)];
       break;
     case kTextCmd_Color:
       text_tilemap_cur = ((0x387F & 0xe300) | 0x180) | (TEXTCMD_PARAM(cmd) << 10) & 0x3c00;
       break;
     default:
       // This combination is handled when rendering instead of here
+      if (TEXTCMD_MULTIBYTE(cmd) && limit - dst < 2) goto END_MESSAGE;
       *dst++ = c;
       if (TEXTCMD_MULTIBYTE(cmd))
         *dst++ = *src;
@@ -2314,6 +2333,7 @@ void Text_LoadCharacterBuffer() {  // 8ec4e2
     }
     src += TEXTCMD_MULTIBYTE(cmd);
   }
+END_MESSAGE:
   *dst = 0x7f;
   dialogue_msg_read_pos = 0;
 }
@@ -2391,8 +2411,10 @@ void RenderText_Draw_CharacterTilemap() {  // 8ec97d
 
 void RenderText_Draw_MessageCharacters() {  // 8ec984
 RESTART:;
-  uint32 cmd = Text_DecodeCmd(messaging_text_buffer[dialogue_msg_read_pos],
-      &messaging_text_buffer[dialogue_msg_read_pos + 1]);
+  const size_t position = dialogue_msg_read_pos;
+  const uint8 byte = position < kMessageBufferSize ? messaging_text_buffer[position] : 0x7f;
+  uint32 cmd = position + Text_HasOperand(byte) < kMessageBufferSize ?
+      Text_DecodeCmd(byte, messaging_text_buffer + position + 1) : TEXTCMD_MK(0, kTextCmd_EndMessage, 0);
 
   switch (TEXTCMD_CMD(cmd)) {
   case kTextCmd_IsLetter:
@@ -2529,19 +2551,22 @@ void VWF_RenderSingle(int c) {  // 8ecab8
     vwf_flag_next_line = 0;
   }
   
-  const uint8 *kFontData = FindIndexInMemblk(g_zenv.dialogue_font_blk, 0).ptr;
-  uint8 width = FindIndexInMemblk(g_zenv.dialogue_font_blk, 1).ptr[c];
-  assert(width <= 8);
+  const MemBlk glyphs = FindIndexInMemblk(g_zenv.dialogue_font_blk, 0);
+  const MemBlk widths = FindIndexInMemblk(g_zenv.dialogue_font_blk, 1);
+  if (c < 0 || (size_t)c >= widths.size || glyphs.size != 0x1000) return;
+  const uint8 width = widths.ptr[c];
+  if (width < 1 || width > 8) return;
 
   int i = vwf_var1++;
   uint8 arrval = vwf_arr[i];
   vwf_arr[i + 1] = arrval + width;
   uint16 r10 = (c & 0x70) * 2 + (c & 0xf);
   uint16 r0 = arrval * 2;
-  const uint16 *src2 = (uint16*)(kFontData + r10 * 16);
+  const uint8 *src2 = glyphs.ptr + r10 * 16;
   uint8 *mbuf = (uint8 *)messaging_buf;
   for (int i = 0; i != 16; i += 2) {
-    uint16 r4 = *src2++;
+    uint16 r4 = ReadLe16(src2);
+    src2 += 2;
     int y = r0 + vwf_line_ptr;
     int x = (y & 0xff0) + i;
     y = (y >> 1) & 7;
@@ -2563,9 +2588,10 @@ void VWF_RenderSingle(int c) {  // 8ecab8
       WORD(mbuf[x + 0]) = r4;
   }
   uint16 r8 = vwf_line_ptr + 0x150;
-  const uint16 *src3 = (uint16*)(kFontData + (r10 + 16) * 16);
+  const uint8 *src3 = glyphs.ptr + (r10 + 16) * 16;
   for (int i = 0; i != 16; i += 2) {
-    uint16 r4 = *src3++;
+    uint16 r4 = ReadLe16(src3);
+    src3 += 2;
     int y = r8 + r0;
     int x = (y & 0xff0) + i;
     y = (y >> 1) & 7;

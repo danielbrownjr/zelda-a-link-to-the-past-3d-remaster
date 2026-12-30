@@ -5,8 +5,8 @@ import hashlib, os, shutil, subprocess, sys, tempfile
 
 def is_usa(rom):
     with open(rom, 'rb') as f:
-        data = f.read()
-    return hashlib.sha1(data[0x200:] if len(data) & 0xfffff == 0x200 else data).hexdigest() == '6d4f10a8b10e10dbe624cb23cf03b88bb8252973'
+        data = f.read(0x400201)
+    return len(data) <= 0x400200 and hashlib.sha1(data[0x200:] if len(data) & 0xfffff == 0x200 else data).hexdigest() == '6d4f10a8b10e10dbe624cb23cf03b88bb8252973'
 
 def run_language(folder, rom, target):
     sys.path.insert(0, os.path.join(folder, 'assets'))
@@ -48,14 +48,13 @@ def main():
         sys.exit(subprocess.call([python, os.path.abspath(__file__), rom]))
     if frozen:  # the finished program carries the tools in it. What they leave behind is not needed afterwards.
         target = os.path.join(os.getcwd(), 'zelda3_assets.dat')
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(target), ignore_cleanup_errors=True) as work:
             for name in ('assets', 'other'):
                 shutil.copytree(os.path.join(sys._MEIPASS, name), os.path.join(work, name))
             if is_usa(rom):
                 run(work, rom)
                 os.chdir(os.path.dirname(target))
-                shutil.move(os.path.join(work, 'zelda3_assets.dat'), target + '.new')
-                os.replace(target + '.new', target)  # never half of it, whatever happens
+                os.replace(os.path.join(work, 'zelda3_assets.dat'), target)
             else:
                 run_language(work, rom, os.path.dirname(target))
                 os.chdir(os.path.dirname(target))

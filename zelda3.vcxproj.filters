@@ -169,6 +169,9 @@
     <ClCompile Include="src\dungeon.c">
       <Filter>Zelda</Filter>
     </ClCompile>
+    <ClCompile Include="src\assets.c">
+      <Filter>Zelda</Filter>
+    </ClCompile>
     <ClCompile Include="src\ending.c">
       <Filter>Zelda</Filter>
     </ClCompile>

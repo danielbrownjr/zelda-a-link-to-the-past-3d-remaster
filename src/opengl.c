@@ -12,6 +12,8 @@
 #define CODE(...) #__VA_ARGS__
 
 static SDL_Window *g_window;
+static SDL_GLContext g_context;
+static unsigned g_vbo;
 static uint8 *g_screen_buffer;
 static size_t g_screen_buffer_size;
 static int g_draw_width, g_draw_height;
@@ -49,24 +51,28 @@ static void SwapWindow(void) {
 
 static bool OpenGLRenderer_Init(SDL_Window *window) {
   g_window = window;
-  SDL_GLContext context = SDL_GL_CreateContext(window);
-  (void)context;
-
-  ogl_LoadFunctions();
-
-  if (!g_opengl_es) {
-    if (!ogl_IsVersionGEQ(3, 3))
-      Die("You need OpenGL 3.3");
-  } else {
-    int majorVersion = 0, minorVersion = 0;
-    SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, &majorVersion);
-    SDL_GL_GetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, &minorVersion);
-    if (majorVersion < 3)
-      Die("You need OpenGL ES 3.0");
-
+  g_context = SDL_GL_CreateContext(window);
+  if (!g_context) {
+    fprintf(stderr, "Could not create the %s context: %s (select SDL or SDL-Software in zelda3.ini).\n",
+            g_opengl_es ? "OpenGL ES 3.0" : "OpenGL 3.3", SDL_GetError());
+    return false;
   }
 
-  if (kDebugFlag) {
+  int major = 0, minor = 0;
+  if (SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, &major) != 0 ||
+      SDL_GL_GetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, &minor) != 0 ||
+      major < 3 || (!g_opengl_es && major == 3 && minor < 3)) {
+    fprintf(stderr, "This renderer requires %s. Select SDL or SDL-Software in zelda3.ini.\n",
+            g_opengl_es ? "OpenGL ES 3.0" : "OpenGL 3.3");
+    goto CONTEXT_FAIL;
+  }
+  if (ogl_LoadFunctions() == ogl_LOAD_FAILED || !glGenVertexArrays || !glBindFramebuffer ||
+      !glCreateProgram || !glCreateShader || !glTexSubImage2D || !glDrawArrays) {
+    fprintf(stderr, "Could not load required OpenGL functions.\n");
+    goto CONTEXT_FAIL;
+  }
+
+  if (kDebugFlag && glDebugMessageCallback) {
     glEnable(GL_DEBUG_OUTPUT);
     glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
     glDebugMessageCallback(MessageCallback, 0);
@@ -83,15 +89,14 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
   };
 
   // create a vertex buffer object
-  unsigned int vbo;
-  glGenBuffers(1, &vbo);
+  glGenBuffers(1, &g_vbo);
 
   // vertex array object
   glGenVertexArrays(1, &g_VAO);
   // 1. bind Vertex Array Object
   glBindVertexArray(g_VAO);
   // 2. copy our vertices array in a buffer for OpenGL to use
-  glBindBuffer(GL_ARRAY_BUFFER, vbo);
+  glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
   glBufferData(GL_ARRAY_BUFFER, sizeof(kVertices), kVertices, GL_STATIC_DRAW);
   // position attribute
   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)0);
@@ -131,7 +136,9 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
   glGetShaderiv(vs, GL_COMPILE_STATUS, &success);
   if (!success) {
     glGetShaderInfoLog(vs, 512, NULL, infolog);
-    printf("%s\n", infolog);
+    fprintf(stderr, "2D vertex shader: %s\n", infolog);
+    glDeleteShader(vs);
+    goto RESOURCE_FAIL;
   }
 
   // fragment shader
@@ -165,7 +172,10 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
   glGetShaderiv(fs, GL_COMPILE_STATUS, &success);
   if (!success) {
     glGetShaderInfoLog(fs, 512, NULL, infolog);
-    printf("%s\n", infolog);
+    fprintf(stderr, "2D fragment shader: %s\n", infolog);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    goto RESOURCE_FAIL;
   }
 
   // create program
@@ -173,29 +183,62 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
   glAttachShader(program, vs);
   glAttachShader(program, fs);
   glLinkProgram(program);
+  glDeleteShader(vs);
+  glDeleteShader(fs);
   glGetProgramiv(program, GL_LINK_STATUS, &success);
 
   if (!success) {
     glGetProgramInfoLog(program, 512, NULL, infolog);
-    printf("%s\n", infolog);
+    fprintf(stderr, "2D shader link: %s\n", infolog);
+    goto RESOURCE_FAIL;
   }
 
   if (g_config.shader)
     g_glsl_shader = GlslShader_CreateFromFile(g_config.shader, g_opengl_es);
   
   return true;
+
+RESOURCE_FAIL:
+  glDeleteProgram(g_program);
+  glDeleteTextures(1, &g_texture.gl_texture);
+  glDeleteBuffers(1, &g_vbo);
+  glDeleteVertexArrays(1, &g_VAO);
+  g_program = g_texture.gl_texture = g_vbo = g_VAO = 0;
+CONTEXT_FAIL:
+  SDL_GL_DeleteContext(g_context);
+  g_context = NULL;
+  return false;
 }
 
 static void OpenGLRenderer_Destroy() {
+  if (!g_context) return;
+  if (g_glsl_shader) GlslShader_Destroy(g_glsl_shader);
+  g_glsl_shader = NULL;
+  glDeleteProgram(g_program);
+  glDeleteTextures(1, &g_texture.gl_texture);
+  glDeleteBuffers(1, &g_vbo);
+  glDeleteVertexArrays(1, &g_VAO);
+  SDL_GL_DeleteContext(g_context);
+  g_context = NULL;
+  g_program = g_vbo = g_VAO = 0;
+  g_texture = (GlTextureWithSize){0};
+  free(g_screen_buffer);
+  g_screen_buffer = NULL;
+  g_screen_buffer_size = 0;
 }
 
 static void OpenGLRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pitch) {
-  int size = width * height;
-
+  const size_t size = (size_t)width * height;
+  *pixels = NULL;
+  *pitch = 0;
   if (size > g_screen_buffer_size) {
+    uint8 *buffer = realloc(g_screen_buffer, size * 4);
+    if (!buffer) {
+      fprintf(stderr, "Could not allocate the 2D frame buffer.\n");
+      return;
+    }
+    g_screen_buffer = buffer;
     g_screen_buffer_size = size;
-    free(g_screen_buffer);
-    g_screen_buffer = malloc(size * 4);
   }
 
   g_draw_width = width;
@@ -219,13 +262,14 @@ static void OpenGLRenderer_EndDraw() {
   }
 
   int viewport_x = (drawable_width - viewport_width) >> 1;
-  int viewport_y = (viewport_height - viewport_height) >> 1;
+  int viewport_y = (drawable_height - viewport_height) >> 1;
 
   Hd2d_CountPicture();
   Hd2d_DrawNotice((unsigned *)g_screen_buffer, g_draw_width, g_draw_height, 16);
   static bool was_3d;  // the 3D view shows the frame rate itself
   if (!was_3d && g_draw_height > 40)
     Hd2d_DrawFps((unsigned *)g_screen_buffer, g_draw_width, 4, g_draw_height - 19, 16);
+  glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, g_texture.gl_texture);
   if (g_draw_width == g_texture.width && g_draw_height == g_texture.height) {
     if (!g_opengl_es)
@@ -256,13 +300,14 @@ static void OpenGLRenderer_EndDraw() {
     return;
   }
 
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glBindVertexArray(g_VAO);
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
 
   if (g_glsl_shader == NULL) {
     glViewport(viewport_x, viewport_y, viewport_width, viewport_height);
     glUseProgram(g_program);
-    glBindVertexArray(g_VAO);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   } else {
     GlslShader_Render(g_glsl_shader, &g_texture, viewport_x, viewport_y, viewport_width, viewport_height);

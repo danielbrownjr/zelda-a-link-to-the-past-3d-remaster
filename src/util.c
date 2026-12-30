@@ -2,6 +2,15 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
+#include <errno.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <io.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#else
+#include <unistd.h>
+#endif
 
 char *NextDelim(char **s, int sep) {
   char *r = *s;
@@ -38,22 +47,39 @@ const char *StringStartsWithNoCase(const char *a, const char *b) {
   }
 }
 
-uint8 *ReadWholeFile(const char *name, size_t *length) {
+uint8 *ReadWholeFileBounded(const char *name, size_t max_size, size_t *length) {
   FILE *f = fopen(name, "rb");
-  if (f == NULL)
+  if (!f) return NULL;
+  long end;
+  if (fseek(f, 0, SEEK_END) != 0 || (end = ftell(f)) < 0 ||
+      (uint64)end > max_size || (uint64)end >= SIZE_MAX ||
+      fseek(f, 0, SEEK_SET) != 0) {
+    fclose(f);
+    errno = EINVAL;
     return NULL;
-  fseek(f, 0, SEEK_END);
-  size_t size = ftell(f);
-  rewind(f);
-  uint8 *buffer = (uint8 *)malloc(size + 1);
-  if (!buffer) Die("malloc failed");
-  // Always zero terminate so this function can be used also for strings.
+  }
+  size_t size = (size_t)end;
+  uint8 *buffer = malloc(size + 1);
+  if (!buffer) {
+    fclose(f);
+    errno = ENOMEM;
+    return NULL;
+  }
+  // Always zero terminate so this function can also read text.
   buffer[size] = 0;
-  if (fread(buffer, 1, size, f) != size)
-    Die("fread failed");
-  fclose(f);
+  bool ok = fread(buffer, 1, size, f) == size;
+  if (fclose(f) != 0) ok = false;
+  if (!ok) {
+    free(buffer);
+    errno = EIO;
+    return NULL;
+  }
   if (length) *length = size;
   return buffer;
+}
+
+uint8 *ReadWholeFile(const char *name, size_t *length) {
+  return ReadWholeFileBounded(name, SIZE_MAX - 1, length);
 }
 
 char *NextLineStripComments(char **s) {
@@ -100,6 +126,7 @@ char *ReplaceFilenameWithNewPath(const char *old_path, const char *new_path) {
   while (olen && old_path[olen - 1] != '/' && old_path[olen - 1] != '\\')
     olen--;
   char *result = malloc(olen + nlen);
+  if (!result) return NULL;
   memcpy(result, old_path, olen);
   memcpy(result + olen, new_path, nlen);
   return result;
@@ -171,40 +198,58 @@ void ByteArray_AppendByte(ByteArray *arr, uint8 v) {
   arr->data[arr->size - 1] = v;
 }
 
-// Automatically selects between 16 or 32 bit indexes. Can hold up to 8192 elements in 16-bit mode.
-MemBlk FindIndexInMemblk(MemBlk data, size_t i) {
-  if (data.size < 2)
-    return (MemBlk) { 0, 0 };
-  size_t end = data.size - 2, left_off, right_off;
-  size_t mx = *(uint16 *)(data.ptr + end);
-  if (mx < 8192) {
-    if (i > mx || mx * 2 > end)
-      return (MemBlk) { 0, 0 };
-    left_off = ((i == 0) ? mx * 2 : mx * 2 + *(uint16 *)(data.ptr + i * 2 - 2));
-    right_off = (i == mx) ? end : mx * 2 + *(uint16 *)(data.ptr + i * 2);
-  } else {
-    mx -= 8192;
-    if (i > mx || mx * 4 > end)
-      return (MemBlk) { 0, 0 };
-    left_off = ((i == 0) ? mx * 4 : mx * 4 + *(uint32 *)(data.ptr + i * 4 - 4));
-    right_off = (i == mx) ? end : mx * 4 + *(uint32 *)(data.ptr + i * 4);
-  }
-  if (left_off > right_off || right_off > end)
-    return (MemBlk) { 0, 0 };
-  return (MemBlk) { data.ptr + left_off, right_off - left_off };
+// The last word holds the count minus one and selects the offset width.
+static bool ReadPackedLayout(MemBlk data, size_t *last, size_t *width, size_t *table, size_t *end) {
+  if (!data.ptr || data.size < 2) return false;
+  *end = data.size - 2;
+  *last = ReadLe16(data.ptr + *end);
+  *width = *last < 8192 ? 2 : 4;
+  if (*width == 4) *last -= 8192;
+  *table = *last * *width;
+  return *table <= *end;
 }
 
+static size_t PackedOffset(const uint8 *entry, size_t width) {
+  return width == 2 ? ReadLe16(entry) : ReadLe32(entry);
+}
 
-static uint64 BpsDecodeInt(const uint8 **src) {
-  uint64 data = 0, shift = 1;
-  while(true) {
-    uint8 x = *(*src)++;
-    data += (x & 0x7f) * shift;
-    if(x & 0x80) break;
-    shift <<= 7;
-    data += shift;
+bool PackedArrayCount(MemBlk data, size_t *count) {
+  size_t last, width, table, end;
+  if (!ReadPackedLayout(data, &last, &width, &table, &end)) return false;
+  size_t previous = 0;
+  for (size_t i = 0; i < last; i++) {
+    size_t offset = PackedOffset(data.ptr + i * width, width);
+    if (offset < previous || offset > end - table) return false;
+    previous = offset;
   }
-  return data;
+  *count = last + 1;
+  return true;
+}
+
+MemBlk FindIndexInMemblk(MemBlk data, size_t i) {
+  size_t last, width, table, end;
+  if (!ReadPackedLayout(data, &last, &width, &table, &end) || i > last)
+    return (MemBlk){0};
+  size_t left = i == 0 ? 0 : PackedOffset(data.ptr + (i - 1) * width, width);
+  size_t right = i == last ? end - table : PackedOffset(data.ptr + i * width, width);
+  if (left > right || right > end - table) return (MemBlk){0};
+  return (MemBlk){data.ptr + table + left, right - left};
+}
+
+static bool BpsDecodeInt(const uint8 **cur, const uint8 *end, uint32 *value) {
+  uint64 decoded = 0, scale = 1;
+  while (*cur < end && scale <= UINT32_MAX) {
+    uint8 byte = *(*cur)++;
+    decoded += (byte & 0x7f) * scale;
+    if (decoded > UINT32_MAX) return false;
+    if (byte & 0x80) {
+      *value = (uint32)decoded;
+      return true;
+    }
+    scale <<= 7;
+    decoded += scale;
+  }
+  return false;
 }
 
 #define CRC32_POLYNOMIAL 0xEDB88320
@@ -220,61 +265,124 @@ static uint32 crc32(const void *data, size_t length) {
   return crc ^ 0xFFFFFFFF;
 }
 
-uint8 *ApplyBps(const uint8 *src, size_t src_size_in,
-  const uint8 *bps, size_t bps_size, size_t *length_out) {
-  const uint8 *bps_end = bps + bps_size - 12;
-
-  if (memcmp(bps, "BPS1", 4))
-    return NULL;
-  if (crc32(src, src_size_in) != *(uint32 *)(bps_end))
-    return NULL;
-  if (crc32(bps, bps_size - 4) != *(uint32 *)(bps_end + 8))
+uint8 *ApplyBps(const uint8 *src, size_t src_size, const uint8 *bps,
+                size_t bps_size, size_t max_output, size_t *length_out) {
+  if (bps_size < 16 || memcmp(bps, "BPS1", 4) != 0) return NULL;
+  const uint8 *end = bps + bps_size - 12;
+  if (crc32(src, src_size) != ReadLe32(end) || crc32(bps, bps_size - 4) != ReadLe32(end + 8))
     return NULL;
 
-  bps += 4;
-  uint32 src_size = BpsDecodeInt(&bps);
-  uint32 dst_size = BpsDecodeInt(&bps);
-  uint32 meta_size = BpsDecodeInt(&bps);
-  uint32 outputOffset = 0;
-  uint32 sourceRelativeOffset = 0;
-  uint32 targetRelativeOffset = 0;
-  if (src_size != src_size_in)
+  const uint8 *cur = bps + 4;
+  uint32 encoded_src_size, dst_size, metadata_size;
+  if (!BpsDecodeInt(&cur, end, &encoded_src_size) || encoded_src_size != src_size ||
+      !BpsDecodeInt(&cur, end, &dst_size) || dst_size > max_output ||
+      !BpsDecodeInt(&cur, end, &metadata_size) || metadata_size > (size_t)(end - cur))
     return NULL;
-  *length_out = dst_size;
-  uint8 *dst = malloc(dst_size);
-  if (!dst)
-    return NULL;
-  while (bps < bps_end) {
-    uint32 cmd = BpsDecodeInt(&bps);
-    uint32 length = (cmd >> 2) + 1;
-    switch (cmd & 3) {
+  cur += metadata_size;
+
+  uint8 *dst = malloc(dst_size ? dst_size : 1);
+  if (!dst) return NULL;
+  size_t written = 0;
+  int64 source_offset = 0, target_offset = 0;
+  while (cur < end) {
+    uint32 command;
+    if (!BpsDecodeInt(&cur, end, &command)) goto FAIL;
+    size_t length = (command >> 2) + 1;
+    if (length > dst_size - written) goto FAIL;
+    switch (command & 3) {
     case 0:
-      while(length--) {
-        dst[outputOffset] = src[outputOffset];
-        outputOffset++;
-      }
+      if (written > src_size || length > src_size - written) goto FAIL;
+      memcpy(dst + written, src + written, length);
       break;
     case 1:
-      while (length--)
-        dst[outputOffset++] = *bps++;
+      if (length > (size_t)(end - cur)) goto FAIL;
+      memcpy(dst + written, cur, length);
+      cur += length;
       break;
     case 2:
-      cmd = BpsDecodeInt(&bps);
-      sourceRelativeOffset += (cmd & 1 ? -1 : +1) * (cmd >> 1);
-      while (length--)
-        dst[outputOffset++] = src[sourceRelativeOffset++];
+      if (!BpsDecodeInt(&cur, end, &command)) goto FAIL;
+      source_offset += command & 1 ? -(int64)(command >> 1) : (int64)(command >> 1);
+      if (source_offset < 0 || (uint64)source_offset > src_size ||
+          length > src_size - (size_t)source_offset) goto FAIL;
+      memcpy(dst + written, src + (size_t)source_offset, length);
+      source_offset += length;
       break;
-    default:
-      cmd = BpsDecodeInt(&bps);
-      targetRelativeOffset += (cmd & 1 ? -1 : +1) * (cmd >> 1);
-      while(length--)
-        dst[outputOffset++] = dst[targetRelativeOffset++];
+    case 3:
+      if (!BpsDecodeInt(&cur, end, &command)) goto FAIL;
+      target_offset += command & 1 ? -(int64)(command >> 1) : (int64)(command >> 1);
+      if (target_offset < 0 || (uint64)target_offset >= written) goto FAIL;
+      // TargetCopy is allowed to repeat bytes that this command just wrote.
+      for (size_t i = 0; i < length; i++)
+        dst[written + i] = dst[(size_t)target_offset + i];
+      target_offset += length;
       break;
     }
+    written += length;
   }
-  if (dst_size != outputOffset)
-    return NULL;
-  if (crc32(dst, dst_size) != *(uint32 *)(bps_end + 4))
-    return NULL;
+  if (written != dst_size || crc32(dst, written) != ReadLe32(end + 4)) goto FAIL;
+  if (length_out) *length_out = written;
   return dst;
+
+FAIL:
+  free(dst);
+  return NULL;
+}
+
+bool AtomicWriteFile(const char *name, bool (*write_file)(FILE *file, void *context), void *context) {
+  char *temporary = malloc(strlen(name) + 48);
+  if (!temporary) {
+    fprintf(stderr, "Could not stage %s: out of memory.\n", name);
+    return false;
+  }
+#ifdef _WIN32
+  static LONG next_file;
+  sprintf(temporary, "%s.tmp.%lu.%lu.%ld", name, (unsigned long)GetCurrentProcessId(),
+          (unsigned long)GetTickCount(), (long)InterlockedIncrement(&next_file));
+  int fd = _open(temporary, _O_CREAT | _O_EXCL | _O_BINARY | _O_WRONLY, _S_IREAD | _S_IWRITE);
+#else
+  sprintf(temporary, "%s.tmp.XXXXXX", name);
+  int fd = mkstemp(temporary);
+#endif
+  if (fd < 0) {
+    fprintf(stderr, "Could not stage %s: %s\n", name, strerror(errno));
+    free(temporary);
+    return false;
+  }
+
+  FILE *file = fdopen(fd, "wb");
+  bool ok = file && write_file(file, context) && !ferror(file) && fflush(file) == 0;
+#ifdef _WIN32
+  if (ok) ok = _commit(fd) == 0;
+#else
+  if (ok) ok = fsync(fd) == 0;
+#endif
+  if (file) {
+    if (fclose(file) != 0) ok = false;
+  } else {
+#ifdef _WIN32
+    _close(fd);
+#else
+    close(fd);
+#endif
+  }
+#ifdef _WIN32
+  if (ok) ok = MoveFileExA(temporary, name, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+  if (ok) ok = rename(temporary, name) == 0;
+#endif
+  if (!ok) {
+    fprintf(stderr, "Could not complete write of %s; previous file preserved.\n", name);
+    remove(temporary);
+  }
+  free(temporary);
+  return ok;
+}
+
+bool WriteFileContents(FILE *to, void *source_file) {
+  FILE *from = source_file;
+  uint8 buffer[8192];
+  size_t length;
+  while ((length = fread(buffer, 1, sizeof(buffer), from)) != 0)
+    if (fwrite(buffer, 1, length, to) != length) return false;
+  return !ferror(from);
 }

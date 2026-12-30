@@ -226,6 +226,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\ancilla.c" />
+    <ClCompile Include="src\assets.c" />
     <ClCompile Include="src\attract.c" />
     <ClCompile Include="src\config.c" />
     <ClCompile Include="src\dungeon.c" />

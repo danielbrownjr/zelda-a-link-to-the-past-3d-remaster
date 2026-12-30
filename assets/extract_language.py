@@ -24,9 +24,7 @@ def main(rom, target_folder):
   data = pack([b'Zelda3 language 1', lang.encode('utf8'), pack([pack(text_compression.encode_dictionary(lang)), pack(texts)]),
                pack([bytes(letters), bytes(widths)]), bytes([text_compression.uses_new_format(lang) | 2])])
   name = f'zelda3_language_{lang.replace("-", "_")}.dat'
-  with open(name + '.tmp', 'wb') as f:
-    f.write(data)
-  os.replace(name + '.tmp', name)
+  util.write_file_atomically(name, data)
   print(name)
 
 if __name__ == '__main__':

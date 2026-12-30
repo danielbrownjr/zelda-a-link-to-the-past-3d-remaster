@@ -45,17 +45,23 @@ static void GlslPass_Initialize(GlslPass *pass) {
   pass->wrap_mode = GL_CLAMP_TO_BORDER;
 }
 
-static void ParseTextures(GlslShader *gs, char *value) {
+static bool ParseTextures(GlslShader *gs, char *value) {
   char *id;
   GlslTexture **nextp = &gs->first_texture;
   for (int num = 0; (id = NextDelim(&value, ';')) != NULL && num < kGlslMaxTextures; num++) {
-    GlslTexture *t = calloc(sizeof(GlslTexture), 1);
+    GlslTexture *t = calloc(1, sizeof(*t));
+    if (!t) return false;
     t->id = strdup(id);
+    if (!t->id) {
+      free(t);
+      return false;
+    }
     t->wrap_mode = GL_CLAMP_TO_BORDER;
     t->filter = GL_NEAREST;
     *nextp = t;
     nextp = &t->next;
   }
+  return true;
 }
 
 static bool ParseTextureKeyValue(GlslShader *gs, const char *key, const char *value) {
@@ -107,11 +113,13 @@ static bool ParseParameterKeyValue(GlslShader *gs, const char *key, const char *
   return false;
 }
 
-static void GlslShader_InitializePasses(GlslShader *gs, int passes) {
+static bool GlslShader_InitializePasses(GlslShader *gs, int passes) {
+  gs->pass = (GlslPass *)calloc(passes + 1, sizeof(GlslPass));
+  if (!gs->pass) return false;
   gs->n_pass = passes;
-  gs->pass = (GlslPass *)calloc(gs->n_pass + 1, sizeof(GlslPass));
-  for (int i = 0; i < gs->n_pass; i++)
+  for (int i = 0; i < passes; i++)
     GlslPass_Initialize(gs->pass + i + 1);
+  return true;
 }
 
 static bool GlslShader_ReadPresetFile(GlslShader *gs, const char *filename) {
@@ -139,7 +147,7 @@ static bool GlslShader_ReadPresetFile(GlslShader *gs, const char *filename) {
       int passes = strtoul(value, NULL, 10);
       if (passes < 1 || passes > kGlslMaxPasses)
         break;
-      GlslShader_InitializePasses(gs, passes);
+      if (!GlslShader_InitializePasses(gs, passes)) break;
       continue;
     }
     if ((pass = ParseConfigKeyPass(gs, line, "filter_linear")) != NULL)
@@ -170,9 +178,12 @@ static bool GlslShader_ReadPresetFile(GlslShader *gs, const char *filename) {
       pass->srgb_framebuffer = ParseBool(value, NULL);
     else if ((pass = ParseConfigKeyPass(gs, line, "alias")) != NULL)
       ;
-    else if (strcmp(line, "textures") == 0 && gs->first_texture == NULL)
-      ParseTextures(gs, value);
-    else if (strcmp(line, "parameters") == 0)
+    else if (strcmp(line, "textures") == 0 && gs->first_texture == NULL) {
+      if (!ParseTextures(gs, value)) {
+        free(data_org);
+        return false;
+      }
+    } else if (strcmp(line, "parameters") == 0)
       ParseParameters(gs, value);
     else if (!ParseTextureKeyValue(gs, line, value) && !ParseParameterKeyValue(gs, line, value))
       fprintf(stderr, "%s:%d: Unknown key '%s'\n", filename, lineno, line);
@@ -192,7 +203,7 @@ void GlslShader_ReadShaderFile(GlslShader *gs, const char *filename, ByteArray *
     if (linelen >= 8 && memcmp(line, "#include", 8) == 0) {
       char *tt = line + 8;
       char *new_filename = ReplaceFilenameWithNewPath(filename, NextPossiblyQuotedString(&tt));
-      GlslShader_ReadShaderFile(gs, new_filename, result);
+      if (new_filename) GlslShader_ReadShaderFile(gs, new_filename, result);
       free(new_filename);
     } else if (linelen >= 17 && memcmp(line, "#pragma parameter", 17) == 0) {
       char *tt = line + 17;
@@ -363,7 +374,7 @@ GlslShader *GlslShader_CreateFromFile(const char *filename, bool opengl_es) {
     return gs;
 
   if (IsGlslFilename(filename)) {
-    GlslShader_InitializePasses(gs, 1);
+    if (!GlslShader_InitializePasses(gs, 1)) goto FAIL;
     gs->pass[1].filename = strdup(filename);
     filename = "";
   } else {
@@ -382,6 +393,7 @@ GlslShader *GlslShader_CreateFromFile(const char *filename, bool opengl_es) {
     }
 
     char *new_filename = ReplaceFilenameWithNewPath(filename, p->filename);
+    if (!new_filename) goto FAIL;
     GlslShader_ReadShaderFile(gs, new_filename, &shader_code);
     free(new_filename);
 
@@ -416,6 +428,7 @@ GlslShader *GlslShader_CreateFromFile(const char *filename, bool opengl_es) {
                     (t->filter == GL_LINEAR ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_NEAREST) : t->filter);
     if (t->filename) {
       char *new_filename = ReplaceFilenameWithNewPath(filename, t->filename);
+      if (!new_filename) goto FAIL;
       int imw, imh, imn;
       unsigned char *data = stbi_load(new_filename, &imw, &imh, &imn, 0);
       if (!data) {
@@ -458,7 +471,8 @@ FAIL:
 }
 
 void GlslShader_Destroy(GlslShader *gs) {
-  for (GlslPass *p = gs->pass + 1, *p_end = p + gs->n_pass; p < p_end; p++) {
+  for (int i = 1; i <= gs->n_pass; i++) {
+    GlslPass *p = &gs->pass[i];
     glDeleteProgram(p->gl_program);
     glDeleteTextures(1, &p->gl_texture);
     glDeleteFramebuffers(1, &p->gl_fbo);

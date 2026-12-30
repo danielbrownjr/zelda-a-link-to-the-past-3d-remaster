@@ -35,10 +35,25 @@ zelda3_assets.dat:
 
 clean: clean_obj clean_gen
 clean_obj:
-	@$(RM) $(OBJS) $(TARGET_EXEC)
+	@$(RM) $(OBJS) $(TARGET_EXEC) tests/hyrule-test tests/main-under-test.o tests/test-app.o
 clean_gen:
 	@$(RM) $(RES) zelda3_assets.dat assets/zelda3_assets.dat assets/*.txt tables/*.png assets/sprites/*.png assets/*.yaml
 	@rm -rf assets/__pycache__ assets/dungeon assets/img assets/overworld assets/sound
 # Everything that shares the HD-2D headers
 # A changed header rebuilds everything that may use it.
 $(OBJS): $(wildcard hd2d/*.h src/*.h snes/*.h)
+
+# Direct desktop regression entry point. The scene fixture and shader need no game data.
+.PHONY: test-rom-free
+test-rom-free: tests/hyrule-test zelda3
+	python3 tests/run.py ./tests/hyrule-test ./zelda3
+
+OBJCOPY ?= objcopy
+tests/main-under-test.o: src/main.o Makefile
+	$(OBJCOPY) --redefine-sym main=ZeldaDesktopMain $< $@
+
+tests/test-app.o: tests/test-app.cpp $(wildcard hd2d/*.h src/*.h snes/*.h)
+	$(CXX) -std=c++17 -c $(CFLAGS) $< -o $@
+
+tests/hyrule-test: tests/test-app.o tests/main-under-test.o $(filter-out src/main.o,$(OBJS))
+	$(CXX) $^ -o $@ $(LDFLAGS) -Wl,--wrap=Hd2dScene_Capture -Wl,--wrap=Hd2dStage_Capture $(SDLFLAGS)

@@ -3120,9 +3120,12 @@ int ogl_LoadFunctions()
 	_ptrc_glGetString = (const GLubyte * (CODEGEN_FUNCPTR *)(GLenum))IntGetProcAddress("glGetString");
 	if(!_ptrc_glGetString) return ogl_LOAD_FAILED;
 	
-	if (ogl_GetMajorVersion() < 3)
+	const char *version = (const char *)_ptrc_glGetString(GL_VERSION);
+	if (!version) return ogl_LOAD_FAILED;
+	if (atoi(strncmp(version, "OpenGL ES ", 10) == 0 ? version + 10 : version) < 3)
 	{
-		ProcExtsFromExtString((const char *)_ptrc_glGetString(GL_EXTENSIONS));
+		const char *extensions = (const char *)_ptrc_glGetString(GL_EXTENSIONS);
+		if (extensions) ProcExtsFromExtString(extensions);
 	}
 	else
 	{
@@ -3150,6 +3153,8 @@ static void ParseVersionFromString(int *pOutMajor, int *pOutMinor, const char *s
 	*pOutMinor = 0;
 	*pOutMajor = 0;
 
+	if (!strVersion) return;
+	if (strncmp(strVersion, "OpenGL ES ", 10) == 0) strVersion += 10;
 	strDotPos = strchr(strVersion, '.');
 	if(!strDotPos)
 		return;

@@ -6,7 +6,6 @@ extern "C" {
 // The program comes without any game data. At the first start the player shows it his own ROM, and the data is made from that.
 // False: he closed the window.
 bool Hd2dFirstStart(void);
-bool Hd2dFirstStart_Needed(void);
 // The same without a window, for a launcher: --prepare --game=<ROM> --language=<ROM>. Prints "progress <0-1> <text>" lines, and
 // "wrong-input <game or language> <why>". `ready`: the data is there and fits, then no ROM is needed. Returns the exit code.
 int Hd2dFirstStart_Silent(int argc, char **argv, bool ready);

@@ -7,6 +7,7 @@
 #include "third_party/opus-1.3.1-stripped/opus.h"
 #include "config.h"
 #include "assets.h"
+#include "util.h"
 #include "snes/dsp.h"
 #include "hd2d/sound.h"
 
@@ -171,11 +172,10 @@ static void MsuPlayer_CloseFile(MsuPlayer *mp) {
 }
 
 static void MsuPlayer_Open(MsuPlayer *mp, int orig_track, bool resume_from_snapshot) {
-  MsuPlayerResumeInfo resume;
+  MsuPlayerResumeInfo resume = {0};
   int actual_track = RemapMsuDeluxeTrack(mp, orig_track);
 
   if (!resume_from_snapshot) {
-    resume.tag = 0;
     // Attempt to resume MSU playback when exiting back to the overworld.
     if (main_module_index == 9 &&
         actual_track == ((MsuPlayerResumeInfo *)msu_resume_info_alt)->actual_track && g_config.resume_msu) {
@@ -206,8 +206,8 @@ static void MsuPlayer_Open(MsuPlayer *mp, int orig_track, bool resume_from_snaps
     MsuPlayer_CloseFile(mp);
     return;
   }
-  uint32 file_tag = *(uint32 *)(buf + 0);
-  mp->repeat_position = *(uint32 *)(buf + 4);
+  uint32 file_tag = ReadLe32((const uint8 *)buf);
+  mp->repeat_position = ReadLe32((const uint8 *)buf + 4);
   mp->state = (resume.actual_track == actual_track && resume.tag == file_tag) ? kMsuState_Resuming : kMsuState_Playing;
   if (mp->state == kMsuState_Resuming) {
     memcpy(&mp->resume_info, &resume, sizeof(mp->resume_info));
@@ -304,10 +304,10 @@ void MsuPlayer_Mix(MsuPlayer *mp, int16 *audio_buffer, int audio_samples) {
             MsuPlayer_CloseFile(mp);
             return;
           }
-          uint32 file_offs = *(uint32 *)&file_data[0];
-          assert((file_offs & 0xF0000000) == 0);
-          uint32 samples_until_repeat = *(uint32 *)&file_data[4];
-          uint16 preskip = *(uint32 *)&file_data[8];
+          uint32 file_offs = ReadLe32(file_data);
+          uint32 samples_until_repeat = ReadLe32(file_data + 4);
+          uint16 preskip = ReadLe16(file_data + 8);
+          if (file_offs > 0x0fffffff || !samples_until_repeat) goto READ_ERROR;
           mp->samples_until_repeat = samples_until_repeat;
           mp->preskip = preskip & 0x3fff;
           if (preskip & 0x4000)

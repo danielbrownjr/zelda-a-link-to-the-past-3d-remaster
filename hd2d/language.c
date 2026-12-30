@@ -29,6 +29,7 @@ static const struct { const char *code, *sum, *name, *de, *en; } kLanguages[kLan
 static const char kRedux2[] = "9325C22EB0A2A1F0017157C8B620BC3A605CEDE1";  // there are two of this one
 
 static MemBlk g_files[kLanguage_Count];
+static const uint8 *g_active_file;
 static int g_now, g_wanted;
 
 static const char *T(const char *de, const char *en) { return g_hd2d_prefs.german ? de : en; }
@@ -46,18 +47,46 @@ void Hd2dLanguage_File(int language, char *to, size_t size) {
   snprintf(to, size, "zelda3_language_%s.dat", !strcmp(code, "fr-c") ? "fr_c" : code);
 }
 
-static void Load(int language) {
+static bool ValidLanguage(MemBlk all, int language) {
+  size_t count;
+  static const char kSign[] = "Zelda3 language 1";
+  if (!PackedArrayCount(all, &count) || count != 5) return false;
+  const MemBlk sign = FindIndexInMemblk(all, 0), code = FindIndexInMemblk(all, 1),
+               flags = FindIndexInMemblk(all, 4);
+  return sign.size == sizeof(kSign) - 1 && memcmp(sign.ptr, kSign, sign.size) == 0 &&
+         code.size == strlen(kLanguages[language].code) &&
+         memcmp(code.ptr, kLanguages[language].code, code.size) == 0 &&
+         flags.size == 1 && (flags.ptr[0] == 2 || flags.ptr[0] == 3) &&
+         ValidateDialogueAssets(FindIndexInMemblk(all, 2), FindIndexInMemblk(all, 3));
+}
+
+static MemBlk ReadLanguage(int language) {
   char name[64];
   Hd2dLanguage_File(language, name, sizeof(name));
   size_t size = 0;
-  uint8 *data = ReadWholeFile(name, &size);
-  if (!data) return;
-  static const char kSign[] = "Zelda3 language 1";
-  const MemBlk all = { data, size }, sign = FindIndexInMemblk(all, 0), texts = FindIndexInMemblk(all, 2), letters = FindIndexInMemblk(all, 3);
-  if (sign.size == sizeof(kSign) - 1 && !memcmp(sign.ptr, kSign, sign.size) && FindIndexInMemblk(FindIndexInMemblk(texts, 1), 396).ptr &&
-      FindIndexInMemblk(letters, 0).size == 0x1000 && FindIndexInMemblk(letters, 1).size >= 99 && FindIndexInMemblk(all, 4).size == 1)
-    g_files[language] = all;  // what was there before is not freed, a text may still be on the screen
-  else fprintf(stderr, "%s is damaged\n", name), free(data);
+  uint8 *data = ReadWholeFileBounded(name, 4 * 1024 * 1024, &size);
+  if (!data) return (MemBlk){0};
+  const MemBlk all = {data, size};
+  if (ValidLanguage(all, language)) return all;
+  fprintf(stderr, "%s is damaged or incompatible.\n", name);
+  free(data);
+  return (MemBlk){0};
+}
+
+bool Hd2dLanguage_IsPrepared(int language) {
+  const MemBlk file = ReadLanguage(language);
+  const bool valid = file.ptr != NULL;
+  free((void *)file.ptr);
+  return valid;
+}
+
+static bool Load(int language) {
+  const MemBlk file = ReadLanguage(language);
+  if (!file.ptr) return false;
+  const MemBlk old = g_files[language];
+  g_files[language] = file;
+  if (old.ptr != g_active_file) free((void *)old.ptr);
+  return true;
 }
 
 static bool InAssets(int language) {  // the old way: restool.py --languages=
@@ -85,6 +114,13 @@ static void Use(int language) {
     g_zenv.dialogue_font_blk = FindIndexInMemblk(all, 3);
     g_zenv.dialogue_flags = FindIndexInMemblk(all, 4).ptr[0];
   } else ZeldaSetLanguage(language ? kLanguages[language].code : NULL);
+  const uint8 *previous = g_active_file;
+  g_active_file = all.ptr;
+  if (previous && previous != g_active_file) {
+    for (int i = 1; i < kLanguage_Count; i++)
+      if (previous == g_files[i].ptr) return;
+    free((void *)previous);
+  }
 }
 
 void Hd2dLanguage_Choose(int language) {
@@ -133,8 +169,7 @@ void Hd2dLanguage_Frame(void) {
     if (!done) return;
     const int language = g_making;
     g_making = -1;
-    if (done == 1) Load(language);
-    if (done == 1 && g_files[language].ptr) {
+    if (done == 1 && Load(language)) {
       Hd2dLanguage_Choose(language);
       if (g_now == language) g_now = -1;  // the same once more, from the new file
       snprintf(text, sizeof(text), "%s%s", T("SPRACHE DES SPIELS: ", "LANGUAGE OF THE GAME: "), kLanguages[language].name);

@@ -11,6 +11,7 @@
 #include "hd2d/settings.h"
 extern "C" {
 #include "src/config.h"
+#include "src/util.h"
 #include "src/features.h"
 #include "src/zelda_rtl.h"
 #include "src/audio.h"
@@ -339,10 +340,7 @@ extern "C" void Hd2dSettings_Load(void) {
   if (MusicFiles()) g_config.audio_freq = MusicFiles() == kMsuEnabled_Opuz ? 48000 : 44100;  // these files only sound right with it
 }
 
-extern "C" void Hd2dSettings_Save(void) {
-  if (getenv("HD2D_DEV")) return;
-  FILE *f = fopen(kFile, "w");
-  if (!f) return;
+static bool WriteSettings(FILE *f, void *) {
   const Hd2dPrefs &p = g_hd2d_prefs;
   fprintf(f, "view %d\nfilters %d\neffects %d\nfps %d\n", Hd2d_IsOn(0), Hd2d_IsOn(1), Hd2d_IsOn(2), Hd2d_IsOn(3));
   fprintf(f, "camera %d\nsoft %d\nrumble %d\nplaces %d\nmusic %d\nitems %d\nfullscreen %d\ngerman %d\nvolume %d\nsharp %d\n", p.camera, p.soft, p.rumble, p.place_sound, p.own_music, p.item_switch, p.fullscreen, p.german, p.volume, p.sharp);
@@ -353,7 +351,12 @@ extern "C" void Hd2dSettings_Save(void) {
   if (p.game_language >= 0) fprintf(f, "game_language %d\n", p.game_language);
   for (int i = 0; i < 5; i++) fprintf(f, "tune%d %d\n", i, p.tune[i]);
   for (int i = 0; i < 12; i++) if (ControlKeyChanged(i)) fprintf(f, "key%d %d\n", i, GetControlKey(i));
-  fclose(f);
+  return !ferror(f);
+}
+
+extern "C" void Hd2dSettings_Save(void) {
+  if (getenv("HD2D_DEV")) return;
+  AtomicWriteFile(kFile, WriteSettings, nullptr);
 }
 
 extern "C" void Hd2dSettings_Ask(void) {
