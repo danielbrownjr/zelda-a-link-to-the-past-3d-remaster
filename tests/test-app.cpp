@@ -23,6 +23,7 @@ extern "C" {
 #include "src/sprite_main.h"
 #include "src/zelda_rtl.h"
 #include "snes/ppu.h"
+#include "snes/snes_regs.h"
 #include "hd2d/hd2d.h"
 #include "hd2d/settings.h"
 #include "hd2d/stage.h"
@@ -490,12 +491,26 @@ static void TestAtomicPermissions() {
 
 // Synthetic route fixtures stub resource decoding and unrelated module/NMI
 // dispatch. The recorder, area transfer, map ownership and actor code are live.
-static bool simulation_fixture;
+static bool simulation_fixture, patterned_overworld;
 static constexpr uint8 kNeighbourList[] = {0x08, 0x01, 0x41, 0xff};
 static constexpr uint8 kEmptyList[] = {0xff};
 static uint8 fixture_tile_attributes[3824] = {};
 static uint8 fixture_area_sizes[64], fixture_area_look[128];
 static uint32_t fixture_pixels[256 * 224];
+
+static constexpr uint16 kEditedBlock = 252;
+
+static uint16 PatternedBlock(int x, int y) {
+  if (x < 0 || x >= 4096 || y < 0 || y >= 4096) return 0;
+  return 1 + ((x / 16) * 7 + (y / 16) * 17) % 251;
+}
+
+static void FillPatternedMap(uint16 *dst, int area, int width) {
+  const int left = (area & 7) * 512, top = ((area & 63) >> 3) * 512;
+  for (int y = 0; y < width; y++)
+    for (int x = 0; x < width; x++)
+      dst[y * 64 + x] = PatternedBlock(left + x * 16, top + y * 16);
+}
 
 extern "C" void __real_Module_MainRouting();
 extern "C" void __real_Interrupt_NMI(uint16 input);
@@ -516,10 +531,12 @@ extern "C" void __wrap_Interrupt_NMI(uint16 input) {
 }
 extern "C" void __wrap_Overworld_DecompressAndDrawOneQuadrant(uint16 *dst, int screen) {
   if (!simulation_fixture) return __real_Overworld_DecompressAndDrawOneQuadrant(dst, screen);
+  if (patterned_overworld) return FillPatternedMap(dst, screen, 32);
   for (int y = 0; y < 32; y++) std::fill_n(dst + y * 64, 32, (uint16)(screen == 2 ? 0 : 1));
 }
 extern "C" void __wrap_Overworld_DecompressAndDrawAllQuadrants() {
   if (!simulation_fixture) return __real_Overworld_DecompressAndDrawAllQuadrants();
+  if (patterned_overworld) return FillPatternedMap(dung_bg2, overworld_screen_index, 64);
   std::fill_n(dung_bg2, 4096, (uint16)1);
 }
 extern "C" void __wrap_InitializeTilesets() {
@@ -602,6 +619,8 @@ static void InitSimulation(bool seamless) {
   BG2HOFS_copy2 = link_x_coord - 120;
   BG2VOFS_copy2 = link_y_coord - 100;
   g_zenv.ppu->extraLeftRight = 0;
+  g_asset_ptrs[70] = reinterpret_cast<const uint8 *>(blocks);
+  g_asset_sizes[70] = sizeof(blocks);
   fixture_tile_attributes[1] = 9;
   for (int area = 0; area < 64; area++)
     fixture_area_sizes[area] = Seamless_AreaAt((area & 7) * 512 + 512, (area >> 3) * 512) != area;
@@ -711,6 +730,323 @@ static void TestBoundaries() {
   link_x_coord = 1538;
   Require(!Seamless_EndStep() && overworld_screen_index == 2, "disabled seamless defers to stock transition");
   std::puts("PASS seamless crossing, ownership, retained map and actor eviction");
+}
+
+static void TestReplayPreference(bool initial) {
+  InitSimulation(initial);
+  constexpr int kSteps = 8, kChange = 3;
+  const auto enabled = [] { return (enhanced_features0 & kFeatures0_SeamlessWorld) != 0; };
+  for (int step = 0; step < kSteps; step++) {
+    if (step == kChange) {
+      g_seamless_wanted = !initial;
+      g_hd2d_prefs.seamless = !initial;
+    }
+    Require(!ZeldaRunFrame(0) && enabled() == (step < kChange ? initial : !initial),
+            "live setting changes on the recorded step");
+  }
+  SaveLoadSlot(kSaveLoad_Save, 15);
+  SaveLoadSlot(kSaveLoad_Replay, 15);
+  Require(g_hd2d_prefs.seamless == !initial, "replay base does not change saved preference");
+  // Give the persistent default a different value from the final recorded policy.
+  g_hd2d_prefs.seamless = initial;
+  for (int step = 0; step < kSteps; step++) {
+    const bool expected = step < kChange ? initial : !initial;
+    Require(ZeldaRunFrame(0) && enabled() == expected, "replay reproduces the recorded toggle");
+    if (step == kChange + 1) {
+      SaveLoadSlot(kSaveLoad_Save, 16);
+      const auto before = GameplayDigest();
+      g_seamless_wanted = initial;
+      SaveLoadSlot(kSaveLoad_Load, 16);
+      Require(GameplayDigest() == before && g_seamless_wanted == expected &&
+              g_hd2d_prefs.seamless == initial, "mid-replay load restores only session policy");
+    }
+  }
+  for (int step = 0; step < 3; step++)
+    Require(!ZeldaRunFrame(0) && enabled() == !initial && g_seamless_wanted == !initial,
+            "live simulation keeps the last replayed setting");
+  Require(g_hd2d_prefs.seamless == initial, "natural handoff leaves the persistent default alone");
+
+  SaveLoadSlot(kSaveLoad_Replay, 15);
+  for (int step = 0; step <= kChange; step++)
+    Require(ZeldaRunFrame(0), "resume at the same recorded transition");
+  PatchCommand('l');
+  Require(!ZeldaRunFrame(0) && enabled() == !initial && g_hd2d_prefs.seamless == initial,
+          "explicit stop also keeps the current recorded policy");
+
+  g_seamless_wanted = initial;
+  SaveLoadSlot(kSaveLoad_Load, 15);
+  Require(g_seamless_wanted == !initial && g_hd2d_prefs.seamless == initial &&
+          !ZeldaRunFrame(0) && enabled() == !initial, "ordinary v2 load restores only session policy");
+  std::printf("PASS replay preference %s -> %s, mid-replay load, completion, explicit stop and ordinary load\n",
+              initial ? "on" : "off", initial ? "off" : "on");
+}
+
+static void TestFollowerMenus(bool defeat) {
+  InitSimulation(true);
+  Seamless_Followers();
+  int slot = -1;
+  for (int k = 0; k < 16; k++)
+    if (sprite_state[k] && sprite_N_word[k] == 0xffff) slot = k;
+  Require(slot >= 0, "neighbor follower is registered");
+  sprite_state[slot] = 9;
+  sprite_bump_damage[slot] = 1;
+  const auto prep = [&] {
+    cur_sprite_x = Sprite_GetX(slot);
+    cur_sprite_y = Sprite_GetY(slot);
+    PrepOamCoordsRet coords{};
+    return Sprite_PrepOamCoordOrDoubleRet(slot, &coords);
+  };
+  for (const int distance : {180, 188, 193}) {
+    Sprite_SetX(slot, link_x_coord + 8 + distance);
+    Sprite_SetY(slot, Seamless_PlayerFeetY());
+    Require(Hd2dFar_InRetentionRange(slot) == (distance <= 192), "logical retention control");
+    // The stock right-edge threshold is 304 pixels from the camera.
+    BG2HOFS_copy2 = link_x_coord + 8 - 120;
+    BG2VOFS_copy2 = link_y_coord - 100;
+    Require((Sprite_GetX(slot) - BG2HOFS_copy2 >= 304) == (distance >= 184),
+            "fixture brackets the inherited culling threshold");
+    main_module_index = 14;
+    saved_module_for_menu = 9;
+    submodule_index = 1;
+    Require(!prep() && Seamless_IsFollowing(slot), "HUD menu keeps the existing follower identity");
+    submodule_index = 2;
+    Require(!prep() && Seamless_IsFollowing(slot), "message keeps the existing follower identity");
+    if (distance <= 192) {
+      main_module_index = 9;
+      submodule_index = 0;
+      Seamless_Followers();
+      Require(Seamless_IsFollowing(slot), "normal step still tracks the same follower");
+    }
+  }
+
+  // Save while the menu is open, with the follower just outside logical range.
+  SaveLoadSlot(kSaveLoad_Save, 17);
+  Seamless_Forget();
+  SaveLoadSlot(kSaveLoad_Load, 17);
+  Require(main_module_index == 14 && Seamless_IsFollowing(slot) && !prep(),
+          "restored menu retains the same pursuing actor");
+  main_module_index = 9;
+  submodule_index = 0;
+  if (defeat) {
+    Sprite_SetX(slot, link_x_coord + 8 + 188);
+    sprite_state[slot] = 6;  // Engine death animation still holds the follower's slot.
+    Seamless_Followers();
+    sprite_state[slot] = 0;  // Ordinary completion of that animation.
+  }
+  // Stay in the loaded small area but step far enough from the other
+  // area's spawn that automatic reactivation cannot mask the result.
+  link_x_coord = 1310;
+  for (int step = 0; step < 3; step++) Seamless_Followers();
+  Require(!Seamless_IsFollowing(slot) && Seamless_Away(3, 0x81) == defeat,
+          "only defeat leaves the home marked absent");
+  SaveLoadSlot(kSaveLoad_Save, 18);
+  Seamless_Forget();
+  SaveLoadSlot(kSaveLoad_Load, 18);
+  Seamless_Followers();
+  Require(Seamless_Away(3, 0x81) == defeat, "snapshot preserves eviction or defeat classification");
+  std::printf("PASS follower HUD and message at 180/188/193 px, snapshot and %s\n",
+              defeat ? "genuine defeat" : "ordinary eviction");
+}
+
+static void WriteTileRouteNmi() {
+  BG2HOFS_copy = BG2HOFS_copy2;
+  BG2VOFS_copy = BG2VOFS_copy2;
+  nmi_disable_core_updates = 1;  // No resource-backed player graphics in this fixture.
+  NMI_DoUpdates();
+  zelda_ppu_write(BG2HOFS, BG2HOFS_copy);
+  zelda_ppu_write(BG2HOFS, BG2HOFS_copy >> 8);
+  zelda_ppu_write(BG2VOFS, BG2VOFS_copy);
+  zelda_ppu_write(BG2VOFS, BG2VOFS_copy >> 8);
+}
+
+static void InitTileRoute(bool seamless, int area, int x, int y) {
+  InitSimulation(seamless);
+  patterned_overworld = true;
+  for (int i = 0; i < 4 * (kEditedBlock + 1); i++) blocks[i] = i;
+  std::fill_n(fixture_tile_attributes, kEditedBlock + 1, 9);
+  fixture_tile_attributes[kEditedBlock] = 0x48;
+  overworld_screen_index = overworld_area_index = area;
+  Overworld_LoadGFXAndScreenSize();
+  Overworld_SetCameraBoundaries(overworld_area_is_big != 0, area);
+  FillPatternedMap(dung_bg2, area, overworld_area_is_big ? 64 : 32);
+  BG2HOFS_copy2 = x;
+  BG2VOFS_copy2 = y;
+  link_x_coord = x + 112;
+  link_y_coord = y + 88;
+  camera_x_coord_scroll_hi = x + 119;
+  camera_x_coord_scroll_low = x + 121;
+  camera_y_coord_scroll_hi = y + 99;
+  camera_y_coord_scroll_low = y + 101;
+  const int local_x = x - (area & 7) * 512;
+  const int local_y = y - (area >> 3) * 512;
+  map16_load_src_off = (local_y / 16) * 128 + (local_x / 16) * 2;
+  map16_load_var2 = ((map16_load_src_off - 0x400) & 0xf80) >> 7;
+  map16_load_dst_off = ((map16_load_src_off - 0x10) & 0x3e) >> 1;
+  overworld_unk1_neg = local_y & 15;
+  overworld_unk1 = -(local_y & 15);
+  overworld_unk3_neg = local_x & 15;
+  overworld_unk3 = -(local_x & 15);
+  zelda_ppu_write(BGMODE, 9);
+  zelda_ppu_write(BG2SC, 3);
+  zelda_ppu_write(TM, 2);
+  zelda_ppu_write(INIDISP, 15);
+  Overworld_LoadAmbientOverlayFalse();
+  submodule_index = 0;
+  WriteTileRouteNmi();
+}
+
+static void StepTileRoute(int dx, int dy) {
+  Seamless_BeginStep();
+  link_x_vel = dx;
+  link_y_vel = dy;
+  link_x_coord += dx;
+  link_y_coord += dy;
+  current_area_of_player = ((link_y_coord & 0x1e00) >> 5) | ((link_x_coord & 0x1e00) >> 8);
+  Overworld_OperateCameraScroll();
+  Seamless_FollowLink();
+  OverworldHandleTransitions();
+  WriteTileRouteNmi();
+}
+
+static bool check_tilemap;
+static int tile_mismatches, edge_mismatches;
+static int edited_x = -16, edited_y = -16;
+static int tile_frames, tile_total;
+extern "C" void __real_PpuBeginDrawing(Ppu *ppu, uint8 *pixels, size_t pitch, uint32 flags);
+extern "C" void __wrap_PpuBeginDrawing(Ppu *ppu, uint8 *pixels, size_t pitch, uint32 flags) {
+  if (check_tilemap) {
+    const BgLayer &bg = ppu->bgLayer[1];
+    const int left = BG2HOFS_copy, top = BG2VOFS_copy;
+    Require(bg.tilemapWider && bg.tilemapHigher && ppu->mode == 1 &&
+            bg.hScroll == (left & 0x3ff) && bg.vScroll == (top & 0x3ff),
+            "fixture observes the scroll and tilemap of the presented PPU");
+    const auto mismatch = [&](int x, int y) {
+      const int mx = x & 0x1ff, my = y & 0x1ff;
+      const int page = mx / 256 + 2 * (my / 256);
+      const int word = bg.tilemapAdr + page * 1024 + ((my / 8) % 32) * 32 + (mx / 8) % 32;
+      const auto block = (x & ~15) == edited_x && (y & ~15) == edited_y ? kEditedBlock : PatternedBlock(x, y);
+      const int quad = ((y & 8) >> 2) + ((x & 8) >> 3);
+      return ppu->vram[word & 0x7fff] != block * 4 + quad;
+    };
+    tile_mismatches = edge_mismatches = 0;
+    for (int y = 0; y < 224; y += 8)
+      for (int x = 0; x < 256; x += 8)
+        tile_mismatches += mismatch(left + x, top + y);
+    // For unaligned scroll, include the right/bottom partial tiles. Also
+    // check the extra widescreen columns and 240-line presentation.
+    const int first_x = (left - ppu->extraLeftCur) & ~7;
+    const int last_x = left + 255 + ppu->extraRightCur;
+    const int last_y = top + ((flags & kPpuRenderFlags_Height240) ? 240 : 224);
+    for (int y = top & ~7; y <= last_y; y += 8)
+      for (int x = first_x; x <= last_x; x += 8)
+        if (x < (left & ~7) || x >= (left & ~7) + 256 || y >= (top & ~7) + 224)
+          edge_mismatches += mismatch(x, y);
+    ++tile_frames;
+    tile_total += tile_mismatches + edge_mismatches;
+  }
+  __real_PpuBeginDrawing(ppu, pixels, pitch, flags);
+}
+
+static void DrawTileRoute(const RendererFuncs *funcs = nullptr, uint32 flags = 0) {
+  static uint32 frame[kPpuXPixels * 240];
+  uint8 *pixels = reinterpret_cast<uint8 *>(frame);
+  const int width = 256 + 2 * g_zenv.ppu->extraLeftRight;
+  int pitch = width * 4;
+  const auto before = GameplayDigest();
+  const Ppu live_ppu = *g_zenv.ppu;
+  if (funcs) funcs->BeginDraw(width, flags & kPpuRenderFlags_Height240 ? 240 : 224, &pixels, &pitch);
+  Require(pixels != nullptr, "allocate tilemap framebuffer");
+  check_tilemap = true;
+  ZeldaDrawPpuFrame(pixels, pitch, flags);
+  check_tilemap = false;
+  if (funcs) {
+    funcs->EndDraw();
+    Require(glGetError() == GL_NO_ERROR, "tilemap presentation restores valid GL state");
+  }
+  Require(before == GameplayDigest() && std::memcmp(&live_ppu, g_zenv.ppu, sizeof(Ppu)) == 0,
+          "tilemap presentation leaves full gameplay RAM, SRAM, actors and live PPU intact");
+}
+
+static void TestTileRoute(const char *route) {
+  const auto is = [route](const char *what) { return std::strcmp(route, what) == 0; };
+  const bool stock = is("stock");
+  if (is("large")) Require(g_hd2d_prefs.seamless, "default settings enable seamless");
+  if (is("horizontal")) InitTileRoute(true, 2, 1320, 96);
+  else if (is("vertical")) InitTileRoute(true, 3, 1696, 760);
+  else InitTileRoute(!stock, 3, 1696, 192);
+
+  if (is("horizontal") || is("vertical")) {
+    const bool vertical = is("vertical");
+    const int origin = vertical ? 3 : 2, other = vertical ? 19 : 3;
+    const int steps = vertical ? 110 : 76;
+    DrawTileRoute();
+    for (int pass = 0; pass < 4; pass++) {
+      const int velocity = pass & 1 ? -2 : 2;
+      for (int step = 1; step <= steps; step++) {
+        StepTileRoute(vertical ? 0 : velocity, vertical ? velocity : 0);
+        if (step % 8 == 0) DrawTileRoute();
+      }
+      const int owner = pass & 1 ? origin : other;
+      Require(overworld_screen_index == owner && (overworld_area_is_big != 0) == (owner == 3),
+              "repeated crossings use the expected small and large owners");
+      if (pass == 0) {
+        edited_x = (BG2HOFS_copy + 128) & ~15;
+        edited_y = (BG2VOFS_copy + 112) & ~15;
+        Require(Seamless_AreaAt(edited_x, edited_y) == owner, "tile edit belongs to loaded area");
+        const int x = edited_x - (owner & 7) * 512;
+        const int y = edited_y - (owner >> 3) * 512;
+        Overworld_DrawMap16_Persist(y / 16 * 128 + x / 16 * 2, kEditedBlock);
+        nmi_load_bg_from_vram = 1;
+        WriteTileRouteNmi();
+        Require(Overworld_ReadTileAttribute(edited_x / 8, edited_y) == 0x48,
+                "authoritative collision sees the same mutated tile");
+      }
+      DrawTileRoute();
+    }
+  } else if (is("switch") || is("fallback")) {
+    Require(SDL_Init(SDL_INIT_VIDEO) == 0, SDL_GetError());
+    RendererFuncs funcs{};
+    OpenGLRenderer_Create(&funcs, false);
+    auto *window = SDL_CreateWindow("Seamless tilemap fixture", 0, 0, 480, 240,
+                                    SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    Require(window && funcs.Initialize(window), "initialize local software GL");
+    SetOverworld(3, true);
+    Hd2d_SetEnabled(true, true);
+    if (is("switch")) {
+      DrawTileRoute(&funcs);
+      Require(Hd2d_IsOn(0), "HD-2D presentation initializes");
+    }
+    for (int step = 0; step < 200; step++) StepTileRoute(2, step < 50 ? 2 : 0);
+    g_zenv.ppu->extraLeftRight = kPpuExtraLeftRight;
+    if (is("switch")) Hd2d_SetEnabled(false, true);
+    else {
+      native_compile = glCompileShader;
+      glCompileShader = FailShaderCompile;
+    }
+    DrawTileRoute(&funcs, kPpuRenderFlags_NewRenderer | kPpuRenderFlags_Height240);
+    if (is("fallback")) glCompileShader = native_compile;
+    DrawTileRoute(&funcs, kPpuRenderFlags_NewRenderer | kPpuRenderFlags_Height240);
+    Require(!Hd2d_IsOn(0) && Seamless_On(), "display uses original 2D with seamless gameplay still active");
+    funcs.Destroy();
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+  } else {
+    Require(stock || is("large"), "select the tile route");
+    Hd2d_SetEnabled(false, true);
+    for (int step = 0; step <= 200; step++) {
+      if (step) StepTileRoute(2, step <= 50 ? 2 : 0);
+      if (step % 5 == 0) DrawTileRoute();
+      if (step == 0 || step == 50 || step == 100 || step == 200)
+        std::printf("TILES %s step %d: %d/896 mismatches, %d at margins\n",
+                    route, step, tile_mismatches, edge_mismatches);
+    }
+    Require(BG2HOFS_copy > 1996 && BG2VOFS_copy > 256, "200-step route advances both camera axes");
+    Require(overworld_screen_index == 3 && Seamless_On() == !stock,
+            "large-area route stays in the loaded area with the chosen gameplay policy");
+  }
+  std::printf("TILES %s: %d frames, %d total mismatches\n", route, tile_frames, tile_total);
+  Require(tile_total == 0, "no unexpected visible BG2 tile mismatches");
+  std::printf("PASS visible BG2 tilemap %s\n", route);
 }
 
 static unsigned SimulationInput(int step) {
@@ -838,6 +1174,12 @@ int main(int argc, char **argv) {
     TestRoom();
   else if (std::strcmp(argv[1], "boundaries") == 0)
     TestBoundaries();
+  else if (std::strcmp(argv[1], "tilemap") == 0 && argc == 3)
+    TestTileRoute(argv[2]);
+  else if (std::strcmp(argv[1], "replay-preference") == 0 && argc == 3)
+    TestReplayPreference(std::strcmp(argv[2], "on") == 0);
+  else if (std::strcmp(argv[1], "follower-menus") == 0 && argc == 3)
+    TestFollowerMenus(std::strcmp(argv[2], "defeat") == 0);
   else if (std::strcmp(argv[1], "references") == 0)
     TestReferenceSnapshots();
   else if (std::strcmp(argv[1], "capture-state") == 0)

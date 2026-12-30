@@ -57,7 +57,7 @@ tests/test-app.o: tests/test-app.cpp $(wildcard hd2d/*.h src/*.h snes/*.h)
 
 tests/hyrule-test: tests/test-app.o tests/main-under-test.o $(filter-out src/main.o,$(OBJS))
 	$(CXX) $^ -o $@ $(LDFLAGS) -Wl,--wrap=Hd2dScene_Capture -Wl,--wrap=Hd2dStage_Capture -Wl,--wrap=SDL_GL_GetAttribute \
-	  -Wl,--wrap=Module_MainRouting -Wl,--wrap=Interrupt_NMI \
+	  -Wl,--wrap=Module_MainRouting -Wl,--wrap=Interrupt_NMI -Wl,--wrap=PpuBeginDrawing \
 	  -Wl,--wrap=Overworld_DecompressAndDrawAllQuadrants -Wl,--wrap=Overworld_DecompressAndDrawOneQuadrant \
 	  -Wl,--wrap=InitializeTilesets -Wl,--wrap=Overworld_LoadPalettes \
 	  -Wl,--wrap=DecompressAnimatedOverworldTiles -Wl,--wrap=OverworldLoadScreensPaletteSet \

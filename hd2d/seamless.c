@@ -29,8 +29,15 @@ typedef struct Kept {
 } Kept;
 static Kept g_kept[128];
 
-// All others, unpacked when they are needed.
-static struct { bool on, preview; uint8 flags; uint16 blocks[kBlocks]; } g_fresh[128];
+// Decoded terrain. A small separate cache keeps presentation reads from
+// replacing the simulation's cached maps.
+typedef struct DecodedMap {
+  uint8 flags;
+  uint16 blocks[kBlocks];
+} DecodedMap;
+static struct { bool on; DecodedMap map; } g_fresh[128];
+static struct { int area; DecodedMap map; } g_view_maps[8];
+static unsigned g_next_view_map;
 static bool g_preview;
 static int g_preview_area = -1;
 static uint16 g_preview_blocks[kBlocks];
@@ -96,23 +103,37 @@ bool Seamless_Outside(uint16 x, uint16 y) {
   return (uint16)(x - LeftOf(area)) >= size || (uint16)(y - TopOf(area)) >= size;
 }
 
+static void DecodeMap(DecodedMap *map, int area, int index, uint8 flags) {
+  static uint8 ram[0x20000];
+  memcpy(ram, g_ram, sizeof(ram));
+  overworld_screen_index = index, ow_entrance_value = 0;
+  if (SizeOf(area) == 1024) Overworld_DecompressAndDrawAllQuadrants();
+  else Overworld_DecompressAndDrawOneQuadrant(dung_bg2, index);
+  Overworld_HandleOverlaysAndBombDoors();
+  memcpy(map->blocks, dung_bg2, sizeof(map->blocks));
+  memcpy(g_ram, ram, sizeof(ram));
+  map->flags = flags;
+}
+
 const uint16 *Seamless_Map(int area) {
   const int index = area | (overworld_screen_index & 0x40);
   const uint8 flags = save_ow_event_info[index];
   if (g_preview && index == g_preview_area) return g_preview_blocks;
   if (g_kept[index].on && g_kept[index].flags == flags) return g_kept[index].blocks;
-  if (!g_fresh[index].on || g_fresh[index].flags != flags || g_fresh[index].preview != g_preview) {
-    static uint8 ram[0x20000];
-    memcpy(ram, g_ram, sizeof(ram));
-    overworld_screen_index = index, ow_entrance_value = 0;
-    if (SizeOf(area) == 1024) Overworld_DecompressAndDrawAllQuadrants();
-    else Overworld_DecompressAndDrawOneQuadrant(dung_bg2, index);
-    Overworld_HandleOverlaysAndBombDoors();
-    memcpy(g_fresh[index].blocks, dung_bg2, sizeof(g_fresh[index].blocks));
-    memcpy(g_ram, ram, sizeof(ram));
-    g_fresh[index].on = true, g_fresh[index].flags = flags, g_fresh[index].preview = g_preview;
+  if (g_preview) {
+    for (unsigned i = 0; i < countof(g_view_maps); i++)
+      if (g_view_maps[i].area == index + 1 && g_view_maps[i].map.flags == flags)
+        return g_view_maps[i].map.blocks;
+    const unsigned slot = g_next_view_map++ % countof(g_view_maps);
+    DecodeMap(&g_view_maps[slot].map, area, index, flags);
+    g_view_maps[slot].area = index + 1;
+    return g_view_maps[slot].map.blocks;
   }
-  return g_fresh[index].blocks;
+  if (!g_fresh[index].on || g_fresh[index].map.flags != flags) {
+    DecodeMap(&g_fresh[index].map, area, index, flags);
+    g_fresh[index].on = true;
+  }
+  return g_fresh[index].map.blocks;
 }
 
 uint16 Seamless_BlockAt(uint16 x, uint16 y) {
@@ -138,6 +159,7 @@ void Seamless_Forget(void) {
   memset(g_followers, 0, sizeof(g_followers));
   memset(g_beaten, 0, sizeof(g_beaten));
   for (int i = 0; i < 128; i++) g_kept[i].on = g_fresh[i].on = false;
+  for (unsigned i = 0; i < countof(g_view_maps); i++) g_view_maps[i].area = 0;
   Hd2dFar_ForgetAreas();
 }
 
@@ -589,7 +611,7 @@ int Seamless_PlayerFeetY(void) { return (int16)(link_y_coord + 16); }
 
 bool Seamless_EndStep(void) {
   if (g_preview || !Seamless_On()) return false;
-  overworld_screen_trans_dir_bits2 = 0;  // nothing scrolls in from the side, the 3D view has all of the map
+  overworld_screen_trans_dir_bits2 = 0;  // seamless presentation reads the world map directly
   if (submodule_index || main_module_index != 9 || trigger_special_entrance) return true;
   // His feet decide, and he has to be over there by some pixels: who walks along a border does not change the area all the time.
   const int x = (int16)(link_x_coord + 8), y = Seamless_PlayerFeetY(), here = overworld_screen_index & 0x3f, kPast = 3;
@@ -703,6 +725,7 @@ bool Seamless_LoadGameplay(MemBlk *in, bool apply) {
   if (apply) {
     g_seamless_wanted = *wanted;
     for (int i = 0; i < 128; i++) g_fresh[i].on = false;
+    for (unsigned i = 0; i < countof(g_view_maps); i++) g_view_maps[i].area = 0;
   }
   return true;
 }

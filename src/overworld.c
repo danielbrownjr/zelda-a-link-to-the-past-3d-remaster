@@ -12,6 +12,7 @@
 #include "player_oam.h"
 #include "snes/snes_regs.h"
 #include "assets.h"
+#include "util.h"
 #include "hd2d/seamless.h"
 
 const uint16 kOverworld_OffsetBaseX[64] = {
@@ -1557,7 +1558,7 @@ void Overworld_OperateCameraScroll() {  // 82bb90
           r4 += OverworldCameraBoundaryCheck(6, 2, vy, 0);
       }
     } while (--av);
-    WORD(byte_7E069E[0]) = r4;
+    WriteLe16(byte_7E069E, r4);
     uint8 oi = BYTE(overlay_index);
     if (oi != 0x97 && oi != 0x9d && r4 != 0) {
       if (oi == 0xb5 || oi == 0xbe) {
@@ -1571,8 +1572,8 @@ void Overworld_OperateCameraScroll() {  // 82bb90
         if (r4 >= 0x7000)
           r4 |= 0xf000;
       }
-      uint32 tmp = BG1VOFS_subpixel | BG1VOFS_copy2 << 16;
-      tmp += subp | r4 << 16;
+      uint32 tmp = BG1VOFS_subpixel | (uint32)BG1VOFS_copy2 << 16;
+      tmp += subp | (uint32)r4 << 16;
       BG1VOFS_subpixel = (uint16)(tmp);
       BG1VOFS_copy2 = (uint16)(tmp >> 16);
       if ((overworld_screen_index & 0x3f) == 0x1b) {
@@ -1598,7 +1599,7 @@ void Overworld_OperateCameraScroll() {  // 82bb90
           r4 += OverworldCameraBoundaryCheck(0, 6, vx, 4);
       }
     } while (--ax);
-    WORD(byte_7E069E[1]) = r4;
+    WriteLe16(byte_7E069E + 1, r4);
     uint8 oi = BYTE(overlay_index);
     if (oi != 0x97 && oi != 0x9d && r4 != 0) {
       if (oi == 0x95 || oi == 0x9e) {
@@ -1612,22 +1613,22 @@ void Overworld_OperateCameraScroll() {  // 82bb90
         if (r4 >= 0x7000)
           r4 |= 0xf000;
       }
-      uint32 tmp = BG1HOFS_subpixel | BG1HOFS_copy2 << 16;
-      tmp += subp | r4 << 16;
+      uint32 tmp = BG1HOFS_subpixel | (uint32)BG1HOFS_copy2 << 16;
+      tmp += subp | (uint32)r4 << 16;
       BG1HOFS_subpixel = (uint16)(tmp), BG1HOFS_copy2 = (uint16)(tmp >> 16);
     }
   }
   if (BYTE(overworld_screen_index) != 0x47) {
     if (BYTE(overlay_index) == 0x9c) {
-      uint32 tmp = BG1VOFS_subpixel | BG1VOFS_copy2 << 16;
+      uint32 tmp = BG1VOFS_subpixel | (uint32)BG1VOFS_copy2 << 16;
       tmp -= 0x2000;
-      BG1VOFS_subpixel = (uint16)(tmp), BG1VOFS_copy2 = (uint16)(tmp >> 16) + WORD(byte_7E069E[0]);
+      BG1VOFS_subpixel = (uint16)(tmp), BG1VOFS_copy2 = (uint16)(tmp >> 16) + ReadLe16(byte_7E069E);
       BG1HOFS_copy2 = BG2HOFS_copy2;
     } else if (BYTE(overlay_index) == 0x97 || BYTE(overlay_index) == 0x9d) {
-      uint32 tmp = BG1VOFS_subpixel | BG1VOFS_copy2 << 16;
+      uint32 tmp = BG1VOFS_subpixel | (uint32)BG1VOFS_copy2 << 16;
       tmp += 0x2000;
       BG1VOFS_subpixel = (uint16)(tmp), BG1VOFS_copy2 = (uint16)(tmp >> 16);
-      tmp = BG1HOFS_subpixel | BG1HOFS_copy2 << 16;
+      tmp = BG1HOFS_subpixel | (uint32)BG1HOFS_copy2 << 16;
       tmp += 0x2000;
       BG1HOFS_subpixel = (uint16)(tmp), BG1HOFS_copy2 = (uint16)(tmp >> 16);
     }

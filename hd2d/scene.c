@@ -1815,9 +1815,11 @@ bool Hd2dFar_InRetentionRange(int k) {
 }
 
 bool Hd2dFar_Moves(int k) {
-  // A migrated actor is evicted by the follower step, not ordinary sprite
-  // culling. Otherwise a one-step crossing of the leash looks like a defeat.
-  return UsesExtendedActivation() && (Seamless_IsFollowing(k) || Hd2dFar_InRetentionRange(k));
+  // Migrated actors stay in their slots even when a menu suspends extended
+  // activation. The follower step handles returning them home.
+  if (!Seamless_IsPreview() && Seamless_On() && Seamless_IsFollowing(k))
+    return true;
+  return UsesExtendedActivation() && Hd2dFar_InRetentionRange(k);
 }
 
 void Hd2dFar_Leave(int k, int home) {

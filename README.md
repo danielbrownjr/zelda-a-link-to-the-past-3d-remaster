@@ -255,7 +255,7 @@ Settings
 | **Camera → Camera angle** | 41 degrees | How steeply the camera looks down: 40 (lower, you see further ahead) to 55 (almost from above, like the original). The picture follows while you change it, Enter goes back to 41 |
 | **Camera → Boss camera** | on | The camera moves closer to a boss, and strong hits shake the picture |
 | **Camera → Soft camera** | on | The camera follows Link with a slight delay instead of sticking to him |
-| **Camera → Seamless overworld** | on | The overworld is one map: no stop at the border of an area, and the camera follows Link across it. On a side that no way leads over, the camera stops at the border as usual. Enemies close by move on both sides of a border and can follow him over it; soldiers that stray too far or lose him walk back to their post. Only in 3D. Off brings back the stop at each border |
+| **Camera → Seamless overworld** | on | The overworld is one map: no stop at the border of an area, and the camera follows Link across it. On a side that no way leads over, the camera stops at the border as usual. Enemies close by move on both sides of a border and can follow him over it; soldiers that stray too far or lose him walk back to their post. Works with original 2D and HD-2D. Off brings back the stop at each border |
 | **Effects** | on | Opens the [effects](#effects). Left and right switch all of them at once, same as **E** |
 | **Picture filters** | | Opens the [picture filters](#picture-filters) |
 

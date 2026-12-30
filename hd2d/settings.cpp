@@ -199,7 +199,7 @@ void Change(int item, int by) {  // by 0: the main button
     break;
   case kCamera: flip(p.camera); break;
   case kSoft: flip(p.soft); break;
-  case kSeamless: flip(p.seamless); g_seamless_wanted = p.seamless != 0; break;
+  case kSeamless: p.seamless = g_seamless_wanted = !g_seamless_wanted; break;
   case kGlow: Hd2d_Switch(1); break;
   case kDay: hd2d::ClockSet(!hd2d::ClockOn()); break;
   case kHour: hd2d::ClockSkip(by < 0 ? -1.0f : 1.0f); break;
@@ -256,7 +256,7 @@ void ValueOf(int item, char *to, size_t size) {
   case kAngle: snprintf(to, size, "%d %s", kHd2dAngle_Usual + p.angle, T("GRAD", "DEGREES")); return;
   case kCamera: text = p.camera ? on : off; break;
   case kSoft: text = p.soft ? on : off; break;
-  case kSeamless: text = p.seamless ? on : off; break;
+  case kSeamless: text = g_seamless_wanted ? on : off; break;
   case kGlow: text = Hd2d_IsOn(1) ? on : off; break;
   case kDay: text = hd2d::ClockOn() ? on : off; break;
   case kHour: { const float h = hd2d::ClockHour(); snprintf(to, size, "%02d:%02d", (int)h % 24, (int)(h * 60) % 60); return; }

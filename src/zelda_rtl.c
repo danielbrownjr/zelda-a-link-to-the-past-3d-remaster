@@ -2,12 +2,12 @@
 #include <limits.h>
 #include "hd2d/seamless.h"
 #include "hd2d/gameplay_state.h"
-#include "hd2d/settings.h"
 #include "hd2d/scene.h"
 #include "zelda_rtl.h"
 #include "variables.h"
 #include "misc.h"
 #include "nmi.h"
+#include "overworld.h"
 #include "poly.h"
 #include "attract.h"
 #include "snes/ppu.h"
@@ -178,6 +178,42 @@ static void ConfigurePpuSideSpace() {
   PpuSetExtraSideSpace(g_zenv.ppu, extra_left, extra_right, extra_bottom);
 }
 
+// Fill the visible portion of the 512-pixel BG2 ring from the same world
+// coordinates used by collision. The inherited stripe uploader belongs to
+// the stock area scroll; seamless can see tiles before their area is loaded.
+static void DrawSeamlessTilemap(Ppu *ppu, int height) {
+  const BgLayer *bg = &ppu->bgLayer[1];
+  const bool overworld = main_module_index == 9 &&
+      (!submodule_index || (submodule_index >= 9 && submodule_index <= 12));
+  const bool overworld_menu = main_module_index == 14 && saved_module_for_menu == 9 &&
+      submodule_index != 3 && submodule_index != 7;  // The map screens own their BGs.
+  if (!(overworld || overworld_menu) || !Seamless_On() || ppu->mode != 1 ||
+      !bg->tilemapWider || !bg->tilemapHigher)
+    return;
+
+  const uint16 *map8 = GetMap16toMap8Table();
+  if (!map8) return;
+  const size_t block_count = kMap16ToMap8_SIZE / (4 * sizeof(*map8));
+  // The NMI copies retain the world position. The PPU scroll registers wrap.
+  const int left = (int16)BG2HOFS_copy - ppu->extraLeftCur;
+  const int right = (int16)BG2HOFS_copy + 256 + ppu->extraRightCur;
+  const int top = (int16)BG2VOFS_copy;
+  const bool preview = Seamless_IsPreview();
+  Seamless_SetPreview(true);
+  for (int y = top & ~15; y <= top + height; y += 16) {
+    for (int x = left & ~15; x < right; x += 16) {
+      const uint16 block = Seamless_BlockAt(x, y);
+      if (block >= block_count) continue;
+      const uint16 pos = ((y & 0x1f0) << 3) | ((x & 0x1f0) >> 3);
+      const int addr = (bg->tilemapAdr + Overworld_FindMap16VRAMAddress(pos)) & 0x7fff;
+      const uint16 *tiles = map8 + block * 4;
+      ppu->vram[addr] = tiles[0], ppu->vram[addr + 1] = tiles[1];
+      ppu->vram[addr + 32] = tiles[2], ppu->vram[addr + 33] = tiles[3];
+    }
+  }
+  Seamless_SetPreview(preview);
+}
+
 // A one-shot scanline interrupt is consumed on the logical frame, even if
 // no picture is drawn. Presentation may read the latch more than once.
 static uint8 g_display_irq;
@@ -192,6 +228,10 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
   g_zenv.dma = &display_dma;
   SimpleHdma hdma_chans[2];
 
+  int height = render_flags & kPpuRenderFlags_Height240 ? 240 : 224;
+  if (display_ppu.extraLeftRight != 0 || height == 240)
+    ConfigurePpuSideSpace();
+  DrawSeamlessTilemap(&display_ppu, height);
   PpuBeginDrawing(g_zenv.ppu, pixel_buffer, pitch, render_flags);
 
   dma_startDma(g_zenv.dma, HDMAEN_copy, true);
@@ -210,11 +250,6 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
     else
       PpuSetMode7PerspectiveCorrection(g_zenv.ppu, 0, 0);
   }
-
-  if (g_zenv.ppu->extraLeftRight != 0 || render_flags & kPpuRenderFlags_Height240)
-    ConfigurePpuSideSpace();
-
-  int height = render_flags & kPpuRenderFlags_Height240 ? 240 : 224;
 
   for (int i = 0; i <= height; i++) {
     if (i == 128 && g_display_irq) {
@@ -627,7 +662,6 @@ static bool StateRecorder_Load(StateRecorder *sr, MemBlk file, bool replay_mode)
       const bool loaded = TransferGameplay(gameplay, true);  // both records validated before publication
       assert(loaded);
       (void)loaded;
-      g_hd2d_prefs.seamless = g_seamless_wanted;
     }
   }
   FreeRecorderPayload(sr);
@@ -771,6 +805,7 @@ void StateRecorder_StopReplay(StateRecorder *sr) {
   sr->replay_mode = false;
   sr->total_frames = sr->replay_frame_counter;
   sr->log.size = sr->replay_pos_last_complete;
+  g_seamless_wanted = (enhanced_features0 & kFeatures0_SeamlessWorld) != 0;
 }
 
 #ifdef _DEBUG
@@ -871,6 +906,10 @@ bool ZeldaRunFrame(int inputs) {
     g_emu_runframe(inputs, run_what);
   }
 
+  // A replay owns the active policy while playing. The last recorded
+  // policy becomes the session's request when live stepping resumes.
+  if (is_replay && (animated_tile_data_src || !state_recorder.replay_mode))
+    g_seamless_wanted = (enhanced_features0 & kFeatures0_SeamlessWorld) != 0;
   g_display_irq = irq_flag;
   if (irq_flag & 0x80) {
     irq_flag = 0;

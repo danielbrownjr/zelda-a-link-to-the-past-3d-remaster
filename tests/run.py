@@ -88,6 +88,12 @@ def test_python_permissions(work):
 
 def test_simulation(harness, work, env, graphics):
     run([harness, "boundaries"], work, env)
+    for route in ("large", "horizontal", "vertical", "stock") + (("switch", "fallback") if graphics else ()):
+        run([harness, "tilemap", route], work, env)
+    for initial in ("off", "on"):
+        run([harness, "replay-preference", initial], work, env)
+    for outcome in ("eviction", "defeat"):
+        run([harness, "follower-menus", outcome], work, env)
     for policy in ("off", "on"):
         control = None
         modes = ("none", "snapshot", "replay")
