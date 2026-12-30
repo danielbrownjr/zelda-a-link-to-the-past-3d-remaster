@@ -15,6 +15,8 @@ extern "C" {
 #include "src/config.h"
 #include "src/features.h"
 #include "src/nmi.h"
+#include "src/misc.h"
+#include "src/load_gfx.h"
 #include "src/overworld.h"
 #include "src/sprite.h"
 #include "hd2d/gameplay_state.h"
@@ -22,6 +24,7 @@ extern "C" {
 #include "src/variables.h"
 #include "src/sprite_main.h"
 #include "src/zelda_rtl.h"
+#include "snes/dma.h"
 #include "snes/ppu.h"
 #include "snes/snes_regs.h"
 #include "hd2d/hd2d.h"
@@ -491,7 +494,7 @@ static void TestAtomicPermissions() {
 
 // Synthetic route fixtures stub resource decoding and unrelated module/NMI
 // dispatch. The recorder, area transfer, map ownership and actor code are live.
-static bool simulation_fixture, patterned_overworld;
+static bool simulation_fixture, patterned_overworld, distinguish_worlds;
 static constexpr uint8 kNeighbourList[] = {0x08, 0x01, 0x41, 0xff};
 static constexpr uint8 kEmptyList[] = {0xff};
 static uint8 fixture_tile_attributes[3824] = {};
@@ -500,16 +503,16 @@ static uint32_t fixture_pixels[256 * 224];
 
 static constexpr uint16 kEditedBlock = 252;
 
-static uint16 PatternedBlock(int x, int y) {
+static uint16 PatternedBlock(int x, int y, bool dark = false) {
   if (x < 0 || x >= 4096 || y < 0 || y >= 4096) return 0;
-  return 1 + ((x / 16) * 7 + (y / 16) * 17) % 251;
+  return 1 + ((x / 16) * 7 + (y / 16) * 17 + (dark ? 29 : 0)) % 251;
 }
 
 static void FillPatternedMap(uint16 *dst, int area, int width) {
   const int left = (area & 7) * 512, top = ((area & 63) >> 3) * 512;
   for (int y = 0; y < width; y++)
     for (int x = 0; x < width; x++)
-      dst[y * 64 + x] = PatternedBlock(left + x * 16, top + y * 16);
+      dst[y * 64 + x] = PatternedBlock(left + x * 16, top + y * 16, distinguish_worlds && (area & 64));
 }
 
 extern "C" void __real_Module_MainRouting();
@@ -525,6 +528,21 @@ extern "C" void __real_Sprite_OverworldReloadAll_justLoad_Seamless(int area);
 extern "C" bool __real_Gfx_SpritesLoaded(int index);
 extern "C" bool __real_Gfx_SpriteColoursLoaded(int set, int palette);
 extern "C" const uint8 *__real_Sprite_ListOfArea(int area);
+extern "C" void __real_Intro_InitializeMemory_darken();
+extern "C" void __real_Overworld_LoadAllPalettes();
+extern "C" void __real_LoadOverworldSongs();
+extern "C" void __wrap_Intro_InitializeMemory_darken() {
+  if (!patterned_overworld) return __real_Intro_InitializeMemory_darken();
+  // Keep the title handoff, replacing its resource-backed art upload.
+  EnableForceBlank();
+  EraseTileMaps_normal();
+}
+extern "C" void __wrap_Overworld_LoadAllPalettes() {
+  if (!patterned_overworld) return __real_Overworld_LoadAllPalettes();
+}
+extern "C" void __wrap_LoadOverworldSongs() {
+  if (!patterned_overworld) return __real_LoadOverworldSongs();
+}
 extern "C" void __wrap_Interrupt_NMI(uint16 input) {
   if (simulation_fixture) NMI_ReadJoypads(input);
   else __real_Interrupt_NMI(input);
@@ -947,7 +965,8 @@ extern "C" void __wrap_PpuBeginDrawing(Ppu *ppu, uint8 *pixels, size_t pitch, ui
   __real_PpuBeginDrawing(ppu, pixels, pitch, flags);
 }
 
-static void DrawTileRoute(const RendererFuncs *funcs = nullptr, uint32 flags = 0) {
+static void DrawTileRoute(const RendererFuncs *funcs = nullptr, uint32 flags = 0,
+                          bool ordinary_view = true) {
   static uint32 frame[kPpuXPixels * 240];
   uint8 *pixels = reinterpret_cast<uint8 *>(frame);
   const int width = 256 + 2 * g_zenv.ppu->extraLeftRight;
@@ -956,7 +975,7 @@ static void DrawTileRoute(const RendererFuncs *funcs = nullptr, uint32 flags = 0
   const Ppu live_ppu = *g_zenv.ppu;
   if (funcs) funcs->BeginDraw(width, flags & kPpuRenderFlags_Height240 ? 240 : 224, &pixels, &pitch);
   Require(pixels != nullptr, "allocate tilemap framebuffer");
-  check_tilemap = true;
+  check_tilemap = ordinary_view;
   ZeldaDrawPpuFrame(pixels, pitch, flags);
   check_tilemap = false;
   if (funcs) {
@@ -1122,6 +1141,307 @@ static void TestSimulation(const char *condition, bool seamless) {
   std::puts("PASS deterministic simulation trace");
 }
 
+
+struct TransitionTiles {
+  bool read = false;
+  bool dark = false;
+  bool require_native = false;
+  bool seen[4096]{};
+  int checked = 0, bad = 0, clipped_pixels = 0, visible_pixels = 0;
+  int first_scroll = -1;
+  bool warped = false;
+};
+static TransitionTiles transition_tiles;
+static const Ppu *transition_live_ppu;
+
+extern "C" void __real_ppu_runLine(Ppu *ppu, int line);
+extern "C" void __wrap_ppu_runLine(Ppu *ppu, int line) {
+  auto &t = transition_tiles;
+  if (t.require_native) {
+    Require(std::memcmp(ppu->vram, transition_live_ppu->vram, sizeof(ppu->vram)) == 0,
+            "a specialized or hidden background keeps its native VRAM");
+  }
+  if (t.read && line && !ppu->forcedBlank && ppu->brightness && ppu->mode == 1) {
+    const auto &bg = ppu->bgLayer[1];
+    const unsigned window = (ppu->windowsel >> 4) & 15;
+    int left = 256, right = -1;
+    for (int screen = 0; screen < 2; screen++) {
+      if (!(ppu->screenEnabled[screen] & 2)) continue;
+      if (!(ppu->screenWindowed[screen] & 2) || !window) {
+        left = 0;
+        right = 255;
+        break;
+      }
+      // These iris fixtures use a single inside WH0/WH1 window for BG2.
+      Require(window == 3, "transition fixture uses the production iris window");
+      if (ppu->window1left <= ppu->window1right) {
+        left = ppu->window1left;
+        right = ppu->window1right;
+      }
+    }
+    const int count = right < left ? 0 : right - left + 1;
+    t.clipped_pixels += 256 - count;
+    t.visible_pixels += count;
+    if (count) {
+      if (t.first_scroll == -1) t.first_scroll = bg.hScroll;
+      t.warped |= bg.hScroll != t.first_scroll;
+      const int origin_x = (BG2HOFS_copy & ~1023) + bg.hScroll;
+      const int origin_y = (BG2VOFS_copy & ~1023) + bg.vScroll;
+      const bool mosaic = (ppu->mosaicEnabled & 2) != 0;
+      const int y = origin_y + line - (mosaic ? (line - 1) % ppu->mosaicSize : 0);
+      for (int sx = left; sx <= right;) {
+        const int x = origin_x + sx - (mosaic ? sx % ppu->mosaicSize : 0);
+        const int mx = x & 511, my = y & 511;
+        const int word = (mx / 256 + 2 * (my / 256)) * 1024 +
+                         ((my / 8) % 32) * 32 + (mx / 8) % 32;
+        if (!t.seen[word]) {
+          t.seen[word] = true;
+          ++t.checked;
+          const int expected = PatternedBlock(x, y, t.dark) * 4 + ((y & 8) >> 2) + ((x & 8) >> 3);
+          t.bad += ppu->vram[(bg.tilemapAdr + word) & 0x7fff] != expected;
+        }
+        sx += mosaic ? ppu->mosaicSize - sx % ppu->mosaicSize : 8 - (x & 7);
+      }
+    }
+  }
+  __real_ppu_runLine(ppu, line);
+}
+
+extern "C" void WritePpuRegisters();
+
+static void DrawTransitionTiles(bool read, bool dark = false) {
+  transition_tiles = {};
+  transition_tiles.read = read;
+  transition_tiles.dark = dark;
+  transition_tiles.require_native = !read;
+  transition_live_ppu = g_zenv.ppu;
+  const Dma live_dma = *g_zenv.dma;
+  DrawTileRoute(nullptr, 0, false);
+  Require(std::memcmp(&live_dma, g_zenv.dma, sizeof(Dma)) == 0,
+          "transition draws leave live DMA intact");
+  transition_tiles.read = transition_tiles.require_native = false;
+}
+
+struct TransitionResult {
+  int frames = 0, wrong_frames = 0, clipped = 0, tiles = 0, bad = 0;
+  int first_tiles = 0, first_bad = 0, last_tiles = 0, last_bad = 0;
+  bool warped = false;
+
+  void Add() {
+    const auto &t = transition_tiles;
+    if (!t.checked) return;
+    if (!frames) {
+      first_tiles = t.checked;
+      first_bad = t.bad;
+    }
+    ++frames;
+    wrong_frames += t.bad != 0;
+    clipped += t.clipped_pixels != 0;
+    tiles += t.checked;
+    bad += t.bad;
+    last_tiles = t.checked;
+    last_bad = t.bad;
+    warped |= t.warped;
+  }
+};
+
+static void ShowTransitionResult(const char *name, const TransitionResult &r) {
+  std::printf("TRANSITION %s: %d visible frames, %d wrong frames, %d clipped frames, "
+              "%d/%d tiles wrong, first %d/%d, last %d/%d\n",
+              name, r.frames, r.wrong_frames, r.clipped, r.bad, r.tiles,
+              r.first_bad, r.first_tiles, r.last_bad, r.last_tiles);
+  Require(r.frames > 0 && r.bad == 0, "every visible transition frame uses the correct BG2 tiles");
+}
+
+static void InitTransitionRoute(bool seamless, int x = 1696) {
+  InitTileRoute(seamless, 3, x, 192);
+  for (int step = 0; step < 200; step++) StepTileRoute(2, step < 50 ? 2 : 0);
+  DrawTileRoute();
+  Require(tile_total == 0, "transition starts after a correctly scrolled frame");
+  // Leave normal BG2 visible and use synthetic entrance metadata. These
+  // routines otherwise run through the same production module dispatch.
+  static uint8 entrance_music[256];
+  g_asset_ptrs[27] = entrance_music;
+  g_asset_sizes[27] = sizeof(entrance_music);
+  std::fill_n(sprite_state, 16, 0);
+  link_x_vel = link_y_vel = 0;
+  link_z_coord = 0xffff;
+  TM_copy = 2;
+  TS_copy = 0;
+  WriteLe16(g_ram + 0x219, 0x6040);  // HUD uploads target BG3, as on a loaded game.
+  BGMODE_copy = 9;
+  INIDISP_copy = 15;
+  saved_module_for_menu = 9;
+  WritePpuRegisters();
+}
+
+static void TransitionStep() {
+  ++frame_counter;
+  __real_Module_MainRouting();
+  nmi_disable_core_updates = 1;  // Keep asset-backed player DMA outside the fixture.
+  NMI_DoUpdates();
+  WritePpuRegisters();
+}
+
+static void TestPrimaryTransition(const char *name, bool seamless) {
+  InitTransitionRoute(seamless);
+  const bool entry = std::strcmp(name, "entry") == 0;
+  const bool death = std::strcmp(name, "death") == 0;
+  Require(entry || death || std::strcmp(name, "quit") == 0, "choose a primary transition");
+  const int module = entry ? 15 : death ? 18 : 23;
+  main_module_index = module;
+  submodule_index = module == 23 ? 1 : 0;  // The save menu enters the fade at phase 1.
+  subsubmodule_index = 0;
+  if (entry) saved_module_for_menu = 6;
+  if (entry && seamless) SaveLoadSlot(kSaveLoad_Save, 19);
+  TransitionResult result;
+  DrawTransitionTiles(true);
+  result.Add();  // Initial visible frame with the transition selected.
+  int steps = 0;
+  for (; steps < 100; steps++) {
+    TransitionStep();
+    if (entry && seamless && steps == 5) {
+      const auto before = GameplayDigest();
+      SaveLoadSlot(kSaveLoad_Save, 20);
+      spotlight_var1 = 0;
+      SaveLoadSlot(kSaveLoad_Load, 20);
+      Require(before == GameplayDigest(), "an interrupted iris reloads its exact logical state");
+    }
+    DrawTransitionTiles(true);
+    result.Add();
+    if (main_module_index != module || (death && submodule_index == 4)) break;
+  }
+  Require(steps < 100, "production transition reached its expected handoff");
+  if (entry || death)
+    Require(result.clipped == 17 && result.first_tiles > result.last_tiles,
+            "production iris shrinks to its last visible frame");
+  if (entry && seamless) {
+    const auto continuous = GameplayDigest();
+    SaveLoadSlot(kSaveLoad_Load, 19);
+    for (int step = 0; step <= steps; step++) {
+      TransitionStep();
+      if (step % 3 == 0) {
+        DrawTransitionTiles(true);
+        const int count = transition_tiles.checked, bad = transition_tiles.bad;
+        DrawTransitionTiles(true);
+        Require(count == transition_tiles.checked && bad == transition_tiles.bad,
+                "repeat draw of a transition step presents the same tiles");
+      }
+    }
+    Require(continuous == GameplayDigest(), "transition draws and v2 interruption are deterministic");
+  }
+  ShowTransitionResult(name, result);
+  if (!entry && !death)
+    Require(main_module_index == 0 && TM_copy == 16 && g_zenv.ppu->forcedBlank,
+            "save-and-quit hands BG2 off to the blanked title screen");
+  DrawTransitionTiles(false);  // Authentic forced blank or game-over layer.
+}
+
+static void TestBackgroundHandoffs(const char *name) {
+  const bool mirror = std::strcmp(name, "mirror") == 0;
+  const bool legacy_mosaic = std::strcmp(name, "legacy-mosaic") == 0;
+  distinguish_worlds = mirror;
+  InitTransitionRoute(!legacy_mosaic, mirror ? 1920 : 1696);
+  TransitionResult result;
+  if (legacy_mosaic) {
+    // The engine has already selected the next area's metadata in this
+    // route. The outgoing legacy VRAM, including any scripted tiles, owns
+    // BG2 until the inherited scroll/mosaic loader replaces it.
+    enhanced_features0 |= kFeatures0_SeamlessWorld;
+    overworld_screen_index = overworld_area_index = 5;
+    submodule_index = 13;
+    for (int step = 0; step < 45 && submodule_index == 13; step++) {
+      TransitionStep();
+      DrawTransitionTiles(false);
+    }
+    Require(submodule_index == 14 && g_zenv.ppu->forcedBlank,
+            "legacy area mosaic held native tiles until its blanked handoff");
+    std::puts("PASS legacy area mosaic preserves native departing VRAM");
+    return;
+  } else if (mirror) {
+    submodule_index = 35;
+    for (int step = 0; step < 22; step++) {
+      TransitionStep();
+      Require((overworld_screen_index & 64) && overworld_map_state < 8,
+              "mirror changed world identity while the old map is still displayed");
+      DrawTransitionTiles(true);
+      result.Add();
+    }
+    Require(result.warped, "real mirror HDMA displaced the background by scanline");
+    // The destination's asset-backed decode is represented by synthetic
+    // map publication at the same phase boundary.
+    FillPatternedMap(dung_bg2, overworld_screen_index, 64);
+    overworld_map_state = 8;
+    DrawTransitionTiles(true, true);
+    result.Add();
+  } else if (std::strcmp(name, "exit") == 0) {
+    main_module_index = 16;
+    for (int step = 0; step < 20 && main_module_index == 16; step++) {
+      TransitionStep();
+      DrawTransitionTiles(true);
+      result.Add();
+    }
+    Require(main_module_index == 9 && result.clipped > 0,
+            "production opening iris returns the outdoor background to play");
+  } else if (std::strcmp(name, "whirlpool") == 0) {
+    submodule_index = 46;
+    for (int step = 0; step < 110 && subsubmodule_index < 3; step++) {
+      TransitionStep();
+      DrawTransitionTiles(true);
+      result.Add();
+    }
+    Require(subsubmodule_index == 3, "whirlpool reached the blue transfer handoff");
+  } else if (std::strcmp(name, "mosaic") == 0) {
+    // The special-area path fades the same outgoing terrain before loading
+    // the new map. It is distinct from the inherited area-scroll mosaic.
+    main_module_index = 11;
+    submodule_index = 23;
+    for (int step = 0; step < 60 && submodule_index == 23; step++) {
+      TransitionStep();
+      DrawTransitionTiles(true);
+      result.Add();
+    }
+    Require(submodule_index == 24 && g_zenv.ppu->forcedBlank, "mosaic handed off under forced blank");
+  } else if (std::strcmp(name, "pit") == 0) {
+    main_module_index = 17;
+    for (int step = 0; step < 90 && subsubmodule_index < 2; step++) {
+      TransitionStep();
+      DrawTransitionTiles(true);
+      result.Add();
+    }
+    Require(subsubmodule_index == 2, "pit reached the dungeon entrance loader");
+  } else if (std::strcmp(name, "map") == 0) {
+    main_module_index = 14;
+    submodule_index = 7;
+    overworld_map_state = 0;
+    for (int step = 0; step < 15; step++) {
+      TransitionStep();
+      if (step < 14) {
+        DrawTransitionTiles(true);
+        result.Add();
+      } else {
+        Require(g_zenv.ppu->mode == 7 && g_zenv.ppu->forcedBlank, "world map claimed the PPU at blank");
+        DrawTransitionTiles(false);
+      }
+    }
+    zelda_ppu_write(INIDISP, 15);
+    DrawTransitionTiles(false);  // Probe visible Mode 7 with synthetic native VRAM.
+    // A dungeon uses the same Mode 1 BG geometry as the outdoor map.
+    main_module_index = 7;
+    player_is_indoors = 1;
+    zelda_ppu_write(BGMODE, 9);
+    zelda_ppu_write(TM, 2);
+    DrawTransitionTiles(false);
+  } else {
+    Require(std::strcmp(name, "weathervane") == 0, "choose a background handoff");
+    submodule_index = 45;
+    TransitionStep();
+    DrawTransitionTiles(true);
+    result.Add();
+  }
+  ShowTransitionResult(name, result);
+}
+
 static void TestReferenceSnapshots() {
   ZeldaInitialize();
   for (int command : {kSaveLoad_Load, kSaveLoad_Replay}) {
@@ -1174,6 +1494,10 @@ int main(int argc, char **argv) {
     TestRoom();
   else if (std::strcmp(argv[1], "boundaries") == 0)
     TestBoundaries();
+  else if (std::strcmp(argv[1], "background-transition") == 0 && argc >= 3)
+    TestPrimaryTransition(argv[2], argc == 3);
+  else if (std::strcmp(argv[1], "background-handoff") == 0 && argc == 3)
+    TestBackgroundHandoffs(argv[2]);
   else if (std::strcmp(argv[1], "tilemap") == 0 && argc == 3)
     TestTileRoute(argv[2]);
   else if (std::strcmp(argv[1], "replay-preference") == 0 && argc == 3)

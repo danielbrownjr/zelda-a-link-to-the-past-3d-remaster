@@ -143,6 +143,62 @@ static void SimpleHdma_DoLine(SimpleHdma *c) {
   c->rep_count--;
 }
 
+typedef enum BackgroundSource {
+  kBackgroundNative,
+  kBackgroundTerrain,
+  kBackgroundOutgoingMirror,
+} BackgroundSource;
+
+// Classify the visible BG2's producer, independently of the gameplay
+// module that currently handles Link. Dungeons, Mode 7 maps and scripted
+// transfers keep their own tilemap. Fades, masks and palettes are PPU effects
+// and do not relinquish terrain ownership by themselves.
+static BackgroundSource GetBackgroundSource(const Ppu *ppu) {
+  const BgLayer *bg = &ppu->bgLayer[1];
+  if (!(enhanced_features0 & kFeatures0_SeamlessWorld) || player_is_indoors ||
+      overworld_screen_index >= 0x80 || ppu->mode != 1 || ppu->forcedBlank ||
+      !(ppu->brightness && ((ppu->screenEnabled[0] | ppu->screenEnabled[1]) & 2)) ||
+      !bg->tilemapWider || !bg->tilemapHigher)
+    return kBackgroundNative;
+
+  switch (main_module_index) {
+  case 9:  // Overworld. See kOverworldSubmodules for the tilemap producers.
+    if ((submodule_index >= 1 && submodule_index <= 7) ||
+        (submodule_index >= 13 && submodule_index <= 21))
+      return kBackgroundNative;  // Inherited area scroll and its mosaic handoff.
+    if (submodule_index == 35 || submodule_index == 44) {
+      // MirrorWarp flips the world bit before AnimateMirrorWarp replaces
+      // dung_bg2 in phase 7. The outgoing local map remains in RAM until then.
+      if (subsubmodule_index && overworld_map_state < 8)
+        return kBackgroundOutgoingMirror;
+    }
+    if (submodule_index == 46 &&
+        (subsubmodule_index == 4 || subsubmodule_index == 5))
+      return kBackgroundNative;  // Blue whirlpool transfer before the new map upload.
+    return kBackgroundTerrain;
+  case 11:  // Special overworld. Phase 23 fades the outgoing ordinary map.
+    return submodule_index == 23 ? kBackgroundTerrain : kBackgroundNative;
+  case 14:  // Menus and messages over a world scene.
+    if (saved_module_for_menu != 9 || submodule_index == 3)
+      return kBackgroundNative;
+    // Mode 7 already owns the active map. During the flute destination
+    // load, the camera changes before the terrain upload completes.
+    if (submodule_index == 10 && overworld_map_state == 8)
+      return kBackgroundNative;
+    return kBackgroundTerrain;
+  case 15:  // Closing iris before the dungeon loader claims BG2.
+  case 16:  // Opening iris after the outdoor loader publishes its map.
+  case 17:  // Outside portion of a fall. Dungeon_LoadEntrance sets indoors.
+  case 18:  // Death/revival, while the outdoor layer remains displayed.
+  case 23:  // Save-and-quit fade. The reset at the end hides BG2.
+    return kBackgroundTerrain;
+  case 21:  // Agahnim's scripted warp starts on the dungeon picture.
+    return overworld_map_state >= 8 ? kBackgroundTerrain : kBackgroundNative;
+  default:
+    return kBackgroundNative;
+  }
+}
+
 static void ConfigurePpuSideSpace() {
   // Let PPU impl know about the maximum allowed extra space on the sides and bottom
   int extra_right = 0, extra_left = 0, extra_bottom = 0;
@@ -178,40 +234,25 @@ static void ConfigurePpuSideSpace() {
   PpuSetExtraSideSpace(g_zenv.ppu, extra_left, extra_right, extra_bottom);
 }
 
-// Fill the visible portion of the 512-pixel BG2 ring from the same world
-// coordinates used by collision. The inherited stripe uploader belongs to
-// the stock area scroll; seamless can see tiles before their area is loaded.
-static void DrawSeamlessTilemap(Ppu *ppu, int height) {
-  const BgLayer *bg = &ppu->bgLayer[1];
-  const bool overworld = main_module_index == 9 &&
-      (!submodule_index || (submodule_index >= 9 && submodule_index <= 12));
-  const bool overworld_menu = main_module_index == 14 && saved_module_for_menu == 9 &&
-      submodule_index != 3 && submodule_index != 7;  // The map screens own their BGs.
-  if (!(overworld || overworld_menu) || !Seamless_On() || ppu->mode != 1 ||
-      !bg->tilemapWider || !bg->tilemapHigher)
-    return;
-
-  const uint16 *map8 = GetMap16toMap8Table();
-  if (!map8) return;
-  const size_t block_count = kMap16ToMap8_SIZE / (4 * sizeof(*map8));
-  // The NMI copies retain the world position. The PPU scroll registers wrap.
-  const int left = (int16)BG2HOFS_copy - ppu->extraLeftCur;
-  const int right = (int16)BG2HOFS_copy + 256 + ppu->extraRightCur;
-  const int top = (int16)BG2VOFS_copy;
-  const bool preview = Seamless_IsPreview();
-  Seamless_SetPreview(true);
-  for (int y = top & ~15; y <= top + height; y += 16) {
-    for (int x = left & ~15; x < right; x += 16) {
-      const uint16 block = Seamless_BlockAt(x, y);
-      if (block >= block_count) continue;
-      const uint16 pos = ((y & 0x1f0) << 3) | ((x & 0x1f0) >> 3);
-      const int addr = (bg->tilemapAdr + Overworld_FindMap16VRAMAddress(pos)) & 0x7fff;
-      const uint16 *tiles = map8 + block * 4;
-      ppu->vram[addr] = tiles[0], ppu->vram[addr + 1] = tiles[1];
-      ppu->vram[addr + 32] = tiles[2], ppu->vram[addr + 33] = tiles[3];
-    }
+// Expand a visible row into the scratch PPU's 512-pixel BG2 ring.
+static void DrawTerrainRow(Ppu *ppu, const uint16 *map8, size_t block_count,
+                           int world, int y, int left, int right) {
+  const int base = ppu->bgLayer[1].tilemapAdr;
+  for (int x = left; x < right; x += 16) {
+    const uint16 block = Seamless_BlockAtInWorld(x, y, world);
+    if (block >= block_count) continue;
+    const uint16 pos = ((y & 0x1f0) << 3) | ((x & 0x1f0) >> 3);
+    const int addr = (base + Overworld_FindMap16VRAMAddress(pos)) & 0x7fff;
+    const uint16 *tiles = map8 + block * 4;
+    ppu->vram[addr] = tiles[0], ppu->vram[addr + 1] = tiles[1];
+    ppu->vram[addr + 32] = tiles[2], ppu->vram[addr + 33] = tiles[3];
   }
-  Seamless_SetPreview(preview);
+}
+
+// The NMI copies retain the high world bits when the PPU registers wrap.
+// A mirror wave supplies a nearby horizontal position via HDMA.
+static int WorldScroll(uint16 nmi, uint16 ppu) {
+  return (int16)nmi + (((ppu - nmi + 512) & 1023) - 512);
 }
 
 // A one-shot scanline interrupt is consumed on the logical frame, even if
@@ -228,16 +269,35 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
   g_zenv.dma = &display_dma;
   SimpleHdma hdma_chans[2];
 
-  int height = render_flags & kPpuRenderFlags_Height240 ? 240 : 224;
+  const int height = render_flags & kPpuRenderFlags_Height240 ? 240 : 224;
+  const BackgroundSource bg_source = GetBackgroundSource(&display_ppu);
+  const uint16 *map8 = bg_source == kBackgroundNative ? NULL : GetMap16toMap8Table();
+  const size_t block_count = kMap16ToMap8_SIZE / (4 * sizeof(*map8));
+  const int world = (overworld_screen_index & 0x40) ^ (bg_source == kBackgroundOutgoingMirror ? 0x40 : 0);
+  const bool preview = Seamless_IsPreview();
   if (display_ppu.extraLeftRight != 0 || height == 240)
     ConfigurePpuSideSpace();
-  DrawSeamlessTilemap(&display_ppu, height);
-  PpuBeginDrawing(g_zenv.ppu, pixel_buffer, pitch, render_flags);
 
   dma_startDma(g_zenv.dma, HDMAEN_copy, true);
-
   SimpleHdma_Init(&hdma_chans[0], &g_zenv.dma->channel[6]);
   SimpleHdma_Init(&hdma_chans[1], &g_zenv.dma->channel[7]);
+  const bool wave = map8 &&
+      ((hdma_chans[0].table && hdma_chans[0].ppu_addr == (uint8)BG2HOFS) ||
+       (hdma_chans[1].table && hdma_chans[1].ppu_addr == (uint8)BG2HOFS));
+  const BgLayer *bg = &display_ppu.bgLayer[1];
+  const int width = 256 + display_ppu.extraRightCur;
+  if (map8) {
+    Seamless_SetPreview(true);
+    if (!wave) {
+      const int x = WorldScroll(BG2HOFS_copy, bg->hScroll);
+      const int y = WorldScroll(BG2VOFS_copy, bg->vScroll);
+      for (int row = y & ~15; row <= y + height; row += 16)
+        DrawTerrainRow(&display_ppu, map8, block_count, world, row,
+                       (x - display_ppu.extraLeftCur) & ~15, x + width);
+    }
+  }
+
+  PpuBeginDrawing(g_zenv.ppu, pixel_buffer, pitch, render_flags);
 
   // Cheat: Let the PPU impl know about the hdma perspective correction so it can avoid guessing.
   if ((render_flags & kPpuRenderFlags_4x4Mode7) && g_zenv.ppu->mode == 7) {
@@ -251,7 +311,25 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
       PpuSetMode7PerspectiveCorrection(g_zenv.ppu, 0, 0);
   }
 
+  int last_row = -32768, last_left = 0, last_end = 0;
   for (int i = 0; i <= height; i++) {
+    if (wave && i) {
+      // The rasterizer sees the scroll written by the preceding HDMA line.
+      // Rewrite only when the sampled row or metatile span changes.
+      int sample = i;
+      if (display_ppu.mosaicEnabled & 2) {
+        int phase = (render_flags & kPpuRenderFlags_NewRenderer) ? i : i - 1;
+        sample -= phase % display_ppu.mosaicSize;
+      }
+      const int row = (WorldScroll(BG2VOFS_copy, bg->vScroll) + sample) & ~15;
+      const int x = WorldScroll(BG2HOFS_copy, bg->hScroll);
+      const int left = (x - display_ppu.extraLeftCur) & ~15;
+      const int end = (x + width + 15) & ~15;
+      if (row != last_row || left != last_left || end != last_end) {
+        DrawTerrainRow(&display_ppu, map8, block_count, world, row, left, end);
+        last_row = row, last_left = left, last_end = end;
+      }
+    }
     if (i == 128 && g_display_irq) {
       zelda_ppu_write(BG3HOFS, selectfile_var8);
       zelda_ppu_write(BG3HOFS, selectfile_var8 >> 8);
@@ -262,6 +340,7 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
     SimpleHdma_DoLine(&hdma_chans[0]);
     SimpleHdma_DoLine(&hdma_chans[1]);
   }
+  if (map8) Seamless_SetPreview(preview);
   g_zenv.ppu = live_ppu;
   g_zenv.dma = live_dma;
 }

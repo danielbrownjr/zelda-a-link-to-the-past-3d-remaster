@@ -340,9 +340,9 @@ void ApplyPaletteFilter_bounce() {
     if (!(load_ptr[(a & 0x1f) * 2] & mask))
       c += dt;
     if (!(load_ptr[(a & 0x3e0) >> 4] & mask))
-      c += dt << 5;
+      c += dt * 32;
     if (!(load_ptr[(a & 0x7c00) >> 9] & mask))
-      c += dt << 10;
+      c += dt * 1024;
     main_palette_buffer[j] = c;
     j++;
     if (j == 1)

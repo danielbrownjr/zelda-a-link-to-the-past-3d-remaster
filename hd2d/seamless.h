@@ -12,6 +12,9 @@ extern "C" {
 bool Seamless_On(void);                     // the common overworld, and the feature is on
 bool Seamless_Outside(uint16 x, uint16 y);  // is this pixel of the overworld beyond the loaded area? Only if Seamless_On
 uint16 Seamless_BlockAt(uint16 x, uint16 y);  // the 16x16 block there, in whatever area that is
+// While the mirror is showing the outgoing map, its loaded blocks are
+// still in RAM but the neighboring map world differs from the destination.
+uint16 Seamless_BlockAtInWorld(uint16 x, uint16 y, int world);
 int Seamless_AreaAt(int x, int y);          // the area at this pixel, without the bit of the dark world. -1: not on the map
 const uint16 *Seamless_Map(int area);       // 64 x 64 blocks of an area that is not loaded, as Link would find it now
 

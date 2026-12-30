@@ -29,17 +29,33 @@ owner. The map outside the world is solid. Scripted entrances and transition
 submodules keep their existing authority. This preserves the deliberate
 restriction on changing tiles in an area before it is loaded.
 
-Rendered visibility is used for preview and culling. The software PPU renders
-from a private copy. For seamless overworld exploration and its HUD or messages,
-the copy's BG2 is filled from the authoritative metatiles under the viewport,
-including the extra visible edges. The NMI scroll coordinates preserve the
-full world origin. The PPU samples the corresponding positions in its
-512-pixel tile ring. This viewport-sized copy includes current tile mutations
-and uses read-only lookups for neighboring areas, including retained edits.
-Preview decoding has a separate cache, and rendering leaves live PPU memory
-and the inherited stripe cursors intact. The same scratch path supplies
-original 2D, including the OpenGL fallback. Non-seamless and scripted screen
-transitions continue through the inherited tilemap path.
+## Background ownership
+
+The original 2D renderer and its fallback use the same scratch PPU.
+`GetBackgroundSource` in `src/zelda_rtl.c` selects the source of its BG2
+tiles from the engine's scene and upload phase. It requires active, visible
+Mode 1 world-map geometry and the seamless feature bit. A palette fade,
+mosaic effect or iris window by itself does not replace the background.
+
+| Presentation | BG2 source |
+| --- | --- |
+| Ordinary seamless overworld and weather or tile scripts | Current world terrain. Loaded blocks come from RAM and the neighboring blocks use retained or decoded maps. |
+| Overworld HUD, messages, prayer or save menu | Same terrain until the PPU switches to a map or the script takes over BG2. |
+| Entry and exit iris, outdoor portion of a pit fall, and visible death, recovery or save-and-quit phases | Same outdoor terrain until forced blank, a different module, an indoor map load or a screen mask removes the layer. |
+| Legacy area scrolling and its associated mosaic | Inherited PPU tilemap. The script selects destination metadata before it finishes drawing the outgoing area and uses the VRAM stripes as its transition buffer. |
+| Mosaic toward a special area and whirlpool departure | Outgoing terrain during the fade. The special area and the whirlpool's blue transfer keep their native background. The completed ordinary destination can use terrain again. |
+| Mirror wave | Outgoing terrain remains in RAM while the world flag changes. Neighbor lookup uses the outgoing world until the destination map decoder publishes the new blocks. The wave samples the scratch tilemap at the horizontal scroll written by HDMA. The Agahnim script retains its specialized background until the outdoor map is ready. |
+| Stock overworld, dungeons, Mode 7 maps, special-area maps, title and cutscene screens | Inherited PPU tilemap. |
+
+For a steady camera the renderer expands the metatiles under the viewport,
+including the visible margins. The NMI scroll copies supply the full world
+origin and the PPU registers select the wrapped positions in the 512-pixel
+ring. Mirror HDMA can change those positions between scanlines. The scratch
+row is refreshed when the sampled metatile row or horizontal span changes.
+Preview decoding uses its own bounded cache. The renderer has no persistent
+background state to restore or reconstruct from prior draws. It leaves live
+PPU and DMA state, stripe cursors and gameplay state intact. The PPU continues
+to execute the original masks, brightness, palettes and other layer effects.
 
 Each logical frame consumes its one-shot scanline interrupt whether a picture
 is drawn or skipped. Some HD-2D previews still run inherited sprite routines. Those previews restore core RAM, SRAM, PPU and DMA,

@@ -86,10 +86,20 @@ def test_python_permissions(work):
     print("PASS Python atomic replacement permissions, symlink policy and failed publication", flush=True)
 
 
+def test_transitions(harness, work, env):
+    for transition in ("entry", "death", "quit"):
+        run([harness, "background-transition", transition], work, env)
+        run([harness, "background-transition", transition, "stock"], work, env)
+    handoffs = ("exit", "mirror", "whirlpool", "mosaic", "legacy-mosaic", "pit", "map", "weathervane")
+    for transition in handoffs:
+        run([harness, "background-handoff", transition], work, env)
+
+
 def test_simulation(harness, work, env, graphics):
     run([harness, "boundaries"], work, env)
     for route in ("large", "horizontal", "vertical", "stock") + (("switch", "fallback") if graphics else ()):
         run([harness, "tilemap", route], work, env)
+    test_transitions(harness, work, env)
     for initial in ("off", "on"):
         run([harness, "replay-preference", initial], work, env)
     for outcome in ("eviction", "defeat"):
@@ -134,7 +144,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("harness", type=Path)
     parser.add_argument("game", type=Path)
-    parser.add_argument("--suite", choices=("all", "native", "terrain"), default="all")
+    parser.add_argument("--suite", choices=("all", "native", "terrain", "transitions"), default="all")
     args = parser.parse_args()
     harness, game = args.harness.resolve(), args.game.resolve()
     env = os.environ | {"SDL_AUDIODRIVER": "dummy", "LIBGL_ALWAYS_SOFTWARE": "1"}
@@ -142,6 +152,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="hyrule-regression-") as directory:
         work = Path(directory)
         (work / "saves").mkdir()
+        if args.suite == "transitions":
+            test_transitions(harness, work, env)
+            return
         if args.suite != "terrain":
             payload = b"abc"
             # BPS1, size 3 to size 3, no metadata, one ordinary SourceRead command.

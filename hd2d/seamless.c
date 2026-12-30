@@ -115,8 +115,8 @@ static void DecodeMap(DecodedMap *map, int area, int index, uint8 flags) {
   map->flags = flags;
 }
 
-const uint16 *Seamless_Map(int area) {
-  const int index = area | (overworld_screen_index & 0x40);
+static const uint16 *MapInWorld(int area, int world) {
+  const int index = area | world;
   const uint8 flags = save_ow_event_info[index];
   if (g_preview && index == g_preview_area) return g_preview_blocks;
   if (g_kept[index].on && g_kept[index].flags == flags) return g_kept[index].blocks;
@@ -136,11 +136,19 @@ const uint16 *Seamless_Map(int area) {
   return g_fresh[index].map.blocks;
 }
 
-uint16 Seamless_BlockAt(uint16 x, uint16 y) {
+const uint16 *Seamless_Map(int area) {
+  return MapInWorld(area, overworld_screen_index & 0x40);
+}
+
+uint16 Seamless_BlockAtInWorld(uint16 x, uint16 y, int world) {
   const int area = Seamless_AreaAt(x, y);
   if (area < 0) return 0;
-  const uint16 *map = area == (overworld_screen_index & 0x3f) ? dung_bg2 : Seamless_Map(area);
+  const uint16 *map = area == (overworld_screen_index & 0x3f) ? dung_bg2 : MapInWorld(area, world);
   return map[(y - TopOf(area)) / 16 * 64 + (x - LeftOf(area)) / 16];
+}
+
+uint16 Seamless_BlockAt(uint16 x, uint16 y) {
+  return Seamless_BlockAtInWorld(x, y, overworld_screen_index & 0x40);
 }
 
 const uint8 *Seamless_Loaded(int area) {

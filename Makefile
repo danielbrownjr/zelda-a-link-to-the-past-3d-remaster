@@ -57,9 +57,10 @@ tests/test-app.o: tests/test-app.cpp $(wildcard hd2d/*.h src/*.h snes/*.h)
 
 tests/hyrule-test: tests/test-app.o tests/main-under-test.o $(filter-out src/main.o,$(OBJS))
 	$(CXX) $^ -o $@ $(LDFLAGS) -Wl,--wrap=Hd2dScene_Capture -Wl,--wrap=Hd2dStage_Capture -Wl,--wrap=SDL_GL_GetAttribute \
-	  -Wl,--wrap=Module_MainRouting -Wl,--wrap=Interrupt_NMI -Wl,--wrap=PpuBeginDrawing \
+	  -Wl,--wrap=Module_MainRouting -Wl,--wrap=Interrupt_NMI -Wl,--wrap=PpuBeginDrawing -Wl,--wrap=ppu_runLine \
 	  -Wl,--wrap=Overworld_DecompressAndDrawAllQuadrants -Wl,--wrap=Overworld_DecompressAndDrawOneQuadrant \
 	  -Wl,--wrap=InitializeTilesets -Wl,--wrap=Overworld_LoadPalettes \
 	  -Wl,--wrap=DecompressAnimatedOverworldTiles -Wl,--wrap=OverworldLoadScreensPaletteSet \
+	  -Wl,--wrap=Intro_InitializeMemory_darken -Wl,--wrap=Overworld_LoadAllPalettes -Wl,--wrap=LoadOverworldSongs \
 	  -Wl,--wrap=Palette_SpecialOw -Wl,--wrap=Sprite_OverworldReloadAll_justLoad_Seamless \
 	  -Wl,--wrap=Gfx_SpritesLoaded -Wl,--wrap=Gfx_SpriteColoursLoaded -Wl,--wrap=Sprite_ListOfArea $(SDLFLAGS)
