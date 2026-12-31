@@ -146,7 +146,11 @@ static bool OpenGLRenderer_InitContext(SDL_Window *window, SDL_GLContext adopted
   }
 
   Hd2d_SetGraphicsProfile(g_opengl_es);
+#ifdef __ANDROID__
+  SDL_Log("Graphics context: %s | %s", version, glGetString(GL_RENDERER));
+#else
   fprintf(stderr, "Graphics context: %s | %s\n", version, glGetString(GL_RENDERER));
+#endif
   if (kDebugFlag && !g_opengl_es && glDebugMessageCallback) {
     glEnable(GL_DEBUG_OUTPUT);
     glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);

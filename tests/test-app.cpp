@@ -1,6 +1,7 @@
 // The desktop engine is linked normally. The GL probe substitutes only scene capture.
 #include <algorithm>
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -50,7 +51,7 @@ static uint16_t blocks[0x1000 * 4];
 static Hd2dScene scene;
 static Hd2dStage test_stage;
 
-static void SetOverworld(int area, bool big) {
+static void SetOverworld(int area, bool big, Hd2dScene &scene = ::scene) {
   scene = {};
   const int margin = kHd2dMargin;
   scene.w = scene.h = (big ? 128 : 64) + 2 * margin;
@@ -75,6 +76,35 @@ static void SetOverworld(int area, bool big) {
               ? -1 : world_y * 512 + world_x;
     }
   }
+}
+
+static int prefetch_area = -1;
+static bool capture_view;
+static Hd2dRect rendered_view;
+
+extern "C" void __real_Hd2dScene_SetView(const Hd2dRect *);
+extern "C" void __wrap_Hd2dScene_SetView(const Hd2dRect *view) {
+  if (capture_view && view) rendered_view = *view;
+  __real_Hd2dScene_SetView(view);
+}
+
+extern "C" int __real_Hd2dScene_Ahead(int *);
+extern "C" int __wrap_Hd2dScene_Ahead(int *areas) {
+  if (prefetch_area == -1) return __real_Hd2dScene_Ahead(areas);
+  if (prefetch_area == -2) return 0;
+  areas[0] = prefetch_area;
+  prefetch_area = -2;
+  return 1;
+}
+
+extern "C" void __real_Hd2dScene_CaptureAhead(Hd2dScene *, int);
+extern "C" void __wrap_Hd2dScene_CaptureAhead(Hd2dScene *target, int area) {
+  if (prefetch_area == -1) {
+    __real_Hd2dScene_CaptureAhead(target, area);
+    return;
+  }
+  SetOverworld(area, !kOverworldMapIsSmall[area], *target);
+  target->open_world = true;
 }
 
 static void TestTerrain(int selected) {
@@ -380,6 +410,87 @@ static void TestReconstructedAnimation(const RendererFuncs &funcs) {
   g_hd2d_dev_tick = -1;
 }
 
+static decltype(glGetUniformLocation) native_uniform_location;
+static decltype(glUniform1f) native_uniform_write;
+static GLint share_location = -1;
+static float terrain_share;
+
+static GLint GL_APIENTRY TrackShareUniform(GLuint program, const GLchar *name) {
+  const GLint location = native_uniform_location(program, name);
+  share_location = std::strcmp(name, "uShare") == 0 ? location : -1;
+  return location;
+}
+
+static void GL_APIENTRY TrackUniformWrite(GLint location, GLfloat value) {
+  if (location >= 0 && location == share_location && value > 0) terrain_share = value;
+  native_uniform_write(location, value);
+}
+
+static void TestRebuiltCameraAndTerrain(const RendererFuncs &funcs) {
+  SetOverworld(2, false);
+  Hd2d_SetEnabled(true, true);
+  Hd2d_SetEnabled(true, false);
+  g_hd2d_dev_tick = 0;
+  Require(OpenGLRenderer_RecreateContext(), "rebuild before camera and terrain checks");
+  g_hd2d_prefs.soft = 1;
+  capture_view = true;
+  DrawColorFrame(funcs, false, false);
+  const float initial = rendered_view.x0;
+  scene.view_x += 32;
+  g_hd2d_dev_tick = 2;
+  DrawColorFrame(funcs, false, false);
+  const float eased = rendered_view.x0;
+  Hd2d_SetEnabled(true, true);
+  DrawColorFrame(funcs, false, false);
+  std::printf("Camera left edge, initial %.2f, eased %.2f, immediate %.2f\n",
+              initial, eased, rendered_view.x0);
+  Require(std::fabs(eased - initial) > 0.1f &&
+          std::fabs(eased - initial) < std::fabs(rendered_view.x0 - initial),
+          "camera easing survives replacement and responds to immediate mode");
+  capture_view = false;
+
+  Hd2d_SetEnabled(true, false);
+  Require(OpenGLRenderer_RecreateContext(), "rebuild before a prefetched terrain handoff");
+  // The prefetch cache consults the shared area's size table even with synthetic capture.
+  static uint8_t area_sizes[128] = {};
+  area_sizes[3] = 1;
+  const auto *previous_area_sizes = g_asset_ptrs[107];
+  g_asset_ptrs[107] = area_sizes;
+  prefetch_area = 3;
+  scene.open_world = true;
+  scene.map_version = 2;
+  g_hd2d_dev_tick = 0;
+  DrawColorFrame(funcs, false, false);
+  Require(prefetch_area == -2, "synthetic neighbor was requested by shared renderer");
+  SetOverworld(3, !kOverworldMapIsSmall[3]);
+  scene.open_world = true;
+  scene.map_version = 3;
+  native_uniform_location = glGetUniformLocation;
+  native_uniform_write = glUniform1f;
+  glGetUniformLocation = TrackShareUniform;
+  glUniform1f = TrackUniformWrite;
+  g_hd2d_dev_tick = 2;
+  terrain_share = 0;
+  DrawColorFrame(funcs, false, false);
+  const float first = terrain_share;
+  g_hd2d_dev_tick = 4;
+  terrain_share = 0;
+  DrawColorFrame(funcs, false, false);
+  Require(first > 0 && terrain_share > first && terrain_share < 1,
+          "prefetched terrain continues cross-fading after context replacement");
+  Hd2d_SetEnabled(true, true);
+  terrain_share = 0;
+  DrawColorFrame(funcs, false, false);
+  Require(terrain_share == 0, "immediate mode ends the terrain fade");
+  glGetUniformLocation = native_uniform_location;
+  glUniform1f = native_uniform_write;
+  prefetch_area = -1;
+  g_asset_ptrs[107] = previous_area_sizes;
+  g_hd2d_dev_tick = -1;
+  std::printf("Terrain fade advanced from %.3f to the next blended frame\n", first);
+  std::puts("PASS reconstructed camera easing and terrain fades");
+}
+
 static bool report_requested_version;
 static uint64_t GameplayDigest();
 extern "C" int SDLCALL __real_SDL_GL_GetAttribute(SDL_GLattr attr, int *value);
@@ -488,7 +599,9 @@ static void TestGraphics(const char *mode, const char *shader_path) {
         Require(GameplayDigest() == before, "context replacement preserves gameplay and persistence");
       }
       TestReconstructedAnimation(funcs);
+      TestRebuiltCameraAndTerrain(funcs);
       Require(GameplayDigest() == before, "reconstructed animation preserves gameplay and persistence");
+      Hd2d_SetEnabled(false, true);
       funcs.Destroy();
       Require(!SDL_GL_GetCurrentContext(), "destroy releases the renderer context");
       Require(funcs.Initialize(window), "initialize again after destruction");

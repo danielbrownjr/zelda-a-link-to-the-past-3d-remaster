@@ -13,9 +13,11 @@ void PocketLifecycle_Event(PocketLifecycle *state, const SDL_Event *event) {
   switch (event->type) {
   case SDL_APP_WILLENTERBACKGROUND:
   case SDL_APP_DIDENTERBACKGROUND:
+    if (state->foreground) PocketHyrule_Log("Activity backgrounded");
     state->foreground = false;
     break;
   case SDL_APP_DIDENTERFOREGROUND:
+    if (!state->foreground) PocketHyrule_Log("Activity foregrounded");
     state->foreground = true;
     state->redraw = true;
     break;

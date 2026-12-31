@@ -7,6 +7,7 @@ on:
     - fix/hyrule-00b1-stabilization
     - fix/hyrule-00b2-simulation
     - feat/hyrule-00b3-graphics-portability
+    - feat/hyrule-01-android-bootstrap
   pull_request:
   workflow_dispatch:
 
@@ -56,3 +57,24 @@ jobs:
         make clean_obj
         CFLAGS='-O0 -g -fno-omit-frame-pointer -fsanitize=address' make -j2 LDFLAGS=-fsanitize=address tests/hyrule-test
         python3 tests/run.py tests/hyrule-test ./zelda3 --suite terrain
+
+  build-android:
+    name: Android ARM64 debug
+    if: github.ref == 'refs/heads/feat/hyrule-01-android-bootstrap'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      with:
+        distribution: temurin
+        java-version: '17.0.21+9'
+    - name: Install pinned SDK packages
+      run: sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.31.5'
+    - name: Build and inspect the ARM64 debug APK
+      working-directory: android
+      run: |
+        ./prepare-sdl.sh
+        ./gradlew --no-daemon --max-workers=2 :app:assembleDebug
+        ./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk
