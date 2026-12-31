@@ -1,0 +1,38 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// Native Android and the Linux qualification harness share these observation points.
+#if defined(__ANDROID__) || defined(__linux__)
+#define POCKET_MEASURE 1
+
+typedef enum {
+  kQualUnknown, kQualPlay, kQualLoading, kQualTransition, kQualInterface,
+  kQualPause, kQualSuspended, kQualSettings, kQualRecovery, kQualEnd
+} QualPhase;
+
+void Qual_Start(void);
+void Qual_Enable(bool active);
+bool Qual_Enabled(void);
+void Qual_Event(const char *name);  // Fixed, static event codes only. Never pass driver logs.
+void Qual_Audio(const char *state);
+void Qual_Graphics(const char *version, const char *vendor, const char *renderer,
+                   bool floating, bool indexed, int targets, int buffers, int texture);
+void Qual_SwapPolicy(int interval, bool manual_limit);
+
+// Single SDL game thread. Neither the simulation nor the renderer reads diagnostic results.
+QualPhase Qual_Classify(int module, int submodule);
+void Qual_Boundary(QualPhase phase);
+void Qual_BeginStep(QualPhase phase);
+void Qual_EndSimulation(QualPhase phase);
+void Qual_BeginRender(void);
+void Qual_BeforeSwap(void);
+void Qual_AfterSwap(void);
+void Qual_EndStep(void);
+
+// Only the diagnostics worker takes snapshots. Finish seals the current partial window.
+enum { kQualJsonSize = 16384 };
+bool Qual_Poll(char *out, size_t capacity, bool finish);
+#endif

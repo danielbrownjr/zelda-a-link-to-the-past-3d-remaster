@@ -1,5 +1,6 @@
 #include "lifecycle.h"
 #include "src/opengl.h"
+#include "src/qualification.h"
 
 PocketLifecycle PocketLifecycle_Start(SDL_Window *window) {
   return (PocketLifecycle){
@@ -14,6 +15,7 @@ void PocketLifecycle_Event(PocketLifecycle *state, const SDL_Event *event) {
   case SDL_APP_WILLENTERBACKGROUND:
   case SDL_APP_DIDENTERBACKGROUND:
     if (state->foreground) PocketHyrule_Log("Activity backgrounded");
+    Qual_Boundary(kQualSuspended);
     state->foreground = false;
     break;
   case SDL_APP_DIDENTERFOREGROUND:
@@ -22,14 +24,18 @@ void PocketLifecycle_Event(PocketLifecycle *state, const SDL_Event *event) {
     state->redraw = true;
     break;
   case SDL_RENDER_DEVICE_RESET:
+    Qual_Event("render_device_reset");
     state->reset = state->redraw = true;
     break;
   case SDL_WINDOWEVENT:
     switch (event->window.event) {
     case SDL_WINDOWEVENT_FOCUS_LOST:
+      Qual_Event("focus_lost");
+      Qual_Boundary(kQualSuspended);
       state->focused = false;
       break;
     case SDL_WINDOWEVENT_FOCUS_GAINED:
+      Qual_Event("focus_gained");
       state->focused = state->redraw = true;
       break;
     case SDL_WINDOWEVENT_EXPOSED:
@@ -61,6 +67,8 @@ PocketFrameState PocketLifecycle_Frame(PocketLifecycle *state, SDL_Window *windo
   }
   const bool active = visible && OpenGLRenderer_ContextIsCurrent(window);
   if (active != state->active) {
+    Qual_Event(active ? "surface_active" : "surface_suspended");
+    if (!active) Qual_Boundary(kQualSuspended);
     PocketHyrule_Log(active ? "Surface active" : "Surface suspended");
     state->redraw = active;
     state->active = active;

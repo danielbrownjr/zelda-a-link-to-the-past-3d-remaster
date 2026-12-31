@@ -1,0 +1,159 @@
+// Linux host tests. See android/tests/run-qualification.sh. No Android or GL context is needed.
+#define _POSIX_C_SOURCE 200809L
+#include "src/qualification.h"
+#include <assert.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static uint64_t now;
+static bool synthetic;
+int __real_clock_gettime(clockid_t, struct timespec *);
+int __wrap_clock_gettime(clockid_t id, struct timespec *ts) {
+  if (!synthetic) return __real_clock_gettime(id, ts);
+  assert(id == CLOCK_MONOTONIC);
+  *ts = (struct timespec){now / 1000000000, now % 1000000000};
+  return 0;
+}
+
+static char json[kQualJsonSize];
+
+static void Frame(bool draw) {
+  if (!Qual_Enabled()) return;
+  Qual_BeginStep(Qual_Classify(7, 0));
+  now += 2000000;
+  Qual_EndSimulation(kQualPlay);
+  if (draw) {
+    Qual_BeginRender();
+    now += 3000000;
+    Qual_BeforeSwap();
+    now += 4000000;
+    Qual_AfterSwap();
+  }
+  Qual_EndStep();
+}
+
+static void Dump(bool close) {
+  assert(Qual_Poll(json, sizeof(json), close));
+  puts(json);
+}
+
+static void Fixture(void) {
+  synthetic = true;
+  now = 1000000000;
+  Qual_Start();
+  assert(!Qual_Enabled());
+  assert(Qual_Classify(8, 0) == kQualLoading && Qual_Classify(7, 1) == kQualTransition);
+  assert(Qual_Classify(14, 0) == kQualInterface && Qual_Classify(9, 0) == kQualPlay);
+  Qual_Graphics("OpenGL ES 3.2", "Vendor", "GPU\"\n", true, true, 4, 2, 4096);
+  Qual_SwapPolicy(1, true);
+  Qual_Audio("open");
+  Frame(true);
+  Dump(false);
+  Qual_Enable(true);
+  Frame(true);
+  now += 11000000;
+  Frame(false);
+  now += 9000000;
+  Frame(true);
+  Dump(false);
+  Qual_Boundary(kQualSuspended);
+  now += UINT64_C(300000000000);
+  Qual_Boundary(kQualSuspended);
+  Frame(true);
+  Dump(false);
+  Qual_BeginStep(kQualPlay);
+  Qual_EndSimulation(kQualLoading);
+  Qual_EndStep();
+  now += 1000000000;
+  Qual_BeginStep(kQualLoading);
+  Qual_EndSimulation(kQualPlay);
+  Qual_EndStep();
+  Frame(true);
+  Qual_Boundary(kQualSettings);
+  Qual_Boundary(kQualPause);
+  Dump(true);
+  // Disabling or sealing between a draw and swap return must invalidate that step.
+  Qual_BeginStep(kQualPlay);
+  Qual_EndSimulation(kQualPlay);
+  Qual_BeginRender();
+  Qual_BeforeSwap();
+  Qual_Enable(false);
+  Qual_Enable(true);
+  Qual_AfterSwap();
+  Qual_EndStep();
+  Dump(false);
+  for (int i = 0; i < 10; ++i) {
+    Frame(true);
+    Qual_Boundary(kQualTransition);
+  }
+  for (int i = 0; i < 100; ++i) Qual_Event("input_released");
+  Dump(true);
+  Dump(false);
+  assert(!Qual_Poll(json, 8, false));
+  Frame(true);
+  Qual_Boundary(kQualEnd);
+  Dump(true);
+}
+
+static void *Poller(void *unused) {
+  (void)unused;
+  for (int i = 0; i < 1000; ++i) {
+    Qual_Enable(i % 7 != 0);
+    assert(Qual_Poll(json, sizeof(json), i % 9 == 0));
+  }
+  return NULL;
+}
+
+static uint64_t RealTime(void) {
+  struct timespec ts;
+  __real_clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+}
+
+static int Compare(const void *a, const void *b) {
+  double av = *(const double *)a, bv = *(const double *)b;
+  return (av > bv) - (av < bv);
+}
+
+static void Benchmark(void) {
+  Qual_Start();
+  pthread_t thread;
+  assert(pthread_create(&thread, NULL, Poller, NULL) == 0);
+  for (int i = 0; i < 50000; ++i) Frame(i % 5 != 0);
+  assert(pthread_join(thread, NULL) == 0);
+  puts("PASS concurrent enable, boundary, polling and collection");
+  enum { rounds = 9, steps = 120000 };
+  double cost[3][rounds];
+  for (int trial = -1; trial < rounds; ++trial) {
+    for (int mode = 0; mode < 3; ++mode) {
+      int index = (mode + trial + 3) % 3;
+      Qual_Enable(false);
+      Qual_Enable(index != 0);
+      uint64_t begin = RealTime();
+      for (int i = 1; i <= steps; i++) {
+        Frame(true);
+        if (index == 2 && i % 60 == 0) {
+          // Close every 300 steps to model a five-second recording at 60 Hz.
+          assert(Qual_Poll(json, sizeof(json), i % 300 == 0));
+        }
+      }
+      double ns = (RealTime() - begin) / (double)steps;
+      if (trial >= 0) cost[index][trial] = ns;
+    }
+  }
+  puts("Linux host, synthetic hook loop, 9 rotating rounds x 120000 steps after warmup");
+  const char *names[] = {"disabled gate", "enabled hooks", "hooks and native JSON every 60 steps"};
+  for (int i = 0; i < 3; i++) {
+    qsort(cost[i], rounds, sizeof(double), Compare);
+    printf("%s ns/step min %.2f median %.2f\n", names[i], cost[i][0], cost[i][rounds / 2]);
+  }
+}
+
+int main(int argc, char **argv) {
+  if (argc == 2 && !strcmp(argv[1], "--benchmark")) Benchmark();
+  else Fixture();
+  return 0;
+}

@@ -30,6 +30,7 @@
 #ifdef __ANDROID__
 #include <errno.h>
 #include "lifecycle.h"
+#include "qualification.h"
 #endif
 #include "audio.h"
 #include "hd2d/settings.h"
@@ -350,6 +351,7 @@ int main(int argc, char** argv) {
 #endif
   argc--, argv++;
 #ifdef __ANDROID__
+  Qual_Start();
   // Android starts without the desktop INI. Allow private settings to override these defaults.
   g_config.new_renderer = g_config.enhanced_mode7 = g_config.no_sprite_limits = true;
   g_config.fullscreen = 1;
@@ -543,6 +545,9 @@ int main(int argc, char** argv) {
 #endif
   }
 
+#ifdef __ANDROID__
+  Qual_Audio(g_config.enable_audio ? "unavailable" : "off");
+#endif
   if (g_config.enable_audio) {
     want.freq = g_config.audio_freq;
     want.format = AUDIO_S16;
@@ -591,6 +596,7 @@ int main(int argc, char** argv) {
     OpenOneGamepad(i);
 
 #ifdef __ANDROID__
+  if (device) Qual_Audio("open");
   PocketHyrule_Log(device ? "Audio device opened" : "Game audio off");
   PocketHyrule_Log(g_gamepad ? "Controller opened" : "No controller open at startup");
 #endif
@@ -618,8 +624,10 @@ int main(int argc, char** argv) {
       if (event.type == SDL_APP_WILLENTERBACKGROUND || event.type == SDL_APP_DIDENTERBACKGROUND ||
           event.type == SDL_CONTROLLERDEVICEREMOVED ||
           (event.type == SDL_WINDOWEVENT && (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
-           event.window.event == SDL_WINDOWEVENT_MINIMIZED || event.window.event == SDL_WINDOWEVENT_HIDDEN)))
+           event.window.event == SDL_WINDOWEVENT_MINIMIZED || event.window.event == SDL_WINDOWEVENT_HIDDEN))) {
         ClearHeldInput();
+        Qual_Event("input_released");
+      }
       if (!lifecycle.foreground || !lifecycle.focused) {
         if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP ||
             event.type == SDL_CONTROLLERBUTTONDOWN || event.type == SDL_CONTROLLERBUTTONUP ||
@@ -692,12 +700,17 @@ int main(int argc, char** argv) {
     const bool pause = g_paused || suspended;
     if (pause != audiopaused) {
       audiopaused = pause;
-      if (device)
+      if (device) {
         SDL_PauseAudioDevice(device, audiopaused);
+#ifdef __ANDROID__
+        Qual_Event(audiopaused ? "audio_pause" : "audio_resume");
+#endif
+      }
     }
 
     if (pause) {
 #ifdef __ANDROID__
+      Qual_Boundary(suspended ? kQualSuspended : kQualPause);
       lastTick = SDL_GetTicks();
 #endif
       SDL_Delay(16);
@@ -708,6 +721,9 @@ int main(int argc, char** argv) {
     Hd2dLanguage_Frame();
 #endif
     if (Hd2dSettings_Open()) {
+#ifdef __ANDROID__
+      Qual_Boundary(kQualSettings);
+#endif
       for (int k = 0; k < 4; k++)  // the stick works there as well
         if (g_stick.buttons & ~g_stick.previous & 0x10 << k) SettingsKey(0, kKeys_Controls + k);
       g_stick.previous = g_stick.buttons;
@@ -723,7 +739,13 @@ int main(int argc, char** argv) {
       g_stick.buttons = 0;
     inputs |= g_stick.buttons;
 
+#ifdef __ANDROID__
+    const bool measure = Qual_Enabled();
+#endif
     SDL_LockMutex(g_audio_mutex);
+#ifdef __ANDROID__
+    if (measure) Qual_BeginStep(Qual_Classify(main_module_index, submodule_index));
+#endif
     bool is_replay = ZeldaRunFrame(inputs);
     Hd2dDrama_Frame();
     Hd2dSound_Frame();
@@ -731,10 +753,16 @@ int main(int argc, char** argv) {
     const float rumble = Hd2dDrama_Rumble(&rumble_ms);
     if (rumble > 0 && g_gamepad) SDL_GameControllerRumble(g_gamepad, (Uint16)(rumble * 52000), (Uint16)(rumble * 30000), rumble_ms);
     SDL_UnlockMutex(g_audio_mutex);
+#ifdef __ANDROID__
+    if (measure) Qual_EndSimulation(Qual_Classify(main_module_index, submodule_index));
+#endif
 
     frameCtr++;
 
     if ((g_turbo ^ (is_replay & g_replay_turbo)) && (frameCtr & (g_turbo ? 0xf : 0x7f)) != 0) {
+#ifdef __ANDROID__
+      if (measure) Qual_EndStep();
+#endif
       continue;
     }
 
@@ -744,8 +772,15 @@ int main(int argc, char** argv) {
     bool draw = g_config.disable_frame_delay || (int)(SDL_GetTicks() - lastTick) < 17 || skipped >= 3;
     skipped = draw ? 0 : skipped + 1;
     uint64 draw_start = SDL_GetPerformanceCounter();
-    if (draw)
+    if (draw) {
+#ifdef __ANDROID__
+      if (measure) Qual_BeginRender();
+#endif
       DrawPpuFrameWithPerf();
+    }
+#ifdef __ANDROID__
+    if (measure) Qual_EndStep();
+#endif
     if (show_stats)
       Hd2dDev_Stats((SDL_GetPerformanceCounter() - draw_start) * 1000.0 / SDL_GetPerformanceFrequency(), draw);
 
@@ -775,6 +810,9 @@ int main(int argc, char** argv) {
       }
     }
   }
+#ifdef __ANDROID__
+  Qual_Boundary(kQualEnd);
+#endif
   if (g_config.autosave)
     HandleCommand(kKeys_Save + 0, true);
 
@@ -782,6 +820,10 @@ int main(int argc, char** argv) {
   if (device) {
     SDL_PauseAudioDevice(device, 1);
     SDL_CloseAudioDevice(device);
+#ifdef __ANDROID__
+    Qual_Audio("closed");
+    Qual_Event("audio_closed");
+#endif
   }
 
   SDL_DestroyMutex(g_audio_mutex);

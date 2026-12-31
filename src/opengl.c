@@ -6,6 +6,7 @@
 #include <string.h>
 #include "types.h"
 #include "opengl.h"
+#include "qualification.h"
 #include "glsl_shader.h"
 #include "config.h"
 #include "hd2d/hd2d.h"
@@ -54,6 +55,9 @@ static bool ReportGraphicsErrors(const char *operation) {
   GLenum error;
   while ((error = glGetError()) != GL_NO_ERROR) {
     fprintf(stderr, "OpenGL %s (GL 0x%x).\n", operation, error);
+#ifdef POCKET_MEASURE
+    if (!failed) Qual_Event(error == GL_CONTEXT_LOST ? "context_loss" : "gl_error");
+#endif
     failed = true;
     if (error == GL_CONTEXT_LOST) {
       g_context_lost = true;
@@ -74,9 +78,21 @@ static void SwapWindow(void) {
 #endif
   if (g_context_lost) return;
   const int wanted = g_config.disable_frame_delay || g_hd2d_prefs.vsync;
-  if (wanted != g_swap_interval)
-    SDL_GL_SetSwapInterval(g_swap_interval = wanted);
+  if (wanted != g_swap_interval) {
+    const int result = SDL_GL_SetSwapInterval(g_swap_interval = wanted);
+#ifdef POCKET_MEASURE
+    Qual_SwapPolicy(result == 0 ? SDL_GL_GetSwapInterval() : -1, !g_config.disable_frame_delay);
+#else
+    (void)result;
+#endif
+  }
+#ifdef POCKET_MEASURE
+  Qual_BeforeSwap();
+#endif
   SDL_GL_SwapWindow(g_window);
+#ifdef POCKET_MEASURE
+  Qual_AfterSwap();
+#endif
 }
 
 static bool OpenGLRenderer_InitContext(SDL_Window *window, SDL_GLContext adopted) {
@@ -134,6 +150,8 @@ static bool OpenGLRenderer_InitContext(SDL_Window *window, SDL_GLContext adopted
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &texture_size);
 #ifdef __ANDROID__
     PocketGraphics_Limits(floating, glColorMaski && glEnablei, attachments, buffers, texture_size);
+    Qual_Graphics(version, (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER),
+                  floating, glColorMaski && glEnablei, attachments, buffers, texture_size);
 #endif
     if (!floating) {
       failure = "HD-2D requires the GL_EXT_color_buffer_float extension.";
@@ -370,12 +388,21 @@ bool OpenGLRenderer_RecoverLostContext(SDL_Window *window, bool replaced_by_sdl)
   if (replaced_by_sdl && SDL_GL_GetCurrentWindow() == window)
     replacement = SDL_GL_GetCurrentContext();
   SDL_GLContext lost = g_context;
+#ifdef POCKET_MEASURE
+  Qual_Boundary(kQualRecovery);
+  const bool same_handle = lost && replacement == lost;
+#endif
   if (lost) {
     // SDL may have made a new EGL context current. Its object names can overlap the lost ones.
     OpenGLRenderer_Release(false);
     if (lost != replacement) SDL_GL_DeleteContext(lost);
   }
-  return OpenGLRenderer_InitContext(window, replacement);
+  const bool recovered = OpenGLRenderer_InitContext(window, replacement);
+#ifdef POCKET_MEASURE
+  Qual_Event(!recovered ? "context_recovery_failed" : !replacement ? "context_created" :
+             same_handle ? "context_readopted" : "context_adopted");
+#endif
+  return recovered;
 }
 
 bool OpenGLRenderer_ContextLost(void) {
@@ -486,6 +513,16 @@ static void OpenGLRenderer_EndDraw() {
 #endif
     g_was_3d = Hd2d_Draw(g_texture.gl_texture, g_draw_width, g_draw_height, 0, drawable_width, drawable_height);
   if (OpenGLRenderer_ContextLost()) return;
+#ifdef __ANDROID__
+  // A flat presentation can also be intentional. Report the path, not a presumed fault.
+  static int previous_path;
+  const int path = g_was_3d ? 1 : 2;
+  if (!Qual_Enabled()) previous_path = 0;
+  else if (path != previous_path) {
+    Qual_Event(g_was_3d ? "hd2d_path" : "flat_path");
+    previous_path = path;
+  }
+#endif
   if (g_was_3d) {
     SwapWindow();
     return;

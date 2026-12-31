@@ -1,0 +1,17 @@
+#include <jni.h>
+#include "src/qualification.h"
+
+JNIEXPORT void JNICALL
+Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_enable(JNIEnv *env, jclass type, jboolean active) {
+  (void)env;
+  (void)type;
+  Qual_Enable(active == JNI_TRUE);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_poll(JNIEnv *env, jclass type, jboolean finish) {
+  (void)type;
+  char json[kQualJsonSize];
+  if (!Qual_Poll(json, sizeof(json), finish == JNI_TRUE)) return NULL;
+  return (*env)->NewStringUTF(env, json);
+}
