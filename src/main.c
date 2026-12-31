@@ -22,11 +22,13 @@
 #include "zelda_cpu_infra.h"
 
 #include "config.h"
+#include "input_state.h"
 #include "assets.h"
 #include "load_gfx.h"
 #include "util.h"
 #include "opengl.h"
 #ifdef __ANDROID__
+#include <errno.h>
 #include "lifecycle.h"
 #endif
 #include "audio.h"
@@ -70,7 +72,7 @@ static SDL_Rect g_window_was;
 
 static uint8 g_paused, g_turbo, g_replay_turbo = true, g_cursor = true;
 static uint8 g_current_window_scale;
-static uint8 g_gamepad_buttons;
+static GamepadStick g_stick;
 static int g_input1_state;
 static bool g_display_perf;
 static int g_curr_fps;
@@ -80,6 +82,15 @@ static int g_snes_width, g_snes_height;
 static struct RendererFuncs g_renderer_funcs;
 static uint32 g_gamepad_modifiers;
 static uint16 g_gamepad_last_cmd[kGamepadBtn_Count];
+
+#ifdef __ANDROID__
+static void ClearHeldInput(void) {
+  g_input1_state = g_gamepad_modifiers = 0;
+  g_turbo = false;
+  memset(g_gamepad_last_cmd, 0, sizeof(g_gamepad_last_cmd));
+  GamepadStick_Clear(&g_stick);
+}
+#endif
 
 void NORETURN Die(const char *error) {
 #if defined(NDEBUG) && defined(_WIN32)
@@ -339,8 +350,13 @@ int main(int argc, char** argv) {
 #endif
   argc--, argv++;
 #ifdef __ANDROID__
+  // Android starts without the desktop INI. Allow private settings to override these defaults.
+  g_config.new_renderer = g_config.enhanced_mode7 = g_config.no_sprite_limits = true;
+  g_config.fullscreen = 1;
+  g_config.audio_freq = kDefaultFreq;
+  g_config.audio_channels = kDefaultChannels;
+  g_config.audio_samples = 512;
   ParseConfigFile(NULL);
-  Hd2dSettings_Load();
   g_config.output_method = kOutputMethod_OpenGL_ES;
   g_config.enable_audio = !(argc >= 1 && strcmp(argv[0], "--mute") == 0);
   argc = 0;  // SDL intent arguments never enter the desktop command-line or ROM paths.
@@ -348,6 +364,14 @@ int main(int argc, char** argv) {
     PocketHyrule_Log("Validated game data is required.");
     return 1;
   }
+  PocketHyrule_Log("Shared game data validated");
+  struct stat saves;
+  if ((mkdir("saves", 0700) != 0 && errno != EEXIST) || lstat("saves", &saves) != 0 ||
+      !S_ISDIR(saves.st_mode) || access("saves", R_OK | W_OK | X_OK) != 0) {
+    PocketHyrule_Log("The adventure save directory is unavailable. Check app storage.");
+    return 1;
+  }
+  Hd2dSettings_Load();
 #else
   const char *config_file = NULL;
   if (argc >= 2 && strcmp(argv[0], "--config") == 0) {
@@ -402,6 +426,19 @@ int main(int argc, char** argv) {
                        g_config.enhanced_mode7 * kPpuRenderFlags_4x4Mode7 |
                        g_config.extend_y * kPpuRenderFlags_Height240 |
                        g_config.no_sprite_limits * kPpuRenderFlags_NoSpriteLimits;
+
+  // audio_freq: Use common sampling rates (see user config file. values higher than 48000 are not supported.)
+  if (g_config.audio_freq < 11025 || g_config.audio_freq > 48000)
+    g_config.audio_freq = kDefaultFreq;
+
+  // Currently, the SPC/DSP implementation only supports up to stereo.
+  if (g_config.audio_channels < 1 || g_config.audio_channels > 2)
+    g_config.audio_channels = kDefaultChannels;
+
+  // audio_samples: power of 2
+  if (g_config.audio_samples <= 0 || ((g_config.audio_samples & (g_config.audio_samples - 1)) != 0))
+    g_config.audio_samples = kDefaultSamples;
+
   ZeldaEnableMsu(g_config.enable_msu);
   Hd2dLanguage_Start();
 
@@ -434,18 +471,6 @@ int main(int argc, char** argv) {
 
   // Window scale (1=100%, 2=200%, 3=300%, etc.)
   g_current_window_scale = (g_config.window_scale == 0) ? 2 : IntMin(g_config.window_scale, kMaxWindowScale);
-
-  // audio_freq: Use common sampling rates (see user config file. values higher than 48000 are not supported.)
-  if (g_config.audio_freq < 11025 || g_config.audio_freq > 48000)
-    g_config.audio_freq = kDefaultFreq;
-
-  // Currently, the SPC/DSP implementation only supports up to stereo.
-  if (g_config.audio_channels < 1 || g_config.audio_channels > 2)
-    g_config.audio_channels = kDefaultChannels;
-
-  // audio_samples: power of 2
-  if (g_config.audio_samples <= 0 || ((g_config.audio_samples & (g_config.audio_samples - 1)) != 0))
-    g_config.audio_samples = kDefaultSamples;
 
   // set up SDL
 #ifdef __ANDROID__
@@ -509,7 +534,14 @@ int main(int argc, char** argv) {
   SDL_AudioDeviceID device = 0;
   SDL_AudioSpec want = { 0 }, have;
   g_audio_mutex = SDL_CreateMutex();
-  if (!g_audio_mutex) Die("No mutex");
+  if (!g_audio_mutex) {
+#ifdef __ANDROID__
+    PocketHyrule_LogSdlError("Audio synchronization unavailable. Restart the session.");
+    goto STARTUP_FAIL;
+#else
+    Die("No mutex");
+#endif
+  }
 
   if (g_config.enable_audio) {
     want.freq = g_config.audio_freq;
@@ -520,6 +552,7 @@ int main(int argc, char** argv) {
     device = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     if (device == 0) {
 #ifdef __ANDROID__
+      g_config.enable_audio = false;
       PocketHyrule_LogSdlError("Cannot open an audio device. Continuing muted.");
 #else
       printf("Failed to open audio device: %s\n", SDL_GetError());
@@ -530,7 +563,11 @@ int main(int argc, char** argv) {
       g_frames_per_block = (534 * have.freq) / 32000;
       g_audiobuffer = malloc(g_frames_per_block * have.channels * sizeof(int16));
       if (!g_audiobuffer) {
+#ifdef __ANDROID__
+        PocketHyrule_Log("Audio buffer unavailable. Free memory or turn off game audio.");
+#else
         fprintf(stderr, "Could not allocate the audio buffer.\n");
+#endif
         SDL_CloseAudioDevice(device);
         goto STARTUP_FAIL;
       }
@@ -543,7 +580,7 @@ int main(int argc, char** argv) {
 
 #if defined(_WIN32)
   _mkdir("saves");
-#else
+#elif !defined(__ANDROID__)
   mkdir("saves", 0755);
 #endif
   if (g_hd2d_prefs.game_language >= 0) Hd2dSettings_Save();  // chosen at the first start, when there was no folder yet
@@ -553,6 +590,10 @@ int main(int argc, char** argv) {
   for (int i = 0; i < SDL_NumJoysticks(); i++)
     OpenOneGamepad(i);
 
+#ifdef __ANDROID__
+  PocketHyrule_Log(device ? "Audio device opened" : "Game audio off");
+  PocketHyrule_Log(g_gamepad ? "Controller opened" : "No controller open at startup");
+#endif
   bool running = true;
   SDL_Event event;
   uint32 lastTick = SDL_GetTicks();
@@ -564,7 +605,9 @@ int main(int argc, char** argv) {
     HandleCommand(kKeys_Load + 0, true);
   if (start_slot >= 0 && start_slot < 256)  // also those without a key
     SaveLoadSlot(kSaveLoad_Load, start_slot);
+#ifndef __ANDROID__
   if (start_slot < 0) Hd2d_ShowHint();
+#endif
   if (press_keys)
     Hd2dDev_PressKeys(press_keys);
 
@@ -572,11 +615,11 @@ int main(int argc, char** argv) {
     while(SDL_PollEvent(&event)) {
 #ifdef __ANDROID__
       PocketLifecycle_Event(&lifecycle, &event);
-      if (event.type == SDL_APP_WILLENTERBACKGROUND ||
-          (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
-        g_input1_state = g_gamepad_buttons = g_gamepad_modifiers = 0;
-        memset(g_gamepad_last_cmd, 0, sizeof(g_gamepad_last_cmd));
-      }
+      if (event.type == SDL_APP_WILLENTERBACKGROUND || event.type == SDL_APP_DIDENTERBACKGROUND ||
+          event.type == SDL_CONTROLLERDEVICEREMOVED ||
+          (event.type == SDL_WINDOWEVENT && (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
+           event.window.event == SDL_WINDOWEVENT_MINIMIZED || event.window.event == SDL_WINDOWEVENT_HIDDEN)))
+        ClearHeldInput();
       if (!lifecycle.foreground || !lifecycle.focused) {
         if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP ||
             event.type == SDL_CONTROLLERBUTTONDOWN || event.type == SDL_CONTROLLERBUTTONUP ||
@@ -641,6 +684,7 @@ int main(int argc, char** argv) {
       break;
     }
     const bool suspended = frame != kPocketFrameReady;
+    if (suspended) ClearHeldInput();
 #else
     Hd2dLanguage_Frame();
     const bool suspended = false;
@@ -663,11 +707,10 @@ int main(int argc, char** argv) {
 #ifdef __ANDROID__
     Hd2dLanguage_Frame();
 #endif
-    static int stick;
     if (Hd2dSettings_Open()) {
       for (int k = 0; k < 4; k++)  // the stick works there as well
-        if (g_gamepad_buttons & ~stick & 0x10 << k) SettingsKey(0, kKeys_Controls + k);
-      stick = g_gamepad_buttons;
+        if (g_stick.buttons & ~g_stick.previous & 0x10 << k) SettingsKey(0, kKeys_Controls + k);
+      g_stick.previous = g_stick.buttons;
       DrawPpuFrameWithPerf();
       SDL_Delay(12);
       lastTick = SDL_GetTicks();
@@ -677,8 +720,8 @@ int main(int argc, char** argv) {
     // Clear gamepad inputs when joypad directional inputs to avoid wonkiness
     int inputs = g_input1_state;
     if (g_input1_state & 0xf0)
-      g_gamepad_buttons = 0;
-    inputs |= g_gamepad_buttons;
+      g_stick.buttons = 0;
+    inputs |= g_stick.buttons;
 
     SDL_LockMutex(g_audio_mutex);
     bool is_replay = ZeldaRunFrame(inputs);
@@ -755,7 +798,7 @@ int main(int argc, char** argv) {
 #endif
 
 STARTUP_FAIL:
-  SDL_DestroyMutex(g_audio_mutex);
+  if (g_audio_mutex) SDL_DestroyMutex(g_audio_mutex);
   g_renderer_funcs.Destroy();
   SDL_DestroyWindow(window);
   SDL_Quit();
@@ -974,57 +1017,9 @@ static void HandleVolumeAdjustment(int volume_adjustment) {
 #endif
 }
 
-// Approximates atan2(y, x) normalized to the [0,4) range
-// with a maximum error of 0.1620 degrees
-// normalized_atan(x) ~ (b x + x^2) / (1 + 2 b x + x^2)
-static float ApproximateAtan2(float y, float x) {
-  uint32 sign_mask = 0x80000000;
-  float b = 0.596227f;
-  // Extract the sign bits
-  uint32 ux_s = sign_mask & *(uint32 *)&x;
-  uint32 uy_s = sign_mask & *(uint32 *)&y;
-  // Determine the quadrant offset
-  float q = (float)((~ux_s & uy_s) >> 29 | ux_s >> 30);
-  // Calculate the arctangent in the first quadrant
-  float bxy_a = b * x * y;
-  if (bxy_a < 0.0f) bxy_a = -bxy_a;  // avoid fabs
-  float num = bxy_a + y * y;
-  float atan_1q = num / (x * x + bxy_a + num + 0.000001f);
-  // Translate it to the proper quadrant
-  uint32_t uatan_2q = (ux_s ^ uy_s) | *(uint32 *)&atan_1q;
-  return q + *(float *)&uatan_2q;
-}
-
 static void HandleGamepadAxisInput(int gamepad_id, int axis, int value) {
-  static int last_gamepad_id, last_x, last_y;
   if (axis == SDL_CONTROLLER_AXIS_LEFTX || axis == SDL_CONTROLLER_AXIS_LEFTY) {
-    // ignore other gamepads unless they have a big input
-    if (last_gamepad_id != gamepad_id) {
-      if (value > -16000 && value < 16000)
-        return;
-      last_gamepad_id = gamepad_id;
-      last_x = last_y = 0;
-    }
-    *(axis == SDL_CONTROLLER_AXIS_LEFTX ? &last_x : &last_y) = value;
-    int buttons = 0;
-    if (last_x * last_x + last_y * last_y >= 10000 * 10000) {
-      // in the non deadzone part, divide the circle into eight 45 degree
-      // segments rotated by 22.5 degrees that control which direction to move.
-      // todo: do this without floats?
-      static const uint8 kSegmentToButtons[8] = {
-        1 << 4,           // 0 = up
-        1 << 4 | 1 << 7,  // 1 = up, right
-        1 << 7,           // 2 = right
-        1 << 7 | 1 << 5,  // 3 = right, down
-        1 << 5,           // 4 = down
-        1 << 5 | 1 << 6,  // 5 = down, left
-        1 << 6,           // 6 = left
-        1 << 6 | 1 << 4,  // 7 = left, up
-      };
-      uint8 angle = (uint8)(int)(ApproximateAtan2(last_y, last_x) * 64.0f + 0.5f);
-      buttons = kSegmentToButtons[(uint8)(angle + 16 + 64) >> 5];
-    }
-    g_gamepad_buttons = buttons;
+    GamepadStick_Move(&g_stick, gamepad_id, axis == SDL_CONTROLLER_AXIS_LEFTX, value);
   } else if ((axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) {
     if (value < 12000 || value >= 16000)  // hysteresis
       HandleGamepadInput(axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? kGamepadBtn_L2 : kGamepadBtn_R2, value >= 12000);

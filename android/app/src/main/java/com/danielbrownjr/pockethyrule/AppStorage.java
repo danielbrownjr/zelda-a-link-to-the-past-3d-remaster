@@ -1,22 +1,42 @@
 package com.danielbrownjr.pockethyrule;
 
 import android.content.Context;
+import android.net.Uri;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
+import com.chaquo.python.Python;
+import com.chaquo.python.android.AndroidPlatform;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.function.Consumer;
 
+/** Only the selected document crosses the app-private storage boundary. */
 final class AppStorage {
     enum AssetStatus { CHECKING, MISSING, INVALID, READY, UNAVAILABLE }
 
+    private final Context app;
     private final File engineRoot;
+    private final File files;
 
     AppStorage(Context context) {
-        engineRoot = new File(context.getFilesDir(), "engine");
+        app = context.getApplicationContext();
+        files = app.getFilesDir();
+        engineRoot = new File(files, "engine");
     }
 
     AssetStatus validate() {
-        File asset = new File(engineRoot, "zelda3_assets.dat");
+        try {
+            GameImport.cleanup(engineRoot);
+            AdventureStore.prepare(files);
+            return validate(new File(engineRoot, "zelda3_assets.dat"));
+        } catch (IOException | SecurityException error) {
+            return AssetStatus.UNAVAILABLE;
+        }
+    }
+
+    private static AssetStatus validate(File asset) {
         if (!asset.exists()) return AssetStatus.MISSING;
         try {
             System.loadLibrary("pocket_hyrule");
@@ -31,13 +51,37 @@ final class AppStorage {
         }
     }
 
+    GameImport.Result install(Uri uri, CancellationSignal signal, Consumer<GameImport.Stage> progress) {
+        if (!"content".equals(uri.getScheme())) return GameImport.Result.READ_FAILED;
+        return GameImport.install(engineRoot, () -> {
+            ParcelFileDescriptor file = app.getContentResolver().openFileDescriptor(uri, "r", signal);
+            return file == null ? null : new ParcelFileDescriptor.AutoCloseInputStream(file);
+        }, stage -> {
+            if (!Python.isStarted()) Python.start(new AndroidPlatform(app));
+            Python.getInstance().getModule("prepare_game").callAttr("prepare",
+                    stage.getAbsolutePath(), Thread.currentThread());
+            if (signal.isCanceled()) throw new InterruptedException();
+        }, output -> validate(output) == AssetStatus.READY, stage -> {
+            if (signal.isCanceled()) Thread.currentThread().interrupt();
+            progress.accept(stage);
+        });
+    }
+
     boolean hasSave() {
-        return new File(engineRoot, "saves/sram.dat").isFile();
+        return AdventureStore.hasSave(files);
     }
 
     String lastSession() {
-        File log = new File(engineRoot, "logs/last-session.txt");
-        if (!log.isFile()) return "No native session recorded.";
+        return log("last-session.txt", "No native session recorded.");
+    }
+
+    String graphicsResult() {
+        return log("graphics-check.txt", "No graphics check recorded yet.");
+    }
+
+    private String log(String name, String empty) {
+        File log = new File(engineRoot, "logs/" + name);
+        if (!log.isFile()) return empty;
         try (FileInputStream stream = new FileInputStream(log)) {
             byte[] bytes = new byte[8704];
             int length = 0, count;
@@ -45,10 +89,9 @@ final class AppStorage {
                     (count = stream.read(bytes, length, bytes.length - length)) > 0) {
                 length += count;
             }
-            return length > 0 ? new String(bytes, 0, length, StandardCharsets.UTF_8).trim()
-                              : "No native events recorded.";
+            return length > 0 ? new String(bytes, 0, length, StandardCharsets.UTF_8).trim() : empty;
         } catch (IOException error) {
-            return "The last session could not be read.";
+            return "The diagnostic record could not be read.";
         }
     }
 

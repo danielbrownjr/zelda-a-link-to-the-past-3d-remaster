@@ -1,5 +1,6 @@
 plugins {
     id 'com.android.application'
+    id 'com.chaquo.python'
 }
 
 def sdl = rootProject.file('.deps/SDL2-2.32.10')
@@ -18,8 +19,8 @@ android {
         applicationId 'com.danielbrownjr.pockethyrule'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '0.1.0-alpha.1'
+        versionCode 2
+        versionName '0.1.0-alpha.2'
         ndk { abiFilters abi }
         externalNativeBuild {
             cmake {
@@ -41,4 +42,57 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+// Only the compiler and its two project-owned inputs. Desktop tool output,
+// local media and saves must never become part of an app source set.
+chaquopy {
+    defaultConfig {
+        version = '3.13'
+        pip {
+            install 'Pillow==11.0.0'
+            install 'PyYAML==6.0.3'
+            // The setup compiler uses PNG, never TrueType. Omit the optional 4 KB FreeType runtime.
+            options '--no-deps'
+            install 'chaquopy-libjpeg==1.5.3'
+            install 'chaquopy-libyaml==0.2.5'
+        }
+        pyc { src = true }
+    }
+    sourceSets.getByName('main') {
+        srcDir '../../assets'
+        srcDir '../../other'
+        include 'prepare_game.py', 'compile_resources.py', 'compile_music.py',
+                'extract_resources.py', 'extract_music.py', 'sprite_sheet_info.py',
+                'sprite_sheets.py', 'tables.py', 'text_compression.py', 'util.py',
+                'palette_usage.bin', '3x5_font.png'
+    }
+}
+
+// Pillow bundles its optional TrueType binding even without the FreeType wheel.
+// Remove only that extension from Chaquopy's generated staging tree before packaging.
+tasks.configureEach { task ->
+    if (task.name ==~ /install.+PythonRequirements/) {
+        task.doLast {
+            task.outputs.files.asFileTree.matching { include '**/PIL/_imagingft.so' }.each { binding ->
+                if (!binding.toPath().startsWith(layout.buildDirectory.get().asFile.toPath())) {
+                    throw new GradleException("Unexpected Python staging path")
+                }
+                java.nio.file.Files.delete(binding.toPath())
+            }
+        }
+    }
+}
+
+android.testOptions.unitTests {
+    includeAndroidResources = true
+    all {
+        systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+        systemProperty 'user.home', layout.buildDirectory.get().asFile.absolutePath
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.16.1'
 }

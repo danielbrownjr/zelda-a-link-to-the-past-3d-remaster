@@ -1,4 +1,7 @@
 #include "config.h"
+#ifdef __ANDROID__
+#include <errno.h>
+#endif
 #include "types.h"
 #include <stdio.h>
 #include <string.h>
@@ -557,8 +560,13 @@ void ParseConfigFile(const char *filename) {
   if (filename != NULL || !ParseOneConfigFile("zelda3.user.ini", 0)) {
     if (filename == NULL)
       filename = "zelda3.ini";
-    if (!ParseOneConfigFile(filename, 0))
-      fprintf(stderr, "Warning: Unable to read config file %s\n", filename);
+    if (!ParseOneConfigFile(filename, 0)) {
+#ifdef __ANDROID__
+      // A fresh private adventure has no INI file.
+      if (errno != ENOENT)
+#endif
+        fprintf(stderr, "Warning: Unable to read config file %s\n", filename);
+    }
   }
   RegisterDefaultKeys();
   NoteControlKeys();

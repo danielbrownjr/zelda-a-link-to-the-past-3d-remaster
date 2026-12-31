@@ -108,7 +108,12 @@ static AssetStatus ReadAssets(const char *path, bool publish) {
 }
 
 AssetStatus ZeldaReadAssets(bool publish) {
+#ifdef __ANDROID__
+  // Android sessions run in files/adventures/<id>/ and share a single validated data file.
+  return ReadAssets("../../engine/zelda3_assets.dat", publish);
+#else
   return ReadAssets("zelda3_assets.dat", publish);
+#endif
 }
 
 AssetStatus ZeldaValidateAssetFile(const char *path) {

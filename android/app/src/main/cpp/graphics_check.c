@@ -1,5 +1,6 @@
 #include <SDL.h>
 #include "lifecycle.h"
+#include "graphics_report.h"
 #include "src/opengl.h"
 #include "hd2d/hd2d.h"
 #include "hd2d/scene.h"
@@ -40,7 +41,9 @@ static void PrepareScene(void) {
 }
 
 int PocketHyrule_CheckGraphics(void) {
+  PocketGraphics_Result("CHECKING", "Opening the graphics context");
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
+    PocketGraphics_Result("FAIL", "SDL video unavailable. Close other sessions and retry.");
     PocketHyrule_LogSdlError("SDL initialization failed");
     return 1;
   }
@@ -49,6 +52,7 @@ int PocketHyrule_CheckGraphics(void) {
   SDL_Window *window = SDL_CreateWindow("Pocket Hyrule graphics check", 0, 0, 0, 0,
                                          SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_ALLOW_HIGHDPI);
   if (!window || !renderer.Initialize(window)) {
+    PocketGraphics_Result("FAIL", SDL_GetError());
     PocketHyrule_LogSdlError("GLES setup failed");
     if (window) SDL_DestroyWindow(window);
     SDL_Quit();
@@ -60,6 +64,7 @@ int PocketHyrule_CheckGraphics(void) {
   Hd2d_SetEnabled(true, true);
   PocketLifecycle lifecycle = PocketLifecycle_Start(window);
   bool running = true;
+  bool rendered = false;
   int result = 0;
   while (running) {
     SDL_Event event;
@@ -78,6 +83,7 @@ int PocketHyrule_CheckGraphics(void) {
 
     const PocketFrameState frame = PocketLifecycle_Frame(&lifecycle, window);
     if (frame == kPocketFrameFailed) {
+      PocketGraphics_Result("FAIL", "Context recovery failed. Reopen the graphics check.");
       result = 1;
       break;
     }
@@ -86,6 +92,7 @@ int PocketHyrule_CheckGraphics(void) {
       int pitch;
       renderer.BeginDraw(256, 224, &pixels, &pitch);
       if (!pixels) {
+        PocketGraphics_Result("FAIL", "Frame allocation failed. Free memory and retry.");
         PocketHyrule_Log("Could not allocate the diagnostic frame.");
         result = 1;
         break;
@@ -98,15 +105,19 @@ int PocketHyrule_CheckGraphics(void) {
       if (!OpenGLRenderer_ContextLost()) {
         lifecycle.redraw = false;
         if (OpenGLRenderer_DiagnosticRendered()) {
+          rendered = true;
+          if (!result) PocketGraphics_Result("PASS", "Synthetic HD-2D frame rendered");
           PocketHyrule_Log("GLES check rendered the synthetic HD-2D scene");
         } else {
-          PocketHyrule_Log("HD-2D graphics check failed. The 2D fallback is active.");
+          PocketGraphics_Result("FAIL", "HD-2D draw failed. Check GPU requirements and retry.");
+          PocketHyrule_Log("HD-2D graphics check failed.");
           result = 1;
         }
       }
     }
     SDL_Delay(16);
   }
+  if (!rendered && !result) PocketGraphics_Result("NOT RUN", "Closed before the first frame");
   OpenGLRenderer_SetDiagnosticScene(NULL);
   renderer.Destroy();
   SDL_DestroyWindow(window);

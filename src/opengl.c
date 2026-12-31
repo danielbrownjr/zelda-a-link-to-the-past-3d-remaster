@@ -10,6 +10,9 @@
 #include "config.h"
 #include "hd2d/hd2d.h"
 #include "hd2d/settings.h"
+#ifdef __ANDROID__
+#include "graphics_report.h"
+#endif
 
 #define CODE(...) #__VA_ARGS__
 
@@ -28,6 +31,7 @@ static bool g_was_3d;
 static bool g_context_lost;
 #ifdef __ANDROID__
 static const struct Hd2dScene *g_diagnostic_scene;
+static bool g_diagnostic_rendered;
 #endif
 
 static void GL_APIENTRY MessageCallback(GLenum source,
@@ -62,7 +66,12 @@ static bool ReportGraphicsErrors(const char *operation) {
 // Waiting for the screen keeps pictures whole. The main loop still keeps the time: a picture that comes late
 // is followed by one left out, and on a faster screen the game is not faster.
 static void SwapWindow(void) {
-  ReportGraphicsErrors("frame draw failed");
+  bool draw_error = ReportGraphicsErrors("frame draw failed");
+#ifdef __ANDROID__
+  if (g_diagnostic_scene) g_diagnostic_rendered = g_was_3d && !draw_error;
+#else
+  (void)draw_error;
+#endif
   if (g_context_lost) return;
   const int wanted = g_config.disable_frame_delay || g_hd2d_prefs.vsync;
   if (wanted != g_swap_interval)
@@ -94,24 +103,23 @@ static bool OpenGLRenderer_InitContext(SDL_Window *window, SDL_GLContext adopted
   GLint major = 0, minor = 0;
   glGetIntegerv(GL_MAJOR_VERSION, &major);
   glGetIntegerv(GL_MINOR_VERSION, &minor);
+  const char *version = (const char *)glGetString(GL_VERSION);
+#ifdef __ANDROID__
+  PocketGraphics_Identify(version, (const char *)glGetString(GL_VENDOR), (const char *)glGetString(GL_RENDERER));
+#endif
   if (major < 3 || (!g_opengl_es && major == 3 && minor < 3)) {
     failure = g_opengl_es ? "This device needs OpenGL ES 3.0 or later." : "This renderer requires OpenGL 3.3.";
     fprintf(stderr, "This renderer requires %s. Select SDL or SDL-Software in zelda3.ini.\n",
             g_opengl_es ? "OpenGL ES 3.0" : "OpenGL 3.3");
     goto CONTEXT_FAIL;
   }
-  const char *version = (const char *)glGetString(GL_VERSION);
   if (!version || (strncmp(version, "OpenGL ES ", 10) == 0) != g_opengl_es) {
     failure = "SDL returned a different OpenGL profile than requested.";
     fprintf(stderr, "%s\n", failure);
     goto CONTEXT_FAIL;
   }
   if (g_opengl_es) {
-    if (!SDL_GL_ExtensionSupported("GL_EXT_color_buffer_float")) {
-      failure = "HD-2D requires the GL_EXT_color_buffer_float extension.";
-      fprintf(stderr, "%s\n", failure);
-      goto CONTEXT_FAIL;
-    }
+    const bool floating = SDL_GL_ExtensionSupported("GL_EXT_color_buffer_float");
     if (major == 3 && minor < 2) {
       const bool ext = SDL_GL_ExtensionSupported("GL_EXT_draw_buffers_indexed");
       const bool oes = SDL_GL_ExtensionSupported("GL_OES_draw_buffers_indexed");
@@ -119,18 +127,24 @@ static bool OpenGLRenderer_InitContext(SDL_Window *window, SDL_GLContext adopted
           (ext ? SDL_GL_GetProcAddress("glColorMaskiEXT") : oes ? SDL_GL_GetProcAddress("glColorMaskiOES") : NULL);
       glEnablei = (void (GL_APIENTRY *)(GLenum, GLuint))
           (ext ? SDL_GL_GetProcAddress("glEnableiEXT") : oes ? SDL_GL_GetProcAddress("glEnableiOES") : NULL);
-      if (!glColorMaski || !glEnablei) {
-        failure = "HD-2D requires indexed draw-buffer state (EXT or OES_draw_buffers_indexed).";
-        fprintf(stderr, "%s\n", failure);
-        goto CONTEXT_FAIL;
-      }
     }
-  }
-  if (g_opengl_es) {
     GLint attachments = 0, buffers = 0, texture_size = 0;
     glGetIntegerv(GL_MAX_COLOR_ATTACHMENTS, &attachments);
     glGetIntegerv(GL_MAX_DRAW_BUFFERS, &buffers);
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &texture_size);
+#ifdef __ANDROID__
+    PocketGraphics_Limits(floating, glColorMaski && glEnablei, attachments, buffers, texture_size);
+#endif
+    if (!floating) {
+      failure = "HD-2D requires the GL_EXT_color_buffer_float extension.";
+      fprintf(stderr, "%s\n", failure);
+      goto CONTEXT_FAIL;
+    }
+    if (!glColorMaski || !glEnablei) {
+      failure = "HD-2D requires indexed draw-buffer state (EXT or OES_draw_buffers_indexed).";
+      fprintf(stderr, "%s\n", failure);
+      goto CONTEXT_FAIL;
+    }
     // The scene writes color and lighting data together and uses a 2048px shadow map.
     if (attachments < 2 || buffers < 2 || texture_size < 2048) {
       failure = "HD-2D requires two color targets and 2048-pixel textures.";
@@ -379,7 +393,7 @@ void OpenGLRenderer_SetDiagnosticScene(const struct Hd2dScene *scene) {
 }
 
 bool OpenGLRenderer_DiagnosticRendered(void) {
-  return g_was_3d;
+  return g_diagnostic_rendered;
 }
 #endif
 
@@ -413,6 +427,9 @@ static void OpenGLRenderer_BeginDraw(int width, int height, uint8 **pixels, int 
 }
 
 static void OpenGLRenderer_EndDraw() {
+#ifdef __ANDROID__
+  g_diagnostic_rendered = false;
+#endif
   int drawable_width, drawable_height;
 
   SDL_GL_GetDrawableSize(g_window, &drawable_width, &drawable_height);

@@ -1,4 +1,5 @@
 # Pocket Hyrule Android bootstrap
+> This document describes the alpha.1 baseline. Use [Standalone Android gameplay](android-standalone.md) for alpha.2 setup, build and verification.
 
 Pocket Hyrule runs the shared game engine and HD-2D renderer through SDL2 on Android. The first screen offers Play or Continue when private game data passes validation. First-run setup offers an asset status check and a Settings screen with an audio preference, a graphics check using synthetic color tiles, and the last native session log.
 
