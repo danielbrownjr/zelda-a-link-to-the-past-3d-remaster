@@ -5,6 +5,13 @@
 // belongs at the 3D position (x, h, y + h). Everything in here only has to find
 // out h; the collision types and priority bits of the game tell most of it.
 #pragma once
+#include <stdlib.h>
+
+// Rooms are one height map that lies on the drawing. HD2D_MAP=0 builds them as before, for comparing.
+inline bool Hd2dHeightMap() {
+  static const bool on = !getenv("HD2D_MAP") || getenv("HD2D_MAP")[0] != '0';
+  return on;
+}
 
 #include <array>
 #include <cmath>
@@ -24,7 +31,9 @@ namespace hd2d {
 // kMatCrown: the same, and Link can be seen behind it like behind the other trees
 // kMatHollow, kMatJamb: the back and the sides of a doorway, darker the deeper one looks; still ground or a wall in the south
 // Below 0 it is ground that sways in the wind, the more the further below: the leaves of bushes.
-constexpr float kMatGround = 0, kMatSouth = 0.02f, kMatHollow = 0.006f, kMatJamb = 0.008f, kMatHollowSouth = 0.022f, kMatJambSouth = 0.024f, kMatPlatform = 0.06f, kMatLid = 0.15f, kMatSky = 0.25f, kMatAbyss = 0.3f, kMatObject = 1, kMatBlade = 1.25f, kMatFlame = 1.4f, kMatSprite = 2, kMatLoose = 2.25f, kMatCrown = 2.4f, kMatWater = 3, kMatLawn = 4;
+constexpr float kMatGround = 0, kMatSouth = 0.02f, kMatHollow = 0.006f, kMatJamb = 0.008f, kMatHollowSouth = 0.022f, kMatJambSouth = 0.024f, kMatPlatform = 0.06f, kMatSheer = 0.07f, kMatLid = 0.15f, kMatSky = 0.25f, kMatAbyss = 0.3f, kMatObject = 1, kMatBlade = 1.25f, kMatFlame = 1.4f, kMatSprite = 2, kMatLoose = 2.25f, kMatCrown = 2.4f, kMatWater = 3, kMatLawn = 4;
+
+struct Spot { float x, y, z; };
 
 struct Vertex {
   float x, y, z;
@@ -35,6 +44,7 @@ struct Vertex {
                     // -1 for solid things with lawn painted around them, -1 - n if they
                     // also cover figures up to n pixels in front of them
   float u0, v0, u1, v1;  // texels outside of this rectangle are never sampled
+  float own;             // of its height: what is its own and does not grow with steeper walls, 0 for floor and walls
 };
 
 // Adds the solid shape of a stone. x, y: overworld position of the upper left corner
@@ -54,6 +64,7 @@ void AppendHead(std::vector<Vertex> &out, const HeadShape &s);
 // A ball with its drawing seen from the camera. x, y, z: its middle; pitch: of the camera.
 void AppendBall(std::vector<Vertex> &out, float x, float y, float z, float radius, float stretch, float pitch, float u, float v, float material);
 void AppendCrown(std::vector<Vertex> &out, float x, float z, float level, float u, float v, float high, float material);  // of a big tree; u: its middle, high: rows of the drawing
+void AppendMantle(std::vector<Vertex> &out, float x, float z, float level, float u, float v, float material);  // z: its front
 void AppendAltar(std::vector<Vertex> &out, float x, float z, float level, float u, float v, float material);  // z: its front
 void AppendBlock(std::vector<Vertex> &out, float x, float z, float level, float u, float v, float material);  // a square stone in a room
 void AppendBumper(std::vector<Vertex> &out, float x, float z, float level, float u, float v, const uint32_t *drawing, int stride, float material);  // x, z: its middle; drawing: 32 x 32 pixels
@@ -125,11 +136,24 @@ public:
   // Ground height at an overworld pixel position.
   int Abyss() const { return abyss_; }
   bool SandAt(float wx, float wy) const;        // the sand of the desert, where one leaves footprints
+  bool HighGrassAt(float wx, float wy) const;   // the blades that can be cut
+  bool GrassAt(const Hd2dScene &s, float wx, float wy, bool earth = false) const;  // open lawn, no bridge, stairs or paved way
   int DepthAt(float wx, float wy) const;        // around Death Mountain: 1 the sky, 2 the chasm, 0 the mountain itself
   float DepthEdge(float wx, float wy) const;    // 1 far inside of them, 0 on the mountain
+  static constexpr float kNothing = 1e9f;
+  bool Rung(float wx, float wy) const;      // stairs or a ladder of the overworld
+  float LowerAt(float wx, float wy) const;  // the floor below a bridge, kNothing where there is none
   float GroundAt(float wx, float wy, bool below = false) const;  // below: of the lower floor, if there is one under a bridge
+  // Says how much of the height of these triangles is their own, above the ground below them.
+  void KeepShape(Vertex *v, size_t count) const;
   bool UnderBridge(float wx, float wy) const;  // the lower floor goes on there below the upper one
   bool WaterAt(float wx, float wy) const;
+  void Freeze(bool on) { frozen_ = on; }  // from then on the shallow water is none any more
+  bool Shallows() const { return shallows_; }  // there is water that can freeze
+  bool PoolAt(float wx, float wy) const {  // the same inside of rooms
+    const int x = (int)std::floor((wx - x0_) / 8), y = (int)std::floor((wy - y0_) / 8);
+    return !room_ ? WaterAt(wx, wy) : !kind_.empty() && x >= 0 && y >= 0 && x < w_ && y < h_ && kind_[y * w_ + x] == kWater;
+  }
   bool FloorAt(float wx, float wy) const {  // inside: the floor of a room one sees
     const int x = (int)std::floor((wx - x0_) / 8), y = (int)std::floor((wy - y0_) / 8);
     return x >= 0 && y >= 0 && x < w_ && y < h_ && room_door_.size() > (size_t)I(x, y) && room_door_[I(x, y)] == 0;
@@ -143,6 +167,9 @@ public:
   float FeetAt(float wx, float wy, float door_y, bool below) const;  // GroundAt for who walks there
   float LadderFront(float wx, float wy) const;
   // Inside of a door in a northern wall: where the wall stands. Its lintel hides who has walked in.
+  struct SkullPot { float x, z, level; };
+  const std::vector<SkullPot> &skull_pots() const { return skull_pots_; }
+  bool open_sky() const { return open_sky_; }  // the balcony of Agahnim
   bool indoors() const { return room_; }
   enum { kBurns, kDoorLight, kWindowLight, kLampLight };
   struct Fire { float x, high, z; int kind; };  // in the 3D world, but high in pixels of the map
@@ -150,6 +177,14 @@ public:
   enum { kSeen = 32 };
   void SeenFrom(float wx, float wy, uint8_t *cells) const;  // kSeen x kSeen cells around a place in a room: 255 where its light gets to, walls included
   enum Way { kNoDoor, kNorth, kSouth, kWest, kEast };  // on which side of the room a door is
+  // Who walks into an opening in a wall: where the lower edge of what is drawn above it is in the world.
+  // Under the hedges of the maze, which are lower than a figure: the height of their lower side, or kNothing.
+  float HedgeOver(float wx, float wy) const;
+  bool InLog(float wx, float wy) const;  // inside of any log
+  // In the log with a closed end, or already beyond it: the upper edge of its mouth.
+  bool LogOver(float wx, float wy, Spot *at) const;
+  bool LintelAt(const Hd2dScene &s, float wx, float wy, Spot *at, float *front = nullptr);  // front: how far he has to come forward so that the wall does not swallow him, 0 if it stands behind him
+
   Way DoorAt(float wx, float wy, float *edge) const;   // who is in it or already behind it; edge: where the room begins
 
   // Writes the ground heights and the kind of all cells, for checks.
@@ -157,6 +192,8 @@ public:
 
   int refused_ = 0;  // for checks: why it had to be built again
 private:
+  bool shallows_ = false, frozen_ = false;
+  std::vector<uint8_t> icy_;  // the cells that freeze
   enum Kind : uint8_t { kFlat, kWater, kCliff, kStairs, kFace, kWall, kTop, kRoof, kCanopy };
   struct Corners { float nw, ne, sw, se; };  // absolute heights of a cell's corners
 
@@ -190,14 +227,17 @@ private:
   void AddTub(float x, float y, float width, float dx, float dz, bool stairs, bool gable, float lintel);
   void LeanTubs();
   void PressTubs(std::vector<Vertex> *out, const Vertex *begin, const Vertex *end) const;
+  void EmitCamp(float X, float Z, float U, float V, float deep);  // the solid things of the camp under the bridge
+  static const int kCampDeep = 44;  // the height of the wall under it, as it is drawn: a third more than in the dungeons
   void EmitBalcony(const Hd2dScene &s, const Hd2dRoom &room, int row);
   bool open_sky_ = false;
+  std::vector<SkullPot> skull_pots_;  // where the pots of the rooms are skulls
   void BuildPipes(const Hd2dRoom &room);
   void EmitBars(float x, float z, float level);
   void EmitThings(const Hd2dScene &s, const Hd2dRoom &room, const RoomPlan &plan, const std::vector<int> &area, const std::vector<int> &inside, const std::vector<float> &level);
-  void EmitRoomPot(float u, float v, float level);
+  void EmitRoomPot(float u, float v, float level, bool skull);
   static float ThingHeight(int rows);
-  enum Furniture { kNoFurniture, kBarrel, kStool, kRoomTable, kBed, kShelf, kFigure, kFigureWithTablet, kSkullBowl, kTorch, kPedestal, kFireBowl, kColdBowl, kChest, kOpenChest, kBasin, kBottle, kSpikes };
+  enum Furniture { kNoFurniture, kBarrel, kStool, kRoomTable, kBed, kShelf, kFigure, kFigureWithTablet, kSkullBowl, kTorch, kPedestal, kFireBowl, kColdBowl, kChest, kOpenChest, kBasin, kBottle, kSpikes, kKnight };
   void EmitFurniture(int which, int wide, int rows, float x, float z, float u, float v, float level);
   void EmitThing(bool rail, const std::vector<uint8_t> &on, int wide, int rows, uint8_t attr, float u, float v, float level, float high);  // high: 0 as usual
   float RoomGround(float fx, float fy) const;
@@ -211,6 +251,7 @@ private:
   enum { kNoFloor = 9999 };
   std::vector<float> room_under_;            // height of the lower floor below a bridge, else kNoFloor
   std::vector<float> room_high_, room_low_;  // height of the floor at the northern and southern edge of each cell
+  std::vector<uint8_t> room_step_;           // cells of steps between two floors
   std::vector<uint8_t> room_door_;           // 1: cells of doors, which lead through a wall, 3: of walls, 2: nothing one sees, 0: the room
 
   void Classify(const Hd2dScene &s);
@@ -267,6 +308,10 @@ private:
   struct BigTree { int x, y, u, v; TreeKind kind; };  // upper left cell of its drawing, may lie outside of the map; the same in the texture
   bool InWoods(int i) const { return from_[i] >= 0 && from_[i] % 512 < 128 && from_[i] / 512 < 128; }
   void EmitBigTree(const BigTree &t);
+public:
+  struct Treetop { float x, y, g, radius, low, high; };  // the trunk on the map, its ground, and the crown above it
+  bool TreeBefore(float x, float y, int dir, Treetop *out) const;  // the one that somebody at x, y runs into; dir: north, south, west, east
+private:
   void EmitOpenTree(const BigTree &t);
   // A tree of the special areas: a trunk with the bark of the hollow log and a round crown made of drawn tufts of leaves.
   struct Crown { float x, z, size, lift; };  // place on the map, radius, height of its ground
@@ -388,11 +433,12 @@ private:
   std::vector<int> fill_;         // cell whose texture is shown on the ground below an object
   std::vector<int> row_start_[kLayers];  // first vertex of each map row, plus the end
   // Objects with a shape of their own. The value stands at one cell of the object, kStonePart in the rest of it.
-  enum Shape : uint8_t { kNoShape, kSmallStoneShape = 2, kBushShape = 3, kBigStoneShape = 4, kPost, kPeg, kPostWithRail, kSkull, kRail, kPot, kTable, kVane, kVaneWithBird, kLittleTree, kDarkLittleTree, kRockPile, kTrough, kGate, kStatue, kBall, kTurret, kPlinth, kHedge, kTopiary, kCactus, kSkeleton, kStoneHead, kTablet, kStonePile, kSign, kMooring, kModel, kTower, kRoot, kStonePart = 0xff };
+  enum Shape : uint8_t { kNoShape, kSmallStoneShape = 2, kBushShape = 3, kBigStoneShape = 4, kPost, kPeg, kPostWithRail, kSkull, kRail, kPot, kTable, kVane, kVaneWithBird, kLittleTree, kDarkLittleTree, kRockPile, kTrough, kGate, kStatue, kBall, kTurret, kPlinth, kHedge, kTopiary, kCactus, kSkeleton, kStoneHead, kTablet, kStonePile, kSign, kMooring, kMailbox, kGrave, kWell, kModel, kTower, kRoot, kStonePart = 0xff };
   std::vector<uint8_t> stone_;
   std::vector<std::pair<int, uint8_t>> props_;  // cells found by FindProps
   std::map<int, int> models_;     // which model stands at an upper left cell
   std::vector<int> plain_;        // cell whose upper left pixel is the colour of the ground below an object, or -1
+  std::map<int, Spot> lintels_;  // found so far: map pixel -> place, y is kNothing if it is not drawn on any wall
   std::vector<Vertex> verts_;
   int x0_ = 0, y0_ = 0;
 };

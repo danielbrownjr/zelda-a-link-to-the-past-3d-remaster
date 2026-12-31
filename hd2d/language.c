@@ -10,6 +10,7 @@
 #include "hd2d/first_start.h"
 #include "hd2d/hd2d.h"
 #include "hd2d/language.h"
+#include "hd2d/texts.h"
 #include "hd2d/settings.h"
 
 // Those that assets/util.py knows. The numbers are kept in the settings of the player: add new ones only at the end.
@@ -32,7 +33,7 @@ static MemBlk g_files[kLanguage_Count];
 static const uint8 *g_active_file;
 static int g_now, g_wanted;
 
-static const char *T(const char *de, const char *en) { return g_hd2d_prefs.german ? de : en; }
+#define T Hd2d_T
 
 int Hd2dLanguage_OfRom(const char *path) {
   char sum[41];
@@ -161,7 +162,7 @@ void Hd2dLanguage_Drop(const char *path) {
 }
 
 void Hd2dLanguage_Frame(void) {
-  char text[48];
+  char text[160];
   // A text on the screen was made for the old letters.
   if (g_now != g_wanted && main_module_index != 14 && main_module_index != 20) Use(g_wanted);
   if (g_making >= 0) {

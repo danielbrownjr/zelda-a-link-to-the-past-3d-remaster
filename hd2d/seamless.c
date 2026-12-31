@@ -233,19 +233,25 @@ static void Settle(void) {
   Overworld_SetFixedColAndScrollIfNeeded();
 }
 
+// Transfer ownership back to the original area logic only after an exit
+// is accepted, or when seamless play is explicitly switched off. A visiting
+// actor has no local home slot and must not outlive its follower record.
+void Seamless_LeaveForClassic(void) {
+  if (g_preview) return;
+  for (int k = 0; k < 16; k++)
+    if (Seamless_IsFollowing(k)) {
+      sprite_state[k] = 0;
+      SendHome(&g_followers[k]);
+    }
+  Seamless_Forget();
+  Settle();
+}
+
 void Seamless_BeginStep(void) {
   if (g_preview || !Outdoors()) return;
   const bool on = Seamless_On(), world = HasWorldBounds();
   if (on && !world) SetWorldBounds();
-  if (!on && world) {
-    for (int k = 0; k < 16; k++)
-      if (Seamless_IsFollowing(k)) {
-        sprite_state[k] = 0;
-        SendHome(&g_followers[k]);
-      }
-    Seamless_Forget();
-    Settle();
-  }
+  if (!on && world) Seamless_LeaveForClassic();
   // The old music fades out while Link goes on, then the new one begins.
   if (seamless_music_timer && !--seamless_music_timer && music_unk1 == 0xf1)
     music_control = overworld_music[BYTE(overworld_screen_index)] & 0xf;
@@ -616,11 +622,41 @@ static void Enter(int area) {
 }
 
 int Seamless_PlayerFeetY(void) { return (int16)(link_y_coord + 16); }
+// Some ways only exist as a change of the picture, like the hollows that lead into the Lost Woods: the ground right
+// behind the border is solid, and the original carries Link over it. Is he at such a place, about to leave?
+static bool OnlyByTheOldWay(void) {
+  if (link_player_handler_state != 0 || link_is_in_deep_water) return false;
+  const int here = overworld_screen_index & 0x3f, x = (int16)link_x_coord, y = (int16)link_y_coord;
+  const int left = LeftOf(here), top = TopOf(here), size = SizeOf(here);
+  int dx = 0, dy = 0;
+  if (link_y_vel != 0) {  // where the original begins to change the area
+    if ((link_direction & 12) == 8 && y - top < 4) dy = -1;
+    else if ((link_direction & 12) == 4 && y - top >= overworld_right_bottom_bound_for_scroll) dy = 1;
+  }
+  if (!dy && link_x_vel != 0) {
+    if ((link_direction & 3) == 2 && x - left < 6) dx = -1;
+    else if ((link_direction & 3) == 1 && x - left >= overworld_right_bottom_bound_for_scroll + 4) dx = 1;
+  }
+  if (!dx && !dy) return false;
+  const int edge = dy < 0 ? top : dy > 0 ? top + size : dx < 0 ? left : left + size;
+  const int to = dy ? Seamless_AreaAt(x + 8, edge + dy * 8) : Seamless_AreaAt(edge + dx * 8, y + 16);
+  if (to < 0 || to == here) return false;
+  for (int aside = -8; aside <= 8; aside += 8) {  // a way a bit to the side counts as one
+    bool way = true;
+    for (int past = -4; past <= 20 && way; past += 8)  // the last row on this side counts as well
+      for (int across = 0; across < 2 && way; across++)
+        way = dy ? Walkable(x + aside + 4 + across * 8, edge + dy * past - (dy < 0)) : Walkable(edge + dx * past - (dx < 0), y + aside + 12 + across * 8);
+    if (way) return false;
+  }
+  return true;
+}
 
 bool Seamless_EndStep(void) {
   if (g_preview || !Seamless_On()) return false;
   overworld_screen_trans_dir_bits2 = 0;  // seamless presentation reads the world map directly
   if (submodule_index || main_module_index != 9 || trigger_special_entrance) return true;
+  // Defer to the original direction and recoil guards before settling.
+  if ((enhanced_features0 & kFeatures0_ForestFallback) && OnlyByTheOldWay()) return false;
   // His feet decide, and he has to be over there by some pixels: who walks along a border does not change the area all the time.
   const int x = (int16)(link_x_coord + 8), y = Seamless_PlayerFeetY(), here = overworld_screen_index & 0x3f, kPast = 3;
   const int area = Seamless_AreaAt(x, y);

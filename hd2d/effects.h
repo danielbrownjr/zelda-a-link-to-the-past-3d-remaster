@@ -123,18 +123,218 @@ public:
     if (current) glDeleteTextures(1, &fine_tex_);
   }
 
-  static bool Alike(int a, int b) { return (a == kHd2dMood_Graves || a == kHd2dMood_Chapel) && (b == kHd2dMood_Graves || b == kHd2dMood_Chapel); }
+  Vec3 eye_{ 0, 0, 0 };  // where the camera is
   void SetTint(const Vec3 &t) { tint_ = t; }  // the light of the time of day, on everything that does not shine itself
+  float rain_ = 0, clouds_ = 0, wind_ = 0;  // of the showers, see weather.h
+  float autumn_ = 0, winter_ = 0;  // how much of it there is, for what lives and grows in the other seasons
+private:
+  struct Tint;
+public:
+  // A blast throws up a fallen leaf that lay at x, y; from: the middle of the blast.
+  void Whirl(float x, float y, float from_x, float from_y, float wild, float time) {
+    if (strays_.size() < 420) strays_.push_back({ x, y, from_x, from_y, wild, time, stray_id_++ });
+  }
+  bool petals_ = false;
+  // Somebody ran into a tree: snow slides out of its crown, or some leaves come down.
+  void Shed(const Terrain::Treetop &t, float time) { shed_[shed_next_] = { t, time, true }, shed_next_ = (shed_next_ + 1) % 4; }
+  // Somebody breathes out into the cold. high: his mouth above the ground; to: where he looks, 0 right, 1 left, 2 down, 3 up.
+  // foot, sink: where his figure is put on the ground, and how far it reaches below that place. His mirror image begins there.
+  void Breathe(float x, float y, float high, int to, float size, float time, float foot, float sink) {
+    if (puffs_.size() < 48) puffs_.push_back({ x, y, high, size, time, to, puff_id_++, foot, sink });
+  }
+  static bool Mountain(float x, float y) { return x > 1536 && y < 1024; }  // nothing grows there
+  static bool Sands(float x, float y) { return x < 1024 && y > 3072; }  // the desert knows no seasons
+  // What the season brings, everywhere outside. An object of its own does this, beside the one for the mood of the place.
+  void DrawSeason(const Hd2dScene &s, const Terrain &terrain, const Mat4 &vp, const Vec3 &at, float time, int rw, int rh, bool filters, const float (&area)[4], const Season &season) {
+    const bool gloom = s.dark_world && wind_ > 0.02f;
+    if (season.spring + season.autumn + season.winter < 0.02f && !gloom) { full_ = 1; return; }
+    float now = 0, full = 1;
+    for (int i = 32; i < 128; i++)
+      for (int k = 0; k < 15; k += 5) now += s.cgram[i] >> k & 31, full += s.full_colours[i] >> k & 31;
+    full_ = full = std::max(full, full_);
+    const float picture = std::min(std::max(now / full * 1.25f - 0.15f, 0.0f), 1.0f);
+    terrain_ = &terrain, time_ = time, at_ = at, glow_ = filters ? 2.4f : 1.0f;
+    link_ = { s.focus_x, 0, s.focus_y + terrain.GroundAt(s.focus_x, s.focus_y) }, link_y_ = s.focus_y;
+    for (int k = 0; k < 4; k++) rect_[k] = area[k];
+    glEnable(GL_BLEND), glDepthMask(GL_FALSE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    if ((strength_ = Mountain(s.focus_x, s.focus_y) ? 0 : picture * season.spring) > 0.02f) {
+      const float all = strength_;
+      if ((strength_ *= Dry()) > 0.02f) Seeds(), Pollen(), Butterflies(12);
+      strength_ = all, petals_ = true, Leaves(9), petals_ = false;
+    }
+    if ((strength_ = Mountain(s.focus_x, s.focus_y) ? 0 : picture * season.autumn) > 0.02f) {
+      autumn_ = 1, Leaves(30);
+      if ((strength_ *= std::min(wind_ * 1.5f, 1.0f)) > 0.02f) Gale(260);  // the wind takes more of them along
+      autumn_ = 0;
+    }
+    if (gloom && (strength_ = picture * std::min(wind_ * 1.5f, 1.0f)) > 0.02f) Gale(240, true);
+    if ((strength_ = picture * season.winter) > 0.02f) Flakes(), Breaths(time);
+    if ((strength_ = picture * season.autumn) > 0.02f) Strays(time);
+    for (int k = 0; k < 4; k++) {
+      const float old = time - shed_[k].since;
+      if (!shed_[k].on || old < 0 || old > 6) { shed_[k].on = false; continue; }
+      if ((strength_ = picture * season.winter) > 0.02f) Lumps(shed_[k], k, old);
+      if ((strength_ = picture * season.autumn) > 0.02f) Foliage(shed_[k], k, old);
+    }
+    Show(vp, rw, rh);
+    glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE), glDepthMask(GL_TRUE), glDisable(GL_BLEND);
+  }
+  struct Puff { float x, y, high, size, since; int to; uint32_t id; float foot, sink; };
+  std::vector<Puff> puffs_;
+  uint32_t puff_id_ = 0;
+  static constexpr float kPuffLife = 1.5f;
+  float breath_seen_ = 0;  // how strong it was in the last picture
+  // Every little cloud of breath there is: f(puff, behind his head, x, y, radius, how dense), in pixels of the picture from where he stands.
+  template <typename F> void EachBreath(float time, F f) const {
+    for (const Puff &b : puffs_) {
+      if (Sands(b.x, b.y)) continue;
+      for (int i = 0; i < 4; i++) {  // it leaves the mouth little by little, gets slower, wider and thinner, and rises
+        const float t = time - b.since - 0.11f * i, part = t / kPuffLife;
+        if (t < 0 || part >= 1) continue;
+        const float out = (3.5f + (9 - 1.2f * i) * (1 - std::exp(-2.6f * t))) * b.size, side = ((b.id + i) & 1 ? 1.4f : -1.4f) * part - 0.8f * part * part;
+        // In pixels of the picture from where he stands, like his figure: the camera looks a little askew at what is high above the ground.
+        const bool away = b.to == 3;  // then it comes up behind his head
+        const int x = (int)std::lround(b.to == 0 ? out + side : b.to == 1 ? side - out : side);
+        const int y = (int)std::lround(b.high + 4.5f * part * part + (away ? 4 + 9 * std::sqrt(part) : b.to == 2 ? -0.25f * out : 0.4f * side));
+        const int r = 1 + (int)std::lround((0.6f + 2.6f * std::sqrt(part)) * b.size);
+        f(b, away, x, y, r, breath_seen_ * std::min(t * 9, 1.0f) * (1 - part) * (1 - part) * 0.21f);
+      }
+    }
+  }
+  void Breaths(float time) {
+    puffs_.erase(std::remove_if(puffs_.begin(), puffs_.end(), [&](const Puff &p) { return time < p.since || time - p.since > kPuffLife + 0.4f; }), puffs_.end());
+    breath_seen_ = strength_;
+    EachBreath(time, [&](const Puff &b, bool away, int x, int y, int r, float a) {
+        Vec3 foot = Spot(b.x, away ? b.y - 5 : b.y, 0.5f);
+        if (!away) {  // before his face, on the line to the camera
+          const Vec3 to = Normalize({ eye_.x - foot.x, eye_.y - foot.y, eye_.z - foot.z });
+          foot = { foot.x + to.x * 24, foot.y + to.y * 24, foot.z + to.z * 24 };
+        }
+        Disc(solid_, foot, r, { 0.80f, 0.88f, 0.98f }, a, x, y);
+        if (r > 2) Disc(solid_, foot, r - 1, { 1.0f, 1.0f, 1.0f }, a * 0.8f, x, y);
+    });
+  }
+  struct Shedding { Terrain::Treetop tree; float since; bool on; };
+  Shedding shed_[4] = {};
+  int shed_next_ = 0;
+  // Where piece i sits on the crown, and how high above the ground.
+  static float Perch(const Shedding &d, uint32_t i, uint32_t own, float *x, float *y) {
+    const float a = 6.2832f * Noise(i, own), out = std::sqrt(0.08f + 0.92f * Noise(i, own + 1));
+    *x = d.tree.x + d.tree.radius * out * std::sin(a), *y = d.tree.y + d.tree.radius * out * std::cos(a);
+    return d.tree.low + (d.tree.high - d.tree.low) * std::sqrt(std::max(1 - out * out, 0.0f)) + 1;
+  }
+  void Lumps(const Shedding &d, int k, float old) {
+    const uint32_t own = 731 + 10 * k + 7 * (uint32_t)(d.since * 10);
+    for (int i = 0; i < (int)(d.tree.radius * 2.2f); i++) {  // they slide off, fall ever faster and lie there for a moment
+      float x, y;
+      const float high = Perch(d, i, own, &x, &y), t = old - 0.45f * Noise(i, own + 2);
+      if (t < 0) continue;
+      const float down = std::sqrt(2 * high / 150), fall = std::min(t, down), rest = t - fall, dx = x - d.tree.x, dy = y - d.tree.y;
+      if (rest > 1.6f) continue;
+      x += dx * 0.45f * fall, y += dy * 0.45f * fall;
+      const float h = d.tree.g + std::max(high - 75 * fall * fall, 0.0f) + 0.7f;
+      const Vec3 p{ x, h * kStretch, y + h };
+      const int size = 1 + (int)(3 * Noise(i, own + 3)), flat = rest > 0 && size > 1 ? size - 1 : size;
+      const Tint c = i % 3 ? Tint{ 0.93f, 0.96f, 1.0f } : Tint{ 0.74f, 0.82f, 0.95f };
+      const float a = Clear(x, y, p) * std::min((1.6f - rest) / 0.8f, 1.0f);
+      if (size == 3 && flat == 3) Box(solid_, p, -1, 1, 2, 2, c, a), Box(solid_, p, 0, 0, 1, 1, c, a), Box(solid_, p, 0, 2, 1, 3, c, a);  // round
+      else if (size == 3) Box(solid_, p, -1, 0, 2, 1, c, a), Box(solid_, p, 0, 1, 1, 2, c, a);                                            // a little heap
+      else Box(solid_, p, -(size / 2), 0, size - size / 2, flat, c, a);
+    }
+    for (int i = 0; i < (int)(d.tree.radius * 1.4f); i++) {  // and fine powder drifts after them
+      float x, y;
+      const float high = Perch(d, i + 100, own, &x, &y), t = old - 0.3f * Noise(i, own + 5), life = 1.6f + 1.6f * Noise(i, own + 6);
+      if (t < 0 || t > life) continue;
+      x += 5 * std::sin(t * 2 + i) - 7 * t;
+      const float h = d.tree.g + std::max(high + 4 - (12 + 9 * Noise(i, own + 7)) * t, 0.7f);
+      const Vec3 p{ x, h * kStretch, y + h };
+      Box(solid_, p, 0, 0, 1, 1, { 0.96f, 0.98f, 1.0f }, 0.8f * Clear(x, y, p) * std::min((life - t) * 1.6f, 1.0f));
+    }
+  }
+  void Foliage(const Shedding &d, int k, float old) {
+    const Tint fallen[4] = { { 0.72f, 0.34f, 0.03f }, { 0.66f, 0.47f, 0.05f }, { 0.55f, 0.13f, 0.03f }, { 0.36f, 0.18f, 0.05f } };
+    const uint32_t own = 831 + 10 * k + 7 * (uint32_t)(d.since * 10);
+    for (int i = 0; i < (int)(d.tree.radius * 0.6f); i++) {
+      float x, y;
+      const float high = Perch(d, i, own, &x, &y), t = old - 0.7f * Noise(i, own + 2);
+      if (t < 0) continue;
+      const float down = high / (15 + 11 * Noise(i, own + 3)), fall = std::min(t, down), rest = t - fall, left = down - fall, turn = 6.28f * Noise(i, own + 4);
+      if (rest > 1.4f) continue;
+      x += 7 * (std::sin(left * 2.6f + turn) - std::sin(down * 2.6f + turn)) + 0.25f * (x - d.tree.x) * std::min(fall, 1.0f);
+      const float h = d.tree.g + high * (left / down) + 0.7f;
+      const Vec3 p{ x, h * kStretch, y + h };
+      Leaf(p, fallen[(int)(Noise(i, own + 5) * 4) & 3], left > 0 ? (int)(left * 5 + turn) & 3 : 0, Clear(x, y, p) * std::min(t * 6, 1.0f) * std::min((1.4f - rest) / 0.7f, 1.0f));
+    }
+  }
+  struct Stray { float x, y, from_x, from_y, wild, since; uint32_t own; };
+  std::vector<Stray> strays_;
+  uint32_t stray_id_ = 0;
+  void Strays(float time) {
+    const Tint fallen[4] = { { 0.72f, 0.34f, 0.03f }, { 0.66f, 0.47f, 0.05f }, { 0.55f, 0.13f, 0.03f }, { 0.36f, 0.18f, 0.05f } };
+    strays_.erase(std::remove_if(strays_.begin(), strays_.end(), [&](const Stray &l) { return time - l.since > 9 || time < l.since; }), strays_.end());
+    for (const Stray &l : strays_) {  // up in a moment, slowed down by the air, and then slowly down in the breeze
+      const float t = time - l.since, turn = 6.28f * Noise(l.own, 921), k = 3.2f, slow = (1 - std::exp(-k * t)) / k;
+      const float up = (90 + 130 * Noise(l.own, 922)) * l.wild, sinks = 15 + 11 * Noise(l.own, 923), down = up / k / sinks, air = std::min(t, down);
+      const float rest = t - down, dx = l.x - l.from_x, dy = l.y - l.from_y, far = std::hypot(dx, dy) + 0.1f, out = (60 + 110 * Noise(l.own, 924)) * l.wild * slow;
+      if (rest > 1.6f) continue;
+      const float a = std::atan2(dy, dx) + 1.3f * slow * k * (Noise(l.own, 925) - 0.3f);  // it whirls
+      const float x = l.from_x + (far + out) * std::cos(a) + 6 * (std::sin(air * 2.5f + turn) - std::sin(turn)), y = l.from_y + 0.8f * (far + out) * std::sin(a);
+      const float h = terrain_->GroundAt(x, y) + (rest > 0 ? 0 : std::max(up * slow - sinks * t, 0.0f)) + 0.7f;
+      const Vec3 p{ x, h * kStretch, y + h };
+      Tint c = fallen[(int)(Noise(l.own, 926) * 4) & 3];
+      if (rest < 0) c.r *= 1.35f, c.g *= 1.35f;
+      Leaf(p, c, rest > 0 ? 0 : (int)(t * (t < 0.8f ? 14 : 5) + turn) & 3, Clear(x, y, p) * std::min((1.6f - rest) / 0.8f, 1.0f));
+    }
+  }
+  void Leaf(const Vec3 &p, Tint c, int pose, float a) {
+    if (pose == 2) c.r *= 1.5f, c.g *= 1.5f, c.b *= 1.5f;  // its light side
+    if (pose == 0) Box(solid_, p, -2, 0, 2, 1, c, a), Box(solid_, p, -1, 1, 1, 2, c, a);
+    else if (pose == 1) Box(solid_, p, -1, 0, 0, 2, c, a), Box(solid_, p, 0, 1, 1, 3, c, a);
+    else if (pose == 2) Box(solid_, p, -1, 0, 1, 2, c, a), Box(solid_, p, 1, 1, 2, 2, c, a);
+    else Box(solid_, p, 0, 0, 1, 2, c, a), Box(solid_, p, -1, 1, 0, 3, c, a);
+  }
+  void Flakes() {  // a quiet fall of snow
+    for (int i = 0; i < 150; i++) {
+      const float kFall = 9 + 4 * Noise(i, 711), t = time_ / kFall + Noise(i, 712);
+      const uint32_t turn = (uint32_t)std::floor(t);
+      const float part = t - turn, left = (1 - part) * kFall, own = 6.28f * Noise(i, turn + 713);
+      float x, y;
+      Place(i + 6000, turn, &x, &y);
+      if (Sands(x, y)) continue;
+      x += 8 * std::sin(left * 0.9f + own) - 4 * left, y += 4 * std::sin(left * 0.7f + own);
+      const Vec3 p = Spot(x, y, 0.7f + 125 * (1 - part));
+      const float a = Clear(x, y, p) * std::min(std::min(part * 8, (1 - part) * 14), 1.0f);
+      const int size = 1 + (i % 4 == 0);
+      Box(solid_, p, 0, 0, size, size, { 0.95f, 0.97f, 1.0f }, 0.9f * a);
+    }
+  }
+  void Pollen() {  // golden dust in the sun
+    for (int i = 0; i < 40; i++) {
+      const float kLife = 8, t = time_ / kLife + Noise(i, 721);
+      const uint32_t turn = (uint32_t)std::floor(t);
+      const float part = t - turn, old = part * kLife, own = 6.28f * Noise(i, turn + 722);
+      float x, y;
+      Place(i + 7000, turn, &x, &y);
+      if (Sands(x, y)) continue;
+      x += 6 * old + 4 * std::sin(old * 0.8f + own), y += 4 * std::sin(old * 0.7f + own * 2);
+      const Vec3 p = Spot(x, y, 6 + 30 * Noise(i, turn + 723) + 5 * std::sin(old * 0.9f + own));
+      Box(solid_, p, 0, 0, 1, 1, { 1.0f, 0.90f, 0.42f }, 0.75f * Clear(x, y, p) * std::sin(part * 3.1416f));
+    }
+  }
   void Draw(const Hd2dScene &s, const Terrain &terrain, const Mat4 &vp, const Vec3 &at, float time, float dt, int rw, int rh, bool filters, const float (&area)[4]) {
-    // On the open overworld nothing is dark in between: what was in the air fades out before the new comes.
-    const bool leaves = s.mood != mood_ && s.open_world && mood_ && mood_ < kHd2dMood_Palace && strength_ > 0 && !getenv("INSTANT") && !Alike(mood_, s.mood);
-    if (s.mood != mood_ && !leaves) {
-      const bool same = Alike(mood_, s.mood);
-      if (!same) strength_ = 0, falls_.clear(), steps_.clear(), frogs_.clear();
+    // In winter these are gone.
+    auto warm = [&](auto live) { const float all = strength_; strength_ *= 1 - winter_; if (winter_ < 0.98f) live(); strength_ = all; };
+    auto dry = [&](auto live) { const float all = strength_; strength_ *= (1 - winter_) * Dry(); if (strength_ > 0.02f * all) live(); strength_ = all; };  // and these in the rain too
+    // Into the next area: what floats over the old one fades out before that of the new one comes.
+    const bool yard = (mood_ == kHd2dMood_Graves || mood_ == kHd2dMood_Chapel) && (s.mood == kHd2dMood_Graves || s.mood == kHd2dMood_Chapel);
+    const bool leaving = mood_ && s.mood != mood_ && !yard && strength_ > 0 && (s.crossing || s.open_world || leave_ < 1) && !getenv("INSTANT") && (leave_ -= std::min(dt, 0.05f) / 0.4f) > 0;
+    if (!leaving) leave_ = 1;
+    if (s.mood != mood_ && !leaving) {
+      const bool same = (mood_ == kHd2dMood_Graves || mood_ == kHd2dMood_Chapel) && (s.mood == kHd2dMood_Graves || s.mood == kHd2dMood_Chapel);
+      if (!same) strength_ = 0, falls_.clear(), frogs_.clear();
       mood_ = s.mood, full_ = 1;
     }
-    if (leaves) strength_ = std::max(strength_ - std::min(dt, 0.05f) / 0.7f, 0.0f);
-    else strength_ = getenv("INSTANT") ? 1 : std::min(strength_ + std::min(dt, 0.05f) / 1.5f, 1.0f);
+    strength_ = getenv("INSTANT") ? 1 : std::min(strength_ + std::min(dt, 0.05f) / 1.5f, 1.0f);
     if (!mood_) return;
     // When the game fades the picture out or in, they go with it.
     float now = 0, full = 1;
@@ -142,14 +342,14 @@ public:
       for (int k = 0; k < 15; k += 5) now += s.cgram[i] >> k & 31, full += s.full_colours[i] >> k & 31;
     full_ = full = std::max(full, full_);  // on the way out the game empties these before the picture is dark
     const float grown = strength_;
-    strength_ *= std::min(std::max(now / full * 1.25f - 0.15f, 0.0f), 1.0f);
+    strength_ *= leaving ? leave_ : std::min(std::max(now / full * 1.25f - 0.15f, 0.0f), 1.0f);
     terrain_ = &terrain, time_ = time, at_ = at, glow_ = filters ? 2.4f : 1.0f;
     link_ = { s.focus_x, 0, s.focus_y + terrain.GroundAt(s.focus_x, s.focus_y, s.below) };
     link_y_ = s.focus_y;
     const float left = (float)(s.x0 + kHd2dMargin * 8), top = (float)(s.y0 + kHd2dMargin * 8);
     grove_ = mood_ >= kHd2dMood_GroveFog;
     for (int k = 0; k < 4; k++) rect_[k] = area[k];
-    if (!leaves) home_[0] = left, home_[1] = top, home_[2] = left + (s.w - 2 * kHd2dMargin) * 8, home_[3] = top + (s.h - 2 * kHd2dMargin) * 8;
+    if (!leaving) home_[0] = left, home_[1] = top, home_[2] = left + (s.w - 2 * kHd2dMargin) * 8, home_[3] = top + (s.h - 2 * kHd2dMargin) * 8;
     const int palace = mood_ >= kHd2dMood_Palace && mood_ <= kHd2dMood_PalaceLast ? mood_ - kHd2dMood_Palace : -1;
     if (palace >= 0) rect_[0] = at.x - 900, rect_[1] = at.z - 900, rect_[2] = at.x + 900, rect_[3] = at.z + 900;
     dark_ = s.dark;
@@ -161,14 +361,14 @@ public:
     glEnablei(GL_BLEND, 0), glDepthMask(GL_FALSE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     sheet_->Use(), sheet_->Set("uViewProj", vp), sheet_->Set("uTime", time), sheet_->Set("uRect", rect_), sheet_->Set("uLink", link_), sheet_->Set("uTint", tint_);
     if (fog && hazy) {
-      const float ground = grove_ ? 0 : at.y / kStretch;
+      const float ground = grove_ ? 0 : at.y / g_stretch;
       const int layers = grove_ ? 2 : 3;
       for (int k = 0; k < layers; k++) {
         const float h = ground + (k == 0 ? (grove_ ? 2.2f : 7.0f) : k == 1 ? (grove_ ? 3.4f : 15.0f) : 27.0f), dim = 1 - 0.12f * k;
         const float c[4] = { 0.26f * dim, 0.39f * dim, 0.50f * dim, 0.13f + 0.29f * k };
         const float x0 = at.x - 420, x1 = at.x + 420, z0 = at.z - 420, z1 = at.z + 300;
         const float p[4][2] = { { x0, z0 }, { x0, z1 }, { x1, z1 }, { x1, z0 } };
-        for (int i : { 0, 1, 2, 0, 2, 3 }) Push(faces_, { p[i][0], h * kStretch, p[i][1] }, p[i][0], p[i][1] - h, c);
+        for (int i : { 0, 1, 2, 0, 2, 3 }) Push(faces_, { p[i][0], Up(h, 0), p[i][1] }, p[i][0], p[i][1] - h, c);
       }
       sheet_->Set("uKind", 0.0f), sheet_->Set("uStrength", strength_ * (grove_ ? 0.26f : 0.36f));
       glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), Flush(faces_);
@@ -182,7 +382,7 @@ public:
       glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), Flush(faces_), sheet_->Set("uRect", rect_);
     }
     if (hazy && mood_ == kHd2dMood_Village) {  // the haze of a warm morning
-      const float ground = at.y / kStretch;
+      const float ground = at.y / g_stretch;
       Layer(ground + 20, { 0.98f, 0.93f, 0.76f }, 0.17f), Layer(ground + 38, { 0.98f, 0.95f, 0.84f }, 0.47f);
       sheet_->Set("uKind", 0.0f), sheet_->Set("uStrength", strength_ * 0.11f);
       glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), Flush(faces_);
@@ -200,13 +400,13 @@ public:
       Mist(0);
     }
     if (hazy && mood_ == kHd2dMood_Skull) {  // violet fog between the bones
-      const float ground = at.y / kStretch;
+      const float ground = at.y / g_stretch;
       Layer(ground + 6, { 0.17f, 0.085f, 0.25f }, 0.13f), Layer(ground + 14, { 0.145f, 0.075f, 0.22f }, 0.42f), Layer(ground + 26, { 0.125f, 0.065f, 0.19f }, 0.71f);
       sheet_->Set("uKind", 0.0f), sheet_->Set("uStrength", strength_ * 0.34f);
       glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), Flush(faces_);
     }
     if (hazy && mood_ == kHd2dMood_Outcasts) {  // stale haze
-      const float ground = at.y / kStretch;
+      const float ground = at.y / g_stretch;
       Layer(ground + 12, { 0.30f, 0.23f, 0.15f }, 0.21f), Layer(ground + 30, { 0.26f, 0.21f, 0.16f }, 0.57f);
       sheet_->Set("uKind", 0.0f), sheet_->Set("uStrength", strength_ * 0.24f);
       glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), Flush(faces_);
@@ -262,16 +462,16 @@ public:
     if (drift) {
       if (mood_ == kHd2dMood_WoodsFog) Wisps(24, 17);
       if (mood_ == kHd2dMood_Graves) Wisps(15, 13);
-      if (mood_ == kHd2dMood_Village) Leaves(26);
-      if (mood_ == kHd2dMood_Flute) Seeds(), Leaves(8);
-      if (mood_ == kHd2dMood_Meadow) Seeds();
+      if (mood_ == kHd2dMood_Village) warm([&] { Leaves(26); });
+      if (mood_ == kHd2dMood_Flute) dry([&] { Seeds(); }), warm([&] { Leaves(8); });
+      if (mood_ == kHd2dMood_Meadow) dry([&] { Seeds(); });
     }
     if (animals) {
-      if (mood_ == kHd2dMood_Village) Butterflies(44);
+      if (mood_ == kHd2dMood_Village) dry([&] { Butterflies(44); });
       if (mood_ == kHd2dMood_Flute) Birds();
-      if (mood_ == kHd2dMood_Lake) Dragonflies(16);
-      if (mood_ == kHd2dMood_Falls) Dragonflies(22);
-      if (mood_ == kHd2dMood_Meadow) Butterflies(14);
+      if (mood_ == kHd2dMood_Lake) dry([&] { Dragonflies(16); });
+      if (mood_ == kHd2dMood_Falls) dry([&] { Dragonflies(22); });
+      if (mood_ == kHd2dMood_Meadow) dry([&] { Butterflies(14); });
     }
     if (details && mood_ == kHd2dMood_Village) Smoke();
     if (details && mood_ == kHd2dMood_Flute) Music();
@@ -279,11 +479,11 @@ public:
     const size_t mine = solid_.size();
     // In this order they lie over each other: what belongs to the ground first.
     if (details) {
-      if (mood_ == kHd2dMood_Meadow) WaterLilies(), Dam();
+      if (mood_ == kHd2dMood_Meadow) warm([&] { WaterLilies(); }), Dam();
       if (mood_ == kHd2dMood_Peak) Rocks(s);
       if (mood_ == kHd2dMood_DarkPeak) Rocks(s), Vents(), DarkTower(), TurtleRock(s.turtle);
       if (mood_ == kHd2dMood_Swamp) Bubbles(), Dam();
-      if (mood_ == kHd2dMood_Desert) Footprints(), Trickles();
+      if (mood_ == kHd2dMood_Desert) Trickles();
       if (mood_ == kHd2dMood_Outcasts) DarkSmoke();
       if (mood_ == kHd2dMood_Mire) Bubbles();
       if (mood_ == kHd2dMood_Ice) Floes(), Breath();
@@ -296,10 +496,11 @@ public:
       if (mood_ == kHd2dMood_Ice) Snow();
     }
     if (animals) {
-      if (mood_ == kHd2dMood_Lake || mood_ == kHd2dMood_Falls || mood_ == kHd2dMood_Meadow || mood_ == kHd2dMood_Swamp) Frogs();
-      if (mood_ == kHd2dMood_Meadow) Fishes();
+      if (mood_ == kHd2dMood_Lake || mood_ == kHd2dMood_Falls || mood_ == kHd2dMood_Meadow || mood_ == kHd2dMood_Swamp) warm([&] { Frogs(); });
+      if (mood_ == kHd2dMood_Meadow) warm([&] { Fishes(); });
       if (mood_ == kHd2dMood_Peak) Eagles();
-      if (mood_ == kHd2dMood_Swamp || (mood_ == kHd2dMood_Mire && cleared_ >= 1)) Midges();
+      if (mood_ == kHd2dMood_Swamp) dry([&] { Midges(); });
+      if (mood_ == kHd2dMood_Mire && cleared_ >= 1) warm([&] { Midges(); });
       if (mood_ == kHd2dMood_Desert) Vultures();
       if (mood_ == kHd2dMood_Skull) Eyes();
       if (mood_ == kHd2dMood_Outcasts) Flies(), Crows();
@@ -319,12 +520,12 @@ public:
     if (mine < solid_.size())  // their colours are given as one sees them
       for (size_t k = mine; k < solid_.size(); k += 9)
         for (int c = 5; c < 8; c++) solid_[k + c] = std::pow(solid_[k + c], 2.2f);
-    if (animals && mood_ == kHd2dMood_WoodsClear) Fireflies(34);
-    if (drift && mood_ == kHd2dMood_WoodsClear) Leaves(30);
+    if (animals && mood_ == kHd2dMood_WoodsClear) dry([&] { Fireflies(34); });
+    if (drift && mood_ == kHd2dMood_WoodsClear) warm([&] { Leaves(30); });
     if (grove_ && drift) Sparks(), Leaves(fog ? 5 : 14);
     if (grove_ && animals) Fairies();
     if (grove_) Pendants(s);
-    if (animals && mood_ == kHd2dMood_GroveClear) Fireflies(10);
+    if (animals && mood_ == kHd2dMood_GroveClear) warm([&] { Fireflies(10); });
     Show(vp, rw, rh);
     glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     strength_ = grown;
@@ -333,7 +534,7 @@ public:
   // What flies off when a spell bursts or burns. kind 0: glowing splinters that fall down again, 1: embers that rise,
   // 2: splinters of ice, 3: crumbs of earth.
   // 4: light that stays where the blade was, 5: light that the blade draws in, 6: smoke, 7: cold mist, 8: splinters of
-  // magic, 9: glitter that sinks slowly, 10: dust along the ground. 4, 5, 8 and 9 have the colour given.
+  // magic, 12: like 4, but in its pure colour, for many on top of each other, 9: glitter that sinks slowly, 10: dust along the ground. 4, 5, 8 and 9 have the colour given.
   // One dot of a trail in the plane of Link's picture: up from his feet, in its pixels. ground: how high he stands.
   // plain: the smear of an ordinary blow. Without it the dot shines and glitters, as a charged one does.
   void Trail(float x, float foot_y, float ground, float up, const Vec3 &colour, float plain = 0) {
@@ -341,14 +542,14 @@ public:
     x -= 1, up -= 1;  // a dot is drawn from its corner on, 3 pixels wide at first
     // Low ones float in front of him instead of being half in the ground, seen at the same place.
     const float low = std::max(up, 9.0f);
-    sparks_.push_back({ { x, ground + low / (std::cos(g_pitch) * kStretch), foot_y + ground + (low - up) / std::sin(g_pitch) }, {}, 0, plain > 0 ? 0.11f : 0.16f + 0.16f * Noise(spark_id_++, 403), plain > 0 ? 11 : 4 });
+    sparks_.push_back({ { x, ground + low / (std::cos(g_pitch) * kStretch), foot_y + ground + (low - up) / std::sin(g_pitch) }, {}, 0, plain > 0 ? 0.11f : 0.16f + 0.16f * Noise(spark_id_++, 403), plain > 0 ? 21 : 4 });
     sparks_.back().colour = plain > 0 ? Vec3{ plain, 0, 0 } : colour;
   }
   // One dot of the wake of a blade: it stands where it is and fades. The colour says how strong it is.
   void Wake(const Terrain &terrain, float x, float y, float h, const Vec3 &colour, float life) {
     if (sparks_.size() >= 2400) return;
     const float g = terrain.GroundAt(x, y);
-    sparks_.push_back({ { x, g + h, y + g }, {}, 0, life, 12 });
+    sparks_.push_back({ { x, g + h, y + g }, {}, 0, life, 22 });
     sparks_.back().colour = colour;
   }
   void Burst(const Terrain &terrain, float x, float y, float h, int count, int kind, const Vec3 &colour = { 1, 1, 1 }, float wild = 1) {
@@ -358,7 +559,7 @@ public:
       Spark s{ { x, terrain.GroundAt(x, y) + h, y + terrain.GroundAt(x, y) }, {}, 0, 0.6f + 0.8f * Noise(own, 404), kind };
       const float out = kind == 1 ? 14 * wide : (kind == 3 ? 35 : 40) + 95 * wide;
       s.v = Vec3{ out * std::cos(a), kind == 1 ? 26 + 50 * up : 50 + 120 * up, out * std::sin(a) } * wild, s.colour = colour;
-      if (kind == 4) s.v = { 0, 0, 0 }, s.life = 0.16f + 0.16f * up;
+      if (kind == 4 || kind == 12) s.v = { 0, 0, 0 }, s.life = 0.16f + 0.16f * up;
       if (kind == 5) {
         const float far = 16 + 16 * wide;
         s.life = 0.30f + 0.18f * up;
@@ -373,6 +574,10 @@ public:
       sparks_.push_back(s);
     }
   }
+  void Rise(const Vec3 &p) {  // a spark out of a fire
+    const uint32_t own = spark_id_++;
+    if (sparks_.size() < 900) sparks_.push_back({ p, { 8 * Noise(own, 421) - 4, 13 + 12 * Noise(own, 422), 1 }, 0, 0.7f + 1.0f * Noise(own, 423), 11, p.y });
+  }
   void DrawSparks(const Terrain &terrain, const Mat4 &vp, float time, float dt, int rw, int rh, bool filters) {
     if (sparks_.empty()) return;
     terrain_ = &terrain, time_ = time, glow_ = filters ? 2.4f : 1.0f;
@@ -383,15 +588,20 @@ public:
       if (s.ground == 0) s.ground = s.p.y;
       if (s.old > s.life) continue;
       if (s.kind == 1) s.v.x += 60 * dt * std::sin(time * 5 + s.p.y * 0.2f), s.v.y *= 1 - 0.5f * dt;
+      else if (s.kind == 11) s.v.x += 26 * dt * std::sin(time * 4 + s.life * 40);
       else if (s.kind == 6 || s.kind == 7 || s.kind == 10) s.v = s.v * (1 - (s.kind == 10 ? 4.5f : 1.6f) * dt), s.v.y += (s.kind == 10 ? 2 : 10) * dt;
-      else if (s.kind != 4 && s.kind != 5 && s.kind != 9 && s.kind != 11 && s.kind != 12) s.v.y -= 210 * dt;
+      else if (s.kind != 4 && s.kind != 12 && s.kind != 5 && s.kind != 9 && s.kind != 21 && s.kind != 22) s.v.y -= 210 * dt;
       s.p = s.p + s.v * dt;
       if (s.kind != 1 && (s.kind < 4 || s.kind == 8 || s.kind == 9) && s.v.y < 0 && s.p.y < g + 1) s.p.y = g + 1, s.v = { s.v.x * 0.45f, -s.v.y * 0.35f, s.v.z * 0.45f };
       const float part = s.old / s.life, a = std::min((1 - part) * 2.5f, 1.0f);
-      const Vec3 at{ s.p.x, s.p.y * kStretch, s.p.z }, was{ s.p.x - s.v.x * 0.022f, (s.p.y - s.v.y * 0.022f) * kStretch, s.p.z - s.v.z * 0.022f };
+      const Vec3 at{ s.p.x, Up(g, s.p.y - g), s.p.z }, was{ s.p.x - s.v.x * 0.022f, Up(g, s.p.y - s.v.y * 0.022f - g), s.p.z - s.v.z * 0.022f };
       if (s.kind == 1) Ember(at, 1 - part, a);
-      else if (s.kind == 12) { const float k = 1 + (glow_ - 1) * 0.25f; Box(light_, at, 0, 0, 2, 2, { s.colour.x * k, s.colour.y * k, s.colour.z * k }, 1 - part); }
-      else if (s.kind == 11) Box(solid_, at, 0, 0, 2, 2, { 0.72f, 0.76f, 0.82f }, s.colour.x * (1 - part));
+      else if (s.kind == 11) {
+        const Tint hot = part < 0.35f ? Tint{ 1.0f, 0.70f, 0.26f } : part < 0.7f ? Tint{ 1.0f, 0.40f, 0.07f } : Tint{ 0.75f, 0.13f, 0.02f };
+        Box(light_, at, 0, 0, 1, 1, { hot.r * glow_, hot.g * glow_, hot.b * glow_ }, a);
+      }
+      else if (s.kind == 22) { const float k = 1 + (glow_ - 1) * 0.25f; Box(light_, at, 0, 0, 2, 2, { s.colour.x * k, s.colour.y * k, s.colour.z * k }, 1 - part); }
+      else if (s.kind == 21) Box(solid_, at, 0, 0, 2, 2, { 0.72f, 0.76f, 0.82f }, s.colour.x * (1 - part));
       else if (s.kind == 6) {
         const int r = 2 + (int)(5 * std::sqrt(part));
         const float grey = 0.035f + 0.05f * part;
@@ -403,12 +613,12 @@ public:
         Box(light_, at, 0, 0, on > 0.8f ? 2 : 1, on > 0.8f ? 2 : 1, { s.colour.x * glow_, s.colour.y * glow_, s.colour.z * glow_ }, a * on);
       } else if (s.kind == 7) {
         Disc(light_, at, part < 0.4f ? 2 : 3, { 0.20f, 0.42f, 0.70f }, 0.40f * a), Box(light_, at, 0, 0, 1, 1, { 0.7f * glow_, 0.9f * glow_, 1.0f * glow_ }, a * (0.4f + 0.6f * std::sin(time * 30 + s.p.x)));
-      } else if (s.kind == 4 || s.kind == 5 || s.kind == 8) {
-        const float white = s.kind == 5 ? part : 1 - part;
+      } else if (s.kind == 4 || s.kind == 12 || s.kind == 5 || s.kind == 8) {
+        const float white = s.kind == 12 ? 0 : s.kind == 5 ? part : 1 - part;
         const Tint c{ (s.colour.x + (1 - s.colour.x) * 0.4f * white) * glow_, (s.colour.y + (1 - s.colour.y) * 0.4f * white) * glow_, (s.colour.z + (1 - s.colour.z) * 0.4f * white) * glow_ };
-        const int size = s.kind == 4 ? (part < 0.35f ? 3 : part < 0.7f ? 2 : 1) : part < 0.5f ? 2 : 1;
+        const int size = s.kind == 4 || s.kind == 12 ? (part < 0.35f ? 3 : part < 0.7f ? 2 : 1) : part < 0.5f ? 2 : 1;
         Box(light_, at, 0, 0, size, size, c, s.kind == 5 ? std::min(part * 3, 1.0f) : a);
-        if (s.kind != 4) Box(light_, was, 0, 0, 1, 1, c, 0.6f * a);
+        if (s.kind != 4 && s.kind != 12) Box(light_, was, 0, 0, 1, 1, c, 0.6f * a);
       } else if (s.kind == 3) Box(solid_, at, 0, 0, 2, 2, { 0.09f, 0.055f, 0.03f }, a);
       else {
         const Tint hot = s.kind == 2 ? Tint{ 0.65f, 0.88f, 1.0f } : part < 0.3f ? Tint{ 1.0f, 0.88f, 0.50f } : part < 0.65f ? Tint{ 1.0f, 0.50f, 0.10f } : Tint{ 0.85f, 0.16f, 0.03f };
@@ -476,13 +686,13 @@ private:
     for (int k : { 0, 1, 2, 0, 2, 3 }) Push(out, p, (float)(k == 1 || k == 2 ? x1 : x0), (float)(k > 1 ? y1 : y0), c);
   }
   // A round one, made of rows of pixels.
-  static void Disc(Floats &out, const Vec3 &p, int r, const Tint &t, float alpha) {
+  static void Disc(Floats &out, const Vec3 &p, int r, const Tint &t, float alpha, int x = 0, int y0 = 0) {
     auto half = [&](int y) { return (int)std::lround(std::sqrt(r * r - (y + 0.5f) * (y + 0.5f))); };
     for (int y = 0, e; y < r; y = e) {
       const int w = half(y);
       for (e = y + 1; e < r && half(e) == w;) e++;
-      if (y == 0) Box(out, p, -w, -e, w, e, t, alpha);
-      else Box(out, p, -w, y, w, e, t, alpha), Box(out, p, -w, -e, w, -y, t, alpha);
+      if (y == 0) Box(out, p, x - w, y0 - e, x + w, y0 + e, t, alpha);
+      else Box(out, p, x - w, y0 + y, x + w, y0 + e, t, alpha), Box(out, p, x - w, y0 - e, x + w, y0 - y, t, alpha);
     }
   }
   // A shine that gets weaker towards its rim.
@@ -563,7 +773,7 @@ private:
   }
   Vec3 Spot(float x, float y, float h) const {
     const float g = terrain_->GroundAt(x, y);
-    return { x, (g + h) * kStretch, y + g };
+    return { x, Up(g, h), y + g };
   }
   float Edge(float x, float y) const { return std::min(std::min(x - rect_[0], rect_[2] - x), std::min(y - rect_[1], rect_[3] - y)); }
   // Fades at the edge of the area and a little close to Link.
@@ -575,13 +785,14 @@ private:
   void Beam(float x, float y, float half, float light, float ground = -1) {
     if (!Hd2d_Shows(kHd2dFx_Beams)) return;
     if (Edge(x, y) < 0) return;
+    light *= 1 - std::min(clouds_ * 1.2f, 1.0f);  // no sun behind the clouds
     const float g = ground < 0 ? terrain_->GroundAt(x, y) : ground, high = 150, deep = 0.9f * half;
     bool even = true;  // the spot of light needs flat ground
     for (int k = 0; k < 8 && ground < 0; k++)
       even = even && std::fabs(terrain_->GroundAt(x + half * std::cos(k * 0.7854f), y + deep * std::sin(k * 0.7854f)) - g) < 1;
     const float c[4] = { 1.0f * light, 0.80f * light, 0.38f * light, half / 100 }, soft[4] = { c[0], c[1], c[2], -c[3] };
     // It stands on the front of the spot, so what is inside of it is lit as well.
-    const Vec3 low{ x, (g + 0.5f) * kStretch, y + g + deep }, up{ x - 78, (g + high) * kStretch, y + g + deep - 8 };
+    const Vec3 low{ x, Up(g, 0.5f), y + g + deep }, up{ x - 78, Up(g, high), y + g + deep - 8 };
     const float wide = half * 1.4f;
     for (int k : { 0, 1, 2, 0, 2, 3 }) {
       const float side = k == 1 || k == 2 ? wide : -wide;
@@ -589,7 +800,7 @@ private:
       p.x += side;
       Push(faces_, p, p.x - x, k > 1 ? high : 0, even ? c : soft);
       const float z = k > 1 ? -deep : deep;
-      if (even) Push(spots_, { x + (side > 0 ? half : -half), (g + 0.4f) * kStretch, y + g + z }, side > 0 ? half : -half, z, c);
+      if (even) Push(spots_, { x + (side > 0 ? half : -half), Up(g, 0.4f), y + g + z }, side > 0 ? half : -half, z, c);
     }
   }
 
@@ -638,8 +849,33 @@ private:
     }
   }
 
+  float Dry() const { return 1 - std::min(std::max(rain_ * 4, (wind_ - 0.25f) * 2.5f), 1.0f); }  // what flies does not do so in the rain or a storm
+  // Leaves in a storm: low over the ground, in long waves, they turn quickly.
+  void Gale(int count, bool gloom = false) {
+    const Tint withered[4] = { { 0.48f, 0.21f, 0.06f }, { 0.64f, 0.47f, 0.14f }, { 0.42f, 0.13f, 0.36f }, { 0.07f, 0.04f, 0.05f } };  // of the dark world
+    const Tint fallen[4] = { { 0.86f, 0.30f, 0.02f }, { 0.95f, 0.66f, 0.08f }, { 0.60f, 0.06f, 0.02f }, { 0.20f, 0.08f, 0.02f } };
+    for (int i = 0; i < count; i++) {
+      const float life = 2.6f + 1.8f * Noise(i, 881), t = time_ / life + Noise(i, 882);
+      const uint32_t turn = (uint32_t)std::floor(t);
+      const float part = t - turn, old = part * life, own = 6.28f * Noise(i, turn + 883);
+      float x, y;
+      Place(i + 9000, turn, &x, &y);
+      x += (70 + 45 * Noise(i, turn + 884)) * (old - life / 2), y += 9 * std::sin(old * 1.6f + own) + 10 * (old - life / 2);
+      if (!gloom && Sands(x, y)) continue;
+      const Vec3 p = Spot(x, y, 5 + 34 * Noise(i, turn + 885) + 9 * std::sin(old * 2.3f + own * 2));
+      const float a = Clear(x, y, p) * std::min(std::min(part, 1 - part) * 6, 1.0f);
+      const Tint c = (gloom ? withered : fallen)[(int)(Noise(i, turn + 886) * 4) & 3];
+      if (!terrain_->WaterAt(x, y)) Box(solid_, Spot(x, y, 0.6f), -1, 0, 1, 1, { 0, 0, 0 }, a * 0.28f);  // its shadow on the ground
+      const int pose = (int)(old * 9 + own) & 3;
+      if (pose == 0) Box(solid_, p, -2, 0, 2, 1, c, a), Box(solid_, p, -1, 1, 1, 2, c, a);
+      else if (pose == 1) Box(solid_, p, -1, 0, 0, 2, c, a), Box(solid_, p, 0, 1, 1, 3, c, a);
+      else if (pose == 2) Box(solid_, p, -1, 0, 1, 2, c, a), Box(solid_, p, 1, 1, 2, 2, c, a);
+      else Box(solid_, p, 0, 0, 1, 2, c, a), Box(solid_, p, -1, 1, 0, 3, c, a);
+    }
+  }
   void Leaves(int count) {
     const Tint tints[4] = { { 0.10f, 0.36f, 0.07f }, { 0.24f, 0.50f, 0.09f }, { 0.55f, 0.40f, 0.06f }, { 0.50f, 0.20f, 0.05f } };
+    const Tint fallen[4] = { { 0.72f, 0.34f, 0.03f }, { 0.66f, 0.47f, 0.05f }, { 0.55f, 0.13f, 0.03f }, { 0.36f, 0.18f, 0.05f } };
     for (int i = 0; i < count; i++) {
       const float kFall = 7.5f, kRest = 3, period = kFall + kRest + 3 * Noise(i, 31), t = time_ / period + Noise(i, 32);
       const uint32_t turn = (uint32_t)std::floor(t);
@@ -651,8 +887,10 @@ private:
       x += 11 * std::sin(left * 1.7f + own) - 9 * left;
       const Vec3 p = Spot(x, y, 0.7f + 105 * (1 - fall) + (fall < 1 ? 2.5f * std::sin(left * 3.4f + own * 2) * std::min(left, 1.0f) : 0));
       const float a = Clear(x, y, p) * std::min(now, 1.0f) * std::min(kFall + kRest - now, 1.0f);
-      Tint c = tints[(int)(Noise(i, turn + 34) * 4)];
-      if (mood_ == kHd2dMood_Village && i % 5 < 3) c = { 0.86f, 0.42f, 0.55f };  // from the pink trees
+      if (Sands(x, y) && !mood_) continue;
+      Tint c = (autumn_ > 0.5f ? fallen : tints)[(int)(Noise(i, turn + 34) * 4)];
+      if (petals_) c = i % 3 ? Tint{ 0.92f, 0.56f, 0.68f } : Tint{ 0.95f, 0.90f, 0.92f };
+      if (mood_ == kHd2dMood_Village && i % 5 < 3 && autumn_ < 0.5f) c = { 0.86f, 0.42f, 0.55f };  // from the pink trees
       const int pose = fall < 1 ? (int)(left * 4 + own) & 3 : 0;
       if (pose == 2) c.r *= 1.5f, c.g *= 1.5f, c.b *= 1.5f;  // its light side
       if (pose == 0) Box(solid_, p, -2, 0, 2, 1, c, a), Box(solid_, p, -1, 1, 1, 2, c, a);
@@ -666,7 +904,7 @@ private:
   void Layer(float h, const Tint &t, float own) {
     const float c[4] = { t.r, t.g, t.b, own }, x0 = at_.x - 420, x1 = at_.x + 420, z0 = at_.z - 420, z1 = at_.z + 300;
     const float p[4][2] = { { x0, z0 }, { x0, z1 }, { x1, z1 }, { x1, z0 } };
-    for (int i : { 0, 1, 2, 0, 2, 3 }) Push(faces_, { p[i][0], h * kStretch, p[i][1] }, p[i][0], p[i][1] - h, c);
+    for (int i : { 0, 1, 2, 0, 2, 3 }) Push(faces_, { p[i][0], Up(h, 0), p[i][1] }, p[i][0], p[i][1] - h, c);
   }
 
   // The windows and the door of the sanctuary shine, and it falls on the steps in front of them.
@@ -681,13 +919,13 @@ private:
       }
     };
     pool(x, foot + 20, 44, 0.75f * calm), pool(x, foot + 12, 24, 0.6f * calm), pool(x - 43, foot + 14, 18, 0.4f * calm), pool(x + 43, foot + 14, 18, 0.4f * calm);
-    auto face = [&](float px, float drawn) { return Vec3{ px, (g + foot - drawn) * kStretch, foot + g + 1 }; };
+    auto face = [&](float px, float drawn) { return Vec3{ px, Up(g, foot - drawn), foot + g + 1 }; };
     for (int side = -1; side < 2; side += 2) {
       const Vec3 p = face(x + 43 * side, 1024 + 73);
-      Shine(light_, p, 20, warm, 0.42f * strength_ * calm), Disc(light_, p, 6, core, 0.30f * strength_ * calm);
+      Shine(light_, p, 20, warm, 0.42f * strength_ * calm), Shine(light_, p, 12, core, 0.44f * strength_ * calm);
     }
     const Vec3 door = face(x, 1024 + 74);
-    Shine(light_, door, 30, warm, 0.45f * strength_ * calm), Box(light_, door, -13, -8, 13, 6, core, 0.22f * strength_ * calm);
+    Shine(light_, door, 30, warm, 0.45f * strength_ * calm), Shine(light_, door, 16, core, 0.30f * strength_ * calm);
     Shine(light_, face(x, 1024 + 54), 16, warm, 0.30f * strength_ * calm);
     for (int i = 0; i < 16; i++) {  // and golden dust in it
       const float period = 5 + 4 * Noise(i, 141), t = time_ / period + Noise(i, 142);
@@ -776,7 +1014,7 @@ private:
   void Clouds() {
     const float kStep = 16, dark = mood_ == kHd2dMood_DarkPeak;
     const int x0 = (int)std::floor((at_.x - 330) / kStep), x1 = (int)std::ceil((at_.x + 330) / kStep), kRows = 44;
-    const int y0 = (int)std::floor((at_.z - at_.y / kStretch - 420) / kStep);
+    const int y0 = (int)std::floor((at_.z - at_.y / g_stretch - 420) / kStep);
     struct Point { float h, edge; int kind; };
     std::vector<Point> grid((x1 - x0 + 1) * (kRows + 1));
     for (int y = 0; y <= kRows; y++)
@@ -856,7 +1094,7 @@ private:
         return 0;
       };
       const float g = terrain_->GroundAt(x, y), a = strength_ * std::min(Edge(x, y) / 24, 1.0f);
-      const Vec3 p{ x, (g + 64 + 5 * std::sin(time_ * 0.6f + i)) * kStretch, y + g }, low = Nearer(Spot(x, y, 0.8f), 18);
+      const Vec3 p{ x, Up(g, 64 + 5 * std::sin(time_ * 0.6f + i)), y + g }, low = Nearer(Spot(x, y, 0.8f), 18);
       const bool ground = !terrain_->DepthAt(x, y);
       for (int py = -12; py < 13; py++)
         for (int px = -16; px < 17; px++) {
@@ -929,7 +1167,7 @@ private:
       Place(i + 2300, turn, &x, &y);
       if (!terrain_->DepthAt(x, y) && i % 5) continue;
       const float g = terrain_->GroundAt(x, y), a = strength_ * std::min(std::max(Edge(x, y) / 24, 0.0f), 1.0f) * std::min(part * 8, 1.0f) * std::min((1 - part) * 3, 1.0f) * (0.7f + 0.3f * std::sin(time_ * 11 + own));
-      Ember({ x + 11 * std::sin(old * 1.1f + own) + 6 * old, (g + 3 + 19 * old) * kStretch, y + g + 4 * std::sin(old * 0.9f + own) }, 1 - part, a);
+      Ember({ x + 11 * std::sin(old * 1.1f + own) + 6 * old, Up(g, 3 + 19 * old), y + g + 4 * std::sin(old * 0.9f + own) }, 1 - part, a);
     }
   }
 
@@ -946,7 +1184,7 @@ private:
         bool found = false;
         for (int k = 0; k < 8 && !found; k++) {
           x = 1560 + 2500 * Noise(n + 2600, k * 2), y = 40 + 960 * Noise(n + 2600, k * 2 + 1);
-          if (std::fabs(x - at_.x) > 330 || std::fabs(y + at_.y / kStretch - at_.z) > 330) { found = true; continue; }  // out of sight anyway
+          if (std::fabs(x - at_.x) > 330 || std::fabs(y + at_.y / g_stretch - at_.z) > 330) { found = true; continue; }  // out of sight anyway
           float top;
           const float g = terrain_->GroundAt(x, y);
           found = !terrain_->DepthAt(x, y) && g > -100;
@@ -957,7 +1195,7 @@ private:
         }
         if (!found) continue;
       }
-      if (Edge(x, y) < 0 || std::fabs(x - at_.x) > 330 || std::fabs(y + at_.y / kStretch - at_.z) > 330) continue;
+      if (Edge(x, y) < 0 || std::fabs(x - at_.x) > 330 || std::fabs(y + at_.y / g_stretch - at_.z) > 330) continue;
       const float beat = 0.75f + 0.25f * std::sin(time_ * 1.7f + n * 2.1f), a = strength_ * beat;
       const Vec3 g = Spot(x, y, 0.7f);
       Shine(light_, Nearer(g, 20), stump ? 15 : 11, { 0.85f, 0.22f, 0.03f }, 0.42f * a);
@@ -987,7 +1225,7 @@ private:
   // A violet spell lies over the tower: its light on the ground and sparks that go around it.
   void DarkTower() {
     const float cx = 2304, cy = 120;
-    if (std::fabs(cx - at_.x) > 520 || cy + 420 < at_.z - at_.y / kStretch - 200) return;
+    if (std::fabs(cx - at_.x) > 520 || cy + 420 < at_.z - at_.y / g_stretch - 200) return;
     const float base = terrain_->GroundAt(cx, 215), calm = 0.8f + 0.2f * std::sin(time_ * 1.1f);
     const Tint ring{ 0.50f, 0.10f, 0.90f }, core{ 0.90f * glow_, 0.62f * glow_, 1.0f * glow_ };
     for (int i = 0; i < 64; i++) {
@@ -1017,7 +1255,7 @@ private:
         const float kLife = 0.9f, t = time_ / kLife + Noise(i, 311);
         const uint32_t turn = (uint32_t)std::floor(t);
         const float part = t - turn, up = 52 * Noise(i, turn + 313);
-        const Vec3 p{ cx + 74 * (Noise(i, turn + 312) - 0.5f) * (1 + 0.5f * part), (g + (i & 1 ? up * (1 - part * part) : up + 10 * part)) * kStretch, foot + g + 6 + 10 * part };
+        const Vec3 p{ cx + 74 * (Noise(i, turn + 312) - 0.5f) * (1 + 0.5f * part), Up(g, (i & 1 ? up * (1 - part * part) : up + 10 * part)), foot + g + 6 + 10 * part };
         const int r = i & 1 ? 1 + i % 3 : 5 + (int)(9 * part);
         const float light = i & 1 ? 0.10f + 0.10f * Noise(i, 314) : 0.30f + 0.12f * Noise(i, 314), a = strength_ * much * (i & 1 ? 1.0f : 0.85f * (1 - part));
         if (i & 1) Box(solid_, p, -r, -r, r, r, { light * glow_, light * 0.85f * glow_, light * 0.55f * glow_ }, a);
@@ -1029,7 +1267,7 @@ private:
     }
     for (int side = -1; side < 2 && opened < 0.5f; side += 2) {  // the eyes
       const float drawn = 331;
-      const Vec3 p{ cx + side * 16.0f, (g + foot - drawn) * kStretch, foot + g + 3 };
+      const Vec3 p{ cx + side * 16.0f, Up(g, foot - drawn), foot + g + 3 };
       Shine(light_, p, 13, { 0.95f, 0.16f, 0.02f }, 0.75f * strength_ * beat);
       Box(light_, p, -2, -1, 2, 1, { 1.0f * glow_, 0.55f * glow_, 0.12f * glow_ }, strength_ * beat);
     }
@@ -1053,7 +1291,7 @@ private:
     const uint32_t turn = (uint32_t)std::floor(time_ / 11);
     for (int n = 0; n < 6; n++) {
       float x = at_.x + 460 * (Noise(turn, 311 + n) - 0.5f);
-      const float y = at_.z - at_.y / kStretch - 40 - 210 * Noise(turn, 331 + n);
+      const float y = at_.z - at_.y / g_stretch - 40 - 210 * Noise(turn, 331 + n);
       if (y > 512 || Edge(x, y) < 0 || terrain_->DepthAt(x, y) != 1 || terrain_->DepthEdge(x, y) < 0.8f) continue;
       const Vec3 g = Spot(x, y, 6);
       int u = 0, v = 62;
@@ -1264,7 +1502,7 @@ private:
       const float part = !leaps ? 0 : f.state == 1 ? std::min(now / kJump, 1.0f) : 1 - std::min(now / kJump, 1.0f);
       const float x = f.x + (f.wx - f.x) * part, y = f.y + (f.wy - f.y) * part;
       const float g = terrain_->GroundAt(f.x, f.y) * (1 - part) + terrain_->GroundAt(f.wx, f.wy) * part;
-      const Vec3 p{ x, (g + 3 + 15 * std::sin(part * 3.1416f)) * kStretch, y + g };
+      const Vec3 p{ x, Up(g, 3 + 15 * std::sin(part * 3.1416f)), y + g };
       const Vec3 q = Nearer(p, 3);
       if (!leaps) Box(solid_, Nearer(Spot(f.x, f.y, 0.5f), 1.5f), -5, -1, 6, 1, { 0.02f, 0.05f, 0.02f }, 0.35f * a);
       const bool croaks = !leaps && std::fmod(time_ * 0.31f + i * 0.37f, 1.0f) < 0.22f && (int)(time_ * 7) % 2;
@@ -1302,24 +1540,6 @@ private:
     return Edge(x, y) > 8 && !terrain_->TopAt(x, y, &top) && std::fabs(terrain_->GroundAt(x, y) - g) < 2;
   }
 
-  void Footprints() {
-    const float dx = link_.x - step_x_, dy = link_y_ - step_y_, d = std::sqrt(dx * dx + dy * dy);
-    if (d > 40) step_x_ = link_.x, step_y_ = link_y_;
-    else if (d > 7.5f) {
-      left_foot_ = !left_foot_;
-      const float side = left_foot_ ? 2.6f : -2.6f, x = link_.x - dy / d * side, y = link_y_ - 2 + dx / d * side * 0.7f;
-      if (terrain_->SandAt(x, y)) steps_.push_back({ x, y, time_ });
-      step_x_ = link_.x, step_y_ = link_y_;
-    }
-    const float kStay = 11;
-    steps_.erase(std::remove_if(steps_.begin(), steps_.end(), [&](const Step &f) { return time_ - f.at > kStay || time_ < f.at; }), steps_.end());
-    for (const Step &f : steps_) {
-      const float a = strength_ * std::min((1 - (time_ - f.at) / kStay) * 1.6f, 1.0f);
-      const Vec3 p = Spot(f.x, f.y, 0.9f);
-      Box(solid_, p, -1, 0, 2, 2, { 0.36f, 0.30f, 0.13f }, 0.62f * a), Box(solid_, p, -1, -1, 2, 0, { 0.80f, 0.74f, 0.44f }, 0.55f * a);
-    }
-  }
-
   void SandWind() {
     const Tint pale{ 0.90f, 0.81f, 0.52f }, sand{ 0.74f, 0.64f, 0.36f };
     for (int i = 0; i < 44; i++) {  // veils that fly low
@@ -1331,7 +1551,7 @@ private:
       Place(i + 2600, turn, &x, &y);
       x += 190 * (part - 0.5f);
       const float g = terrain_->GroundAt(x, y), own = 6.28f * Noise(i, turn + 433), high = 1.5f + 9 * Noise(i, turn + 434), a = strength_ * std::min(std::max(Edge(x, y) / 24, 0.0f), 1.0f) * std::min(strong, 1.0f) * std::sin(part * 3.1416f) * 0.55f;
-      for (int k = 0; k < 8; k++) Box(solid_, { x - 6 * k, (g + high + 1.8f * std::sin((x - 6 * k) * 0.05f + own)) * kStretch, y + g }, -6, 0, 0, 1 + (k < 3 && i % 3 == 0), pale, a * (1 - k / 8.0f));
+      for (int k = 0; k < 8; k++) Box(solid_, { x - 6 * k, Up(g, high + 1.8f * std::sin((x - 6 * k) * 0.05f + own)), y + g }, -6, 0, 0, 1 + (k < 3 && i % 3 == 0), pale, a * (1 - k / 8.0f));
     }
     for (int i = 0; i < 90; i++) {  // and single grains
       const float kLife = 1.5f, t = time_ / kLife + Noise(i, 441);
@@ -1391,13 +1611,13 @@ private:
     const float sx = devil_x_, sy = devil_y_, g = terrain_->GroundAt(sx, sy);
     const float way = turn & 1 ? 1.0f : -1.0f, x = sx + way * 10 * old + 6 * std::sin(now * 1.3f), y = sy + 9 * std::sin(now * 0.9f);
     const float a = strength_ * std::min(std::min(now, kLife - now) * 0.8f, 1.0f);
-    for (int k = 0; k < 9; k++) Disc(solid_, { x + 8 * std::sin(now * 5 + k * 2.1f), (g + 1 + 2.0f * (k % 3)) * kStretch, y + g + 5 * std::cos(now * 5 + k * 2.1f) }, 4 + k % 3, { 0.78f, 0.68f, 0.40f }, 0.22f * a);
+    for (int k = 0; k < 9; k++) Disc(solid_, { x + 8 * std::sin(now * 5 + k * 2.1f), Up(g, 1 + 2.0f * (k % 3)), y + g + 5 * std::cos(now * 5 + k * 2.1f) }, 4 + k % 3, { 0.78f, 0.68f, 0.40f }, 0.22f * a);
     for (int k = 0; k < 260; k++) {
       const float rise = std::fmod(now * (0.35f + 0.25f * Noise(k, 463)) + Noise(k, 464), 1.0f), h = 56 * rise, r = (2 + 11 * rise * rise + 2.5f * rise) * (0.8f + 0.4f * Noise(k, 465));
       const float angle = now * (9.5f - 4 * rise) + 6.28f * Noise(k, 466), lean = 4 * rise * std::sin(now * 2.1f + rise * 3);
       const float back = std::sin(angle);
       const Tint c = back < 0 ? Tint{ 0.66f, 0.56f, 0.31f } : Tint{ 0.90f, 0.81f, 0.52f };
-      Box(solid_, { x + lean + r * std::cos(angle), (g + 1 + h) * kStretch, y + g + 0.6f * r * back }, -1, 0, 2 + k % 2, 1 + (k % 3 == 0), c, a * std::min((1 - rise) * 3, 1.0f) * 0.92f);
+      Box(solid_, { x + lean + r * std::cos(angle), Up(g, 1 + h), y + g + 0.6f * r * back }, -1, 0, 2 + k % 2, 1 + (k % 3 == 0), c, a * std::min((1 - rise) * 3, 1.0f) * 0.92f);
     }
   }
 
@@ -1419,7 +1639,7 @@ private:
     const float x = weed_x_ + 46 * (now - kLife / 2), y = weed_y_ + 3 * std::sin(now * 1.1f), g = terrain_->GroundAt(x, y), a = strength_ * std::min(std::max(Edge(x, y) / 16, 0.0f), 1.0f) * std::min(std::min(now, kLife - now) * 2, 1.0f);
     const float hop = 9 * std::fabs(std::sin(now * 3.1f)) * (0.5f + 0.5f * std::sin(now * 0.9f)), spin = now * 6.5f;
     Box(solid_, Spot(x, y, 0.6f), -6, -1, 6, 1, { 0.12f, 0.09f, 0.03f }, 0.4f * a);
-    const Vec3 p{ x, (g + 7 + hop) * kStretch, y + g + 1 };
+    const Vec3 p{ x, Up(g, 7 + hop), y + g + 1 };
     for (int py = -7; py < 7; py++)
       for (int px = -7; px < 7; px++) {
         const float u = px + 0.5f, v = py + 0.5f, r = std::sqrt(u * u + v * v), w = std::atan2(v, u) + spin;
@@ -1633,7 +1853,7 @@ if (Edge(px, py) < 10 || terrain_->TopAt(px, py, &top) || terrain_->TopAt(px, py
         const float x = 512 + (back ? -1 : 1) * (1000 * (part - 0.5f) - 21 * k), y = 1700 + 640 * Noise(i, turn + 662) + 13 * (k % 2) + 5 * k, a = strength_ * std::min(std::max(Edge(x, y) / 24, 0.0f), 1.0f);
         const float g = terrain_->GroundAt(x, y);
         Box(solid_, Spot(x, y, 0.6f), -4, 0, 4, 1, { 0.04f, 0.03f, 0.02f }, 0.28f * a);
-        draw({ x, (g + 88 + 4 * std::sin(time_ * 1.6f + k * 2)) * kStretch, y + g }, true, back, std::sin(time_ * 1.3f + k) > 0.6f ? 1 : (int)(time_ * 8 + k * 0.7f) & 1, a);
+        draw({ x, Up(g, 88 + 4 * std::sin(time_ * 1.6f + k * 2)), y + g }, true, back, std::sin(time_ * 1.3f + k) > 0.6f ? 1 : (int)(time_ * 8 + k * 0.7f) & 1, a);
       }
     }
   }
@@ -1666,7 +1886,7 @@ if (Edge(px, py) < 10 || terrain_->TopAt(px, py, &top) || terrain_->TopAt(px, py
     float x = 0, y = 0;
     bool found = false;
     for (int k = 0; k < 30 && !found; k++) {
-      x = at_.x + 300 * (Noise(bolts_, 681 + k * 2) - 0.5f), y = at_.z - at_.y / kStretch - 130 + 210 * Noise(bolts_, 682 + k * 2);
+      x = at_.x + 300 * (Noise(bolts_, 681 + k * 2) - 0.5f), y = at_.z - at_.y / g_stretch - 130 + 210 * Noise(bolts_, 682 + k * 2);
       const float dx = x - link_.x, dy = y - link_y_;
       found = dx * dx + dy * dy > 80 * 80 && Edge(x, y) > 12 && terrain_->WaterAt(x, y);
     }
@@ -1819,7 +2039,7 @@ if (Edge(px, py) < 10 || terrain_->TopAt(px, py, &top) || terrain_->TopAt(px, py
         const float x = 1264 + (back ? -1 : 1) * (620 * (part - 0.5f) - 17 * k), y = 2700 + 230 * Noise(i, turn + 194) + 11 * k + 26 * std::sin(part * 4 + i);
         const float a = strength_ * std::min(std::max(Edge(x, y) / 24, 0.0f), 1.0f);
         const float g = terrain_->GroundAt(x, y);
-        const Vec3 p{ x, (g + 78 + 4 * std::sin(time_ * 2 + k * 2 + i)) * kStretch, y + g };
+        const Vec3 p{ x, Up(g, 78 + 4 * std::sin(time_ * 2 + k * 2 + i)), y + g };
         Box(solid_, Spot(x, y, 0.6f), -3, 0, 3, 1, { 0.02f, 0.08f, 0.03f }, 0.25f * a);
         const bool glides = std::sin(time_ * 1.6f + k + i * 2) > 0.6f;
         draw(p, i + k * (i & 2), true, back, glides ? 1 : (int)(time_ * 11 + k * 0.7f) & 1, a);
@@ -1838,7 +2058,7 @@ if (Edge(px, py) < 10 || terrain_->TopAt(px, py, &top) || terrain_->TopAt(px, py
       const uint32_t turn = (uint32_t)std::floor(t);
       const float part = t - turn, angle = 6.28f * Noise(i, turn + 201) + 2.2f * part, r = 5 + 38 * part;
       const float g = terrain_->GroundAt(cx, cy + 12), y = cy + 0.6f * r * std::sin(angle);
-      const Vec3 p{ cx + r * std::cos(angle), (g + 14 + 58 * part + 2.5f * std::sin(time_ * 2.6f + i * 2)) * kStretch, y + g };
+      const Vec3 p{ cx + r * std::cos(angle), Up(g, 14 + 58 * part + 2.5f * std::sin(time_ * 2.6f + i * 2)), y + g };
       const float a = strength_ * std::min(part * 7, 1.0f) * std::min((1 - part) * 2.5f, 1.0f);
       const Tint c = kTints[(turn + i) & 3];
       Shine(light_, p, 9, c, 0.28f * a);
@@ -1991,16 +2211,13 @@ if (Edge(px, py) < 10 || terrain_->TopAt(px, py, &top) || terrain_->TopAt(px, py
   GLuint vao_ = 0, vbo_ = 0;
   const Terrain *terrain_ = nullptr;
   int mood_ = 0;
+  float leave_ = 1;  // how much is left of the old mood on the way to the next area
   bool grove_ = false;
   float cleared_ = 1;
   float strength_ = 0, full_ = 1, time_ = 0, glow_ = 1, rect_[4] = {};
   float home_[4] = {};  // the area he is in, rect_ is what is shown of the map
   float link_y_ = 0;  // his place on the map
   struct Fall { float x, y, at; };
-  struct Step { float x, y, at; };
-  std::vector<Step> steps_;  // Link's footprints
-  float step_x_ = 0, step_y_ = 0;
-  bool left_foot_ = false;
   uint32_t devil_turn_ = 0xffffffff, weed_turn_ = 0xffffffff;
   float devil_x_ = -9999, devil_y_ = 0, weed_x_ = -9999, weed_y_ = 0;
   struct Frog { float x, y, wx, wy, at; int state; };  // where it sits, where it jumps to, since when; 0 sits, 1 jumps in, 2 is gone, 3 comes back, -1 none

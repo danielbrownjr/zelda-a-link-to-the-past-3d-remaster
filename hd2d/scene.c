@@ -2,6 +2,7 @@
 #include <string.h>
 #include "src/types.h"
 #include "src/variables.h"
+#include "src/features.h"
 #include "src/zelda_rtl.h"
 #include "src/overworld.h"
 #include "src/dungeon.h"
@@ -33,7 +34,7 @@ typedef struct Owner { uint8 kind, index; } Owner;
 static Owner g_owner[128];
 static OamEnt g_oam_before[128];
 static bool g_in_story;  // the capture of the story before the title is under way
-static uint8 attract_sequence_kept;
+static uint8 attract_sequence_kept, attract_state_kept;
 static int g_depth, g_cur_kind, g_cur_index;
 
 void Hd2d_BeginFrame(void) {
@@ -122,14 +123,14 @@ static bool OnMountain(int s) {
 // The game's own routines make them; whatever they change is put back at once.
 static Hd2dLook g_looks[kHd2dMaxLooks];
 
-static int LookOf(int s) {
+static int LookOf(int s, bool always) {
   static struct { bool used; uint8 tiles, colours, dark, mountain; } made[kHd2dMaxLooks];
   static uint8 ram[0x20000];
   static uint16 vram[0x8000];
   int cur = overworld_screen_index;
   s = HeadOf(s);
   uint8 tiles = kOverworldAuxTileThemeIndexes[s], colours = kOverworldBgPalettes[s];
-  if (OnMountain(s) == OnMountain(cur) && tiles == kOverworldAuxTileThemeIndexes[cur] && colours == kOverworldBgPalettes[cur])
+  if (!always && OnMountain(s) == OnMountain(cur) && tiles == kOverworldAuxTileThemeIndexes[cur] && colours == kOverworldBgPalettes[cur])
     return 0;
   int k = 0;
   for (; k < kHd2dMaxLooks && made[k].used; k++) {
@@ -196,7 +197,8 @@ static int SkyRow(int x, int v, bool *flip) {
   return k < deep ? k : 2 * deep - 1 - k;
 }
 
-// Which of the special areas with a 3D view this is: 1 the clearing of the Master Sword, 2 the waterfall of the Zora.
+// Which of the special areas with a 3D view this is: 1 the clearing of the Master Sword, 2 the waterfall of the Zora,
+// 3 the camp under the bridge.
 static int SpecialArea(void) {
   static int in;
   // On the way out (step 36) the game forgets the room before the picture has faded.
@@ -204,6 +206,7 @@ static int SpecialArea(void) {
     in = 0;
     if (!player_is_indoors && BYTE(overworld_screen_index) == 0x80 && dungeon_room_index == 0x180) in = 1;
     if (!player_is_indoors && BYTE(overworld_screen_index) == 0x81 && dungeon_room_index == 0x182) in = 2;
+    if (!player_is_indoors && BYTE(overworld_screen_index) == 0x80 && dungeon_room_index == 0x181) in = 3;
   }
   return in;
 }
@@ -223,7 +226,7 @@ static void CaptureMap(Hd2dScene *s) {
   const uint16 *map8 = GetMap16toMap8Table();
   const uint8 *attrs = GetMap8toTileAttr();
   // The shape of the clearing is made from its drawing, so it has to wait for its tiles.
-  const bool grove = InGrove(), falls = SpecialArea() == 2;
+  const bool grove = InGrove(), falls = SpecialArea() == 2, camp = SpecialArea() == 3;
   static uint32_t seen;
   uint32_t sum = grove ? 1 : falls ? 2 : 0;
   if (grove || falls) {  // only the tiles it is drawn with: others move all the time, and it must not be built again for them
@@ -266,13 +269,24 @@ static void CaptureMap(Hd2dScene *s) {
       bool flip = false, repeated = false, upside_down = false;
       int looks_like = 0;
       int wx = ax / 16 + x, wy = ay / 16 + y;
-      if (x >= 0 && y >= 0 && x < n16 && y < n16) {
+      if (camp && (x < 16 || x >= 32 || y < 0 || y >= 16)) {
+        // Under the bridge there is only this one screen. The water goes on to the sides as in a mirror, the rock
+        // and the piers of the bridge go on above it.
+        const int k = (x - 16) & 31, my = y < 0 ? y & 1 : y;
+        // North of the screen there is bare rock: the piers of the bridge are not repeated up there, nor beside it.
+        const int cx = 16 + (k < 16 ? k : 31 - k);
+        const bool pier = y < 4 && ((cx >= 19 && cx < 21) || (cx >= 27 && cx < 29));
+        const int mx = y < 0 || (pier && (x < 16 || x >= 32)) ? 24 : cx;
+        flip = k >= 16;
+        // South of it goes on the ground on top of the cliff.
+        t16 = y >= 16 ? dung_bg2[14 * 64 + 23] : dung_bg2[my * 64 + mx];
+      } else if (x >= 0 && y >= 0 && x < n16 && y < n16) {
         t16 = dung_bg2[y * 64 + x];
         if (mouth_opens && s->turtle < 0.5f && x >= 15 && x < 19 && y >= 19 && y < 23) t16 = mouth[(y - 19) * 4 + x - 15];
       } else if (!special && wx >= 0 && wy >= 0 && wx < 256 && wy < 256) {
         int s2 = (wy >> 5) << 3 | wx >> 5;
         if (looks[s2] < 0) {
-          looks[s2] = LookOf(half | s2);
+          looks[s2] = LookOf(half | s2, false);
           if (looks[s2] && OnMountain(half | s2) == OnMountain(overworld_screen_index))
             s->moving_looks |= (uint64)1 << (looks[s2] - 1);
         }
@@ -318,8 +332,8 @@ static void CaptureMap(Hd2dScene *s) {
   int x0 = ax - kHd2dMargin * 8, y0 = ay - kHd2dMargin * 8;
   s->open_world = open;
   s->num_views = open ? Seamless_Views(link_x_coord + 8, (int16)link_y_coord + 12, s->views, kSeamlessViews) : 0;
-  if (other || open != was_open || s->grove != grove || s->falls != falls || s->indoors || s->w != w || s->x0 != x0 || s->y0 != y0 || memcmp(words, s->words, w * w * 2) != 0 || memcmp(look, s->look, w * w) != 0) {
-    s->indoors = false, s->grove = grove, s->falls = falls, s->w = s->h = w, s->x0 = x0, s->y0 = y0;
+  if (other || open != was_open || s->grove != grove || s->falls != falls || s->camp != camp || s->indoors || s->w != w || s->x0 != x0 || s->y0 != y0 || memcmp(words, s->words, w * w * 2) != 0 || memcmp(look, s->look, w * w) != 0) {
+    s->indoors = false, s->grove = grove, s->falls = falls, s->camp = camp, s->w = s->h = w, s->x0 = x0, s->y0 = y0;
     memcpy(s->words, words, w * w * 2);
     memcpy(s->from, from, w * w * 4);
     memcpy(s->look, look, w * w);
@@ -355,6 +369,7 @@ static bool IsBlank(int word) {
 
 float g_hd2d_dev_zoom = 1;
 int g_hd2d_dev_tick = -1;
+float g_hd2d_dev_hidden = -1;
 void Dungeon_LoadAttributeTable();
 
 typedef struct RoomData {
@@ -540,6 +555,98 @@ static void FindUnder(uint16 *under) {
 #undef IS_FLOOR
 }
 
+// The two layers of the unpacked room as one.
+static void Unpack(uint16 *words, uint8 *attr, uint8 *low, bool crystal) {
+  for (int i = 0; i < 64 * 64; i++) {
+    words[i] = dung_bg2[i], attr[i] = dung_bg2_attr_table[i], low[i] = attr[i] == 0x1c;
+    if (crystal) continue;
+    if (low[i]) {
+      attr[i] = dung_bg1_attr_table[i];
+      if (IsBlank(words[i])) words[i] = dung_bg1[i];
+      else if (attr[i] == 0) attr[i] = 1;  // the front of the upper floor is drawn over the lower one
+    } else if (attr[i] != 0x20 && IsBlank(words[i])) words[i] = dung_bg1[i];  // steps between the layers
+  }
+  // In the corner of an abyss the game marks a single cell of 8 pixels as floor or rail. It is too small to stand on,
+  // and what is drawn there is the corner of the wall going down.
+  for (int i = 64; i < 64 * 63; i++)
+    if (attr[i] != 0x20 && attr[i - 1] == 0x20 && attr[i + 1] == 0x20 && attr[i - 64] == 0x20 && attr[i + 64] == 0x20) attr[i] = 0x20;
+}
+
+// ---- A way without a door leads on into the next room. That room is shown as well, so that one does not look at
+// the lid where the way goes on. It is unpacked aside by the game's own loader, and the game's memory is put back.
+typedef struct NextRoom {
+  RoomData room;
+  int group;
+  bool loaded;
+} NextRoom;
+static const int kSideStep[4] = { -16, 16, -1, 1 };  // north, south, west, east
+
+// The cell number k along one side of a room.
+static int Border(int side, int k) { return side == 0 ? k : side == 1 ? 63 * 64 + k : side == 2 ? k * 64 : k * 64 + 63; }
+
+static void UnpackNeighbour(int number, RoomData *d) {
+  static uint8 memory[0x20000];
+  static RoomData pipes;
+  memcpy(memory, g_ram, sizeof(memory));
+  dungeon_room_index = number;
+  Dungeon_LoadRoom();
+  d->number = -1;
+  if (CanLoadAttributes()) {
+    Dungeon_LoadAttributeTable();
+    Unpack(d->words, d->attr, d->low, false);
+    FindUnder(d->under);
+    TakePipes(d->words, d->attr, d->low, &pipes);
+    memcpy(d->pipe, pipes.pipe, sizeof(d->pipe)), memcpy(d->mouths, pipes.mouths, sizeof(d->mouths)), d->num_mouths = pipes.num_mouths;
+    memcpy(d->bars, pipes.bars, sizeof(d->bars)), d->num_bars = pipes.num_bars;
+    d->number = number;
+  }
+  memcpy(g_ram, memory, sizeof(memory));
+}
+
+// The neighbours behind the open ways, the closest one to Link in the north or south and the closest in the west or
+// east: both fit into the map beside this room. found[0] comes first, NULL: there is none.
+static int OpenNeighbours(const RoomData *now, int group, int lx, int ly, const NextRoom *found[2]) {
+  static NextRoom sides[4];
+  static int room = -1, part = -1;
+  if (room != now->number || part != group) {
+    room = now->number, part = group;
+    for (int side = 0; side < 4; side++) sides[side].loaded = false;
+  }
+  int best[2] = { 1 << 30, 1 << 30 };
+  found[0] = found[1] = NULL;
+  for (int side = 0; side < 4; side++) {
+    // Not beyond the edge of the map of all rooms.
+    if ((side == 0 && room < 16) || (side == 1 && (room & 0xf0) == 0xf0) || (side == 2 && !(room & 15)) || (side == 3 && (room & 15) == 15)) continue;
+    int open[64], n = 0;
+    for (int k = 0; k < 64; k++) if (now->attr[Border(side, k)] == 0 && now->attr[Border(side ^ 1, k)] != 0xff) open[n++] = k;
+    if (!n) continue;
+    NextRoom *next = &sides[side];
+    if (!next->loaded) {
+      next->loaded = true, next->group = -1;
+      // Is this floor a part of what Link sees, and does it go on over there?
+      int at = -1;
+      for (int i = 0; i < n && at < 0; i++) {
+        const int c = Border(side, open[i]);
+        if (Hd2dRoom_Group(now->words, now->attr, now->low, c & 63, c >> 6, 2) == group) at = open[i];
+      }
+      next->room.number = -1;
+      if (at >= 0) {
+        UnpackNeighbour(room + kSideStep[side], &next->room);
+        const int c = Border(side ^ 1, at);
+        if (next->room.number >= 0 && next->room.attr[c] == 0)
+          next->group = Hd2dRoom_Group(next->room.words, next->room.attr, next->room.low, c & 63, c >> 6, 2);
+      }
+    }
+    if (next->group < 0) continue;
+    for (int i = 0; i < n; i++) {
+      const int c = Border(side, open[i]), dx = (c & 63) - lx, dy = (c >> 6) - ly, far = dx * dx + dy * dy;
+      if (far < best[side >> 1] && next->room.attr[Border(side ^ 1, open[i])] == 0) best[side >> 1] = far, found[side >> 1] = next;
+    }
+  }
+  if (!found[0]) found[0] = found[1], found[1] = NULL;
+  return (found[0] != NULL) + (found[1] != NULL);
+}
+
 static void CaptureRoom(Hd2dScene *s) {
   const int here = RoomHere();
   static RoomData rooms[2];  // the current one, the one before it
@@ -568,15 +675,7 @@ static void CaptureRoom(Hd2dScene *s) {
     Dungeon_LoadAttributeTable();
   }
   const bool crystal = InCrystalScene();
-  for (int i = 0; i < 64 * 64; i++) {
-    words[i] = dung_bg2[i], attr[i] = dung_bg2_attr_table[i], low[i] = attr[i] == 0x1c;
-    if (crystal) continue;
-    if (low[i]) {
-      attr[i] = dung_bg1_attr_table[i];
-      if (IsBlank(words[i])) words[i] = dung_bg1[i];
-      else if (attr[i] == 0) attr[i] = 1;  // the front of the upper floor is drawn over the lower one
-    } else if (attr[i] != 0x20 && IsBlank(words[i])) words[i] = dung_bg1[i];  // steps between the layers
-  }
+  Unpack(words, attr, low, crystal);
   // The chests of the shops: the game notes an opened one two rows too low, only the picture is right.
   if (!moving && !leaving && here == now->number)
     for (int i = 0; i + 4 * 64 < 64 * 64; i++) {
@@ -656,29 +755,36 @@ static void CaptureRoom(Hd2dScene *s) {
   if (wet_group >= 0 && !both && other_group == group) other_group = wet_group;
   if (other_group < 0) other_group = group;
 
-  const int bx = both ? (before->number & 15) * 512 : rx, by = both ? (before->number >> 4) * 512 : ry, w = 64 * 2 + 2 * kEdge;
-  const int x0 = IntMin(rx, bx) - kEdge * 8, y0 = IntMin(ry, by) - kEdge * 8;
+  const NextRoom *side[2] = { NULL, NULL };
+  const int sides = !both && !moving && !leaving && !crystal && main_module_index == 7 && here == now->number && (uint8)cur_palace_index_x2 != 0xff && group >= 0
+      ? OpenNeighbours(now, group, lx, ly, side) : 0;
+  const int num = both ? 2 : 1 + sides, w = 64 * 2 + 2 * kEdge;
+  const RoomData *shown[3] = { now, both ? before : sides ? &side[0]->room : NULL, sides > 1 ? &side[1]->room : NULL };
+  int left = rx, top = ry;
+  for (int k = 1; k < num; k++) left = IntMin(left, (shown[k]->number & 15) * 512), top = IntMin(top, (shown[k]->number >> 4) * 512);
+  const int x0 = left - kEdge * 8, y0 = top - kEdge * 8;
   static Hd2dScene next;
-  next.num_rooms = 1 + both;
+  next.num_rooms = num;
   memset(next.words, 0, w * w * 2), memset(next.attr, 1, w * w);
   for (int k = 0; k < next.num_rooms; k++) {
     Hd2dRoom *r = &next.rooms[k];
-    r->number = rooms[k].number;
+    const RoomData *d = shown[k];
+    const NextRoom *beside = k && !both ? side[k - 1] : NULL;
+    r->number = d->number;
     r->x = ((r->number & 15) * 512 - x0) >> 3, r->y = ((r->number >> 4) * 512 - y0) >> 3;
-    r->group = rooms[k].group, r->group2 = k ? rooms[k].group : other_group;
+    r->group = beside ? beside->group : d->group, r->group2 = k ? r->group : other_group;
     // Castle prison: the upper return path overlooks the guard platform across the pit.
     if (r->number == 0x82) {
-      const RoomData *d = &rooms[k];
       const int platform = Hd2dRoom_Group(d->words, d->attr, d->low, 18, 12, 4);
       if (platform >= 0 && r->group2 == r->group) r->group2 = platform;
     }
-    memcpy(r->low, rooms[k].low, sizeof(r->low)), memcpy(r->under, rooms[k].under, sizeof(r->under));
-    memcpy(r->pipe, rooms[k].pipe, sizeof(r->pipe)), memcpy(r->mouths, rooms[k].mouths, sizeof(r->mouths)), r->num_mouths = rooms[k].num_mouths;
-    memcpy(r->bars, rooms[k].bars, sizeof(r->bars)), r->num_bars = rooms[k].num_bars;
+    memcpy(r->low, d->low, sizeof(r->low)), memcpy(r->under, d->under, sizeof(r->under));
+    memcpy(r->pipe, d->pipe, sizeof(r->pipe)), memcpy(r->mouths, d->mouths, sizeof(r->mouths)), r->num_mouths = d->num_mouths;
+    memcpy(r->bars, d->bars, sizeof(r->bars)), r->num_bars = d->num_bars;
     if (r->num_bars) next.words[8] = 0x298e, next.words[9] = 0x299e, next.words[w + 9] = 0x299f;
     if (r->num_mouths)  // their drawing goes into the margin
       for (int i = 0; i < 24; i++) next.words[(i >> 2) * w + (i & 3)] = pipe_mouth[i], next.words[(i >> 2) * w + 4 + (i & 1)] = pipe_piece[i & 1];
-    for (int y = 0; y < 64; y++) memcpy(&next.words[(r->y + y) * w + r->x], &rooms[k].words[y * 64], 128), memcpy(&next.attr[(r->y + y) * w + r->x], &rooms[k].attr[y * 64], 64);
+    for (int y = 0; y < 64; y++) memcpy(&next.words[(r->y + y) * w + r->x], &d->words[y * 64], 128), memcpy(&next.attr[(r->y + y) * w + r->x], &d->attr[y * 64], 64);
     Hd2dRoom_Furniture(&next.words[r->y * w + r->x], &next.attr[r->y * w + r->x], w);
     // A mound in the dark palace: its two strips lie on top, as high as the walkways, and all around it goes
     // down into the abyss. It is drawn dark enough to lie flat like the abyss itself.
@@ -692,7 +798,7 @@ static void CaptureRoom(Hd2dScene *s) {
   if (s->indoors && s->w == w && s->x0 == x0 && s->y0 == y0 && s->num_rooms == next.num_rooms && !memcmp(s->rooms, next.rooms, sizeof(Hd2dRoom) * next.num_rooms) &&
       !memcmp(s->words, next.words, w * w * 2) && !memcmp(s->attr, next.attr, w * w))
     return;
-  s->indoors = true, s->w = s->h = w, s->x0 = x0, s->y0 = y0, s->dark_world = false;
+  s->indoors = true, s->w = s->h = w, s->x0 = x0, s->y0 = y0, s->dark_world = false, s->skulls = is_in_dark_world;
   s->num_rooms = next.num_rooms, memcpy(s->rooms, next.rooms, sizeof(Hd2dRoom) * next.num_rooms);
   memcpy(s->words, next.words, w * w * 2), memcpy(s->attr, next.attr, w * w);
   memset(s->look, 0, w * w), memset(s->from, -1, w * w * 4);
@@ -716,6 +822,19 @@ static bool IsPaintedShadow(int k, const OamEnt *o) {
 }
 
 // Each ring of a lanmola is as high as the head was when it was there. Returns that height, -1: not a ring.
+// Rooms can have two floors, one above the other. Is this figure on the lower one?
+static bool PartBelow(int kind, int k) {
+  if (!player_is_indoors) return false;
+  switch (kind) {
+  case kHd2dOwner_Sprite: return (sprite_floor[k & 15] & 1) != 0;
+  case kHd2dOwner_Ancilla: return k < 10 && (ancilla_floor[k] & 1) != 0;
+  case kHd2dOwner_Garnish: return k < 30 && (garnish_floor[k] & 1) != 0;
+  case kHd2dOwner_Link: return (link_is_on_lower_level & 1) != 0;
+  case kHd2dOwner_Follower: return (tagalong_layerbits[tagalong_var2 % 20] & 0xc) == 4;
+  }
+  return false;
+}
+
 static int RingHeight(int k, int x, int y) {
   if (sprite_type[k] != 0x54 || k > 2) return -1;
   for (int j = k * 64; j < k * 64 + 64; j++)
@@ -782,6 +901,19 @@ static bool IsHeldByLink(int k) {
   }
   }
   return false;
+}
+
+// Pieces of plants among the figures: what flies off a bush or high grass that is cut or bursts, the tuft
+// from which a hopper jumps in the swamp, the grass a soldier hides in, the leaves of the lumberjacks' tree.
+static int IsLeafy(int kind, int k, const OamEnt *o, int size) {
+  if (size == 8 && !(o->flags & 1) && o->charnum >= 0xc8 && o->charnum <= 0xca && (o->flags & 0xe) == 2) return 2;
+  if (kind == kHd2dOwner_Ancilla) return ancilla_type[k] == 0x3f;
+  if (kind == kHd2dOwner_Garnish) return k < 30 && garnish_type[k] == 22 && garnish_sprite[k] >= 1 && garnish_sprite[k] <= 4;
+  if (kind != kHd2dOwner_Sprite) return 0;
+  k &= 15;
+  if (sprite_type[k] == 0x47 || sprite_type[k] == 0x49) return size == 16 && o->charnum == 0x20 && (o->flags & 0xe) == 2 ? 2 : 0;
+  if (sprite_type[k] == 0xac) return 3;
+  return sprite_type[k] == 0x3b && sprite_graphics[k] == 2 && sprite_subtype2[k] == 1;
 }
 
 // How far a crab lifts the stone (type 0x3e) or bush (0x17) it hides under, -1 if sprite k is no such crab.
@@ -1063,6 +1195,7 @@ static int AddWeapons(Hd2dScene *s) {
   Hd2dWeapons *w = &s->weapons;
   int lit = 0;
   w->colour = kBlade[link_sword_type <= 4 ? link_sword_type : 0];
+  w->charged = link_sword_type <= 2 ? 0x78acff : w->colour;
   w->mid_x = blade_mid_x, w->mid_y = blade_mid_y + 10;
   for (int k = 0; k < 10; k++) {
     float x = (int16)Ancilla_GetX(k) + 6, y = (int16)Ancilla_GetY(k) + 14, z = 8;
@@ -1167,8 +1300,8 @@ static int AddWeapons(Hd2dScene *s) {
   for (int k = 0; k < 10; k++)
     if (w->shots[k].kind == kHd2dShot_Byrna) { SetKey(s, 3, w->shots[k].x, w->shots[k].y, 16, 190, 0x80a0ff, 1.9f, true); return lit | 1 << k; }
   for (int k = 0; k < 10; k++)
-    if (w->shots[k].kind == kHd2dShot_Spin) { SetKey(s, 3, w->shots[k].x, w->shots[k].y, 16, 210, w->colour, 2.4f, true); return lit; }
-  if (w->charge > 0) SetKey(s, 3, w->x, w->y, 15, 90 + 70 * w->charge, w->colour, w->charge < 1 ? 0.4f + 1.5f * w->charge * w->charge : 2.3f + 0.3f * sinf(frame_counter * 0.35f), false);
+    if (w->shots[k].kind == kHd2dShot_Spin) { SetKey(s, 3, w->shots[k].x, w->shots[k].y, 16, 210, w->charged, 2.4f, true); return lit; }
+  if (w->charge > 0) SetKey(s, 3, w->x, w->y, 15, 90 + 70 * w->charge, w->charged, w->charge < 1 ? 0.4f + 1.5f * w->charge * w->charge : 2.3f + 0.3f * sinf(frame_counter * 0.35f), false);
   return lit;
 }
 
@@ -1259,9 +1392,55 @@ static void AddLights(Hd2dScene *s) {
 enum { kShades = 13 };
 static struct { int count; Hd2dPart parts[12]; } g_shades[kShades];  // the last frames, the newest first
 
+// Sparks, stars and magic, by the kind of the thing: what shines itself throws no shadow.
+static bool IsLight(int spell) {
+  switch (spell) {
+  case 0x01: case 0x02: case 0x04: case 0x06: case 0x0b: case 0x0c: case 0x0d: case 0x11: case 0x13: case 0x16: case 0x18: case 0x1a: case 0x1b: case 0x26:
+  case 0x2a: case 0x2b: case 0x2f: case 0x30: case 0x31: case 0x32: case 0x34: case 0x3b: case 0x3c: return true;
+  }
+  return false;
+}
+
 static bool AnyShade(void) {
   for (int i = 0; i < kShades; i++) if (g_shades[i].count) return true;
   return false;
+}
+
+// Enemies that came along out of the last area. The game draws them with the tiles of the new one, whatever these show.
+static struct {
+  uint16 mask;
+  uint8 type[16];
+  uint16 home[16], x[16], y[16];
+  uint16 chars[0x1000], cgram[256];
+} g_old;
+
+static bool IsOld(int k) {
+  const int dx = (int16)(Sprite_GetX(k) - g_old.x[k]), dy = (int16)(Sprite_GetY(k) - g_old.y[k]);
+  return sprite_state[k] && sprite_type[k] == g_old.type[k] && dx * dx + dy * dy < 48 * 48;
+}
+static void NoteOld(uint16 mask) {
+  g_old.mask = mask;
+  for (int k = 0; k < 16; k++) g_old.type[k] = sprite_type[k], g_old.x[k] = Sprite_GetX(k), g_old.y[k] = Sprite_GetY(k);
+}
+
+// The king and the arms on the wall behind him. The game only draws them once they reach its picture, but the view here goes further.
+static void AddThrone(Hd2dScene *s, int first) {
+  // As in Attract_ThroneRoom, the arms first
+  static const struct { uint8 x, y, tile, flags; } kPieces[10] = {
+    { 104, 32, 0x0c, 0x31 }, { 120, 32, 0x0e, 0x31 }, { 136, 32, 0x0c, 0x71 }, { 104, 48, 0x2c, 0x31 }, { 120, 48, 0x2e, 0x31 }, { 136, 48, 0x2c, 0x71 },
+    { 96, 104, 0x2a, 0x7b }, { 80, 104, 0x2a, 0x3b }, { 96, 88, 0x0a, 0x7b }, { 80, 88, 0x0a, 0x3b },
+  };
+  const Ppu *ppu = g_zenv.ppu;
+  const int sx = (int16)BG2HOFS_copy2, room_y = (int16)BG2VOFS_copy2 - (int16)BG2VOFS_copy;
+  for (int i = 0; i < 10 && s->num_parts < kHd2dMaxParts; i++) {
+    const bool king = i >= 6;
+    const float base = room_y + 1 + (king ? 120 : 64);
+    s->parts[s->num_parts++] = (Hd2dPart){
+      .x = kPieces[i].x + sx, .y = kPieces[i].y + room_y + 1, .size = 16, .base_y = base, .foot_x = sx + (king ? 96 : 128), .foot_y = base,
+      .level_x = -1, .level_y = link_y_coord + 23, .cover_y = base + 5,  // he sits on his throne, the cloth hangs before the door
+      .addr = kPieces[i].flags & 1 ? ppu->objTileAdr2 : ppu->objTileAdr1, .tile = kPieces[i].tile, .palette = 8 + (kPieces[i].flags >> 1 & 7),
+      .flip_x = kPieces[i].flags & 0x40, .order = 64 + i, .figure = (first * 8 + kHd2dOwner_Story) * 32 + (king ? 6 : 0), .stone = -1 };
+  }
 }
 
 static void CaptureSprites(Hd2dScene *s, int only, int without) {
@@ -1299,11 +1478,14 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
     const bool spikes = sprite_type[k] == 0x8a && sprite_state[k] == 9;
     const bool bumper = sprite_type[k] == 0x93 && sprite_state[k] == 9;
     const bool altar = sprite_type[k] == 0x73 && sprite_E[k] == 2 && sprite_state[k] == 9;
-    stone_of[k] = size || crab[k] >= 0 || head || ball || spikes || bumper || altar ? s->num_stones++ : -1;
+    const bool mantle = sprite_type[k] == 0xee && sprite_state[k] == 9;
+    stone_of[k] = size || crab[k] >= 0 || head || ball || spikes || bumper || altar || mantle ? s->num_stones++ : -1;
     if (ball) {
       s->stones[stone_of[k]] = (Hd2dStone){ .x = x + 8, .y = y + 20, .height = sprite_z[k] + BallDrop(k), .size = 4, .ball = true };
     } else if (altar) {
       s->stones[stone_of[k]] = (Hd2dStone){ .x = x, .y = y, .size = 4, .altar = true };
+    } else if (mantle) {
+      s->stones[stone_of[k]] = (Hd2dStone){ .x = x, .y = y, .size = 4, .mantle = true };
     } else if (bumper) {
       s->stones[stone_of[k]] = (Hd2dStone){ .x = x - 8, .y = y - 8, .size = 4, .bumper = true };
     } else if (spikes) {
@@ -1320,9 +1502,16 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
     }
   }
 
+  if (only < 0 && player_is_indoors && is_in_dark_world && s->num_stones < kHd2dMaxStones && s->num_parts < kHd2dMaxParts) {
+    // The skull as Sprite_EC_ThrownItem draws it, for the ones that still lie on the floor.
+    s->stones[s->num_stones] = (Hd2dStone){ .size = 2, .skulls = true };
+    s->parts[s->num_parts++] = (Hd2dPart){ .x = s->view_x, .y = s->view_y, .addr = ppu->objTileAdr1, .tile = 0x44, .palette = 14, .size = 16, .level_x = -1, .figure = -1, .stone = s->num_stones++ };
+  }
+
+  const bool scrolls = only < 0 && (s->crossing || (main_module_index == 7 && (submodule_index == 1 || submodule_index == 2)));
   for (int pass = 0; pass < 2; pass++) {
     for (int k = 0; k < 16 && pass; k++)
-      if (stone_of[k] >= 0 && s->stones[stone_of[k]].head && box[kHd2dOwner_Sprite][k].any)
+      if (stone_of[k] >= 0 && (s->stones[stone_of[k]].head || s->stones[stone_of[k]].mantle) && box[kHd2dOwner_Sprite][k].any)
         s->stones[stone_of[k]].x = box[kHd2dOwner_Sprite][k].left, s->stones[stone_of[k]].y = box[kHd2dOwner_Sprite][k].top;
     for (int i = 0; i < 128; i++) {
       const bool caped = g_cape_first >= 0 && i >= g_cape_first && i < g_cape_first + kLinkPieces && g_owner[i].kind == kHd2dOwner_Link;
@@ -1330,12 +1519,14 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
       const bool is_sprite = g_owner[i].kind == kHd2dOwner_Sprite;
       if (only >= 0 ? !is_sprite || g_owner[i].index != only : is_sprite && without >> g_owner[i].index & 1) continue;
       if (is_sprite && crown == (g_owner[i].index & 15)) continue;
+      if (g_in_story && attract_sequence_kept == 2 && g_owner[i].kind == kHd2dOwner_Story) continue;  // see AddThrone
       if (s->num_parts == kHd2dMaxParts) break;
       if (o->y == 0xf0) {
         // The line of unused pieces. But it is also where Link's head is when he has just
         // come in from the north; the original does not show that line.
         int above = (int16)(link_y_coord - sy), beside = (o->x | ((caped ? g_cape_ext[i - g_cape_first] : bytewise_extended_oam[i]) & 1) << 8) - (int16)(link_x_coord - sx);
-        if (g_owner[i].kind != kHd2dOwner_Link || above < -18 || above > -14 || beside < -4 || beside > 4)
+        const bool out_there = scrolls && (g_owner[i].kind == kHd2dOwner_Link || g_owner[i].kind == kHd2dOwner_Follower) && (int8)(0xf0 - above) >= -26 && (int8)(0xf0 - above) <= 10;
+        if (!out_there && (g_owner[i].kind != kHd2dOwner_Link || above < -18 || above > -14 || beside < -4 || beside > 4))
           continue;
       }
       Owner ow = g_owner[i];
@@ -1355,7 +1546,12 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
       if (x >= right) x -= 512;
       // Pieces of Link that reach over the upper border must not end up at the lower one.
       if (y > 0xf0 || (y > 0x80 && ow.kind == kHd2dOwner_Link && (int16)(link_y_coord - sy) < 32)) y -= 256;
-      if (x <= -size - ppu->extraLeftRight)
+      // On the way into the next area or room the game's own picture leaves him behind for a moment, and what is out of it has
+      // only the lower half of its place. The view here is wider and still shows him: his pieces are where he is.
+      if (scrolls && (ow.kind == kHd2dOwner_Link || ow.kind == kHd2dOwner_Follower)) {
+        const int lx = (int16)(link_x_coord - sx), ly = (int16)(link_y_coord - sy);
+        x = lx + (int8)(o->x - lx), y = ly + (int8)(o->y - ly);
+      } else if (x <= -size - ppu->extraLeftRight)
         continue;
       float wx = x + sx, wy = y + sy + 1;  // sprites show up one line lower than their y
       // While the earth quakes the game draws them where the ground is seen then, but not Link.
@@ -1454,19 +1650,26 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
       if (wy + size > base && !hook) base = wy + size;  // e.g. a sword swung towards the camera
       Hd2dPart *p = &s->parts[s->num_parts++];
       p->x = wx, p->y = wy, p->size = size, p->base_y = base, p->foot_x = foot, p->foot_y = foot_y;
-      p->below = player_is_indoors && (ow.kind == kHd2dOwner_Link ? link_is_on_lower_level : ow.kind == kHd2dOwner_Sprite ? sprite_floor[ow.index & 15] : ow.kind == kHd2dOwner_Ancilla ? ancilla_floor[ow.index & 15] :
-                                       ow.kind == kHd2dOwner_Follower ? (tagalong_layerbits[tagalong_var2 % 20] & 0xc) == 4 : 0);
-      p->sheet = 0, p->flat = letters, p->in_air = in_air, p->shade = 0, p->cover_y = king_cover, p->whirl = 0;
+      p->sheet = 0, p->flat = letters, p->in_air = in_air, p->below = PartBelow(ow.kind, ow.index), p->shade = 0, p->cover_y = king_cover, p->whirl = 0;
       p->level_x = hook ? link_x_coord + 8 : -1, p->level_y = link_y_coord + 23;
       if (on_ball) p->level_x = foot, p->level_y = balls[ow.index & 15][worm].bottom - (worm < 3 && sprite_type[ow.index & 15] == 0x09 ? 16 : 8);  // below its middle, the edge of the floor may be near
       p->addr = o->flags & 1 ? ppu->objTileAdr2 : ppu->objTileAdr1;
+      p->old = ow.kind == kHd2dOwner_Sprite && (g_old.mask >> (ow.index & 15) & 1);
       p->tile = o->charnum;
+      p->ring = false;
+      if (size == 8 && !(o->flags & 1) && o->charnum >= 0xd8 && o->charnum <= 0xda) {  // its other half is its mirror image
+        const OamEnt *half = o + (o->flags & 0x40 ? -1 : 1);
+        const int away = (uint8)(half->x - o->x);
+        p->ring = half >= oam_buf && half < oam_buf + 128 && half->charnum == o->charnum && half->y == o->y && ((half->flags ^ o->flags) & 0x40) && away == (o->flags & 0x40 ? 0xf8 : 8);
+      }
       p->palette = 8 + (o->flags >> 1 & 7);
       p->flip_x = o->flags & 0x40, p->flip_y = o->flags & 0x80;
       p->order = i;
       p->figure = ow.kind == kHd2dOwner_None || (g_jump.on && ow.kind == kHd2dOwner_Link && !in_air) ? -1 : (first * 8 + ow.kind) * 32 + (ow.index & 31);
       if (spell == 0x34 && !spell_part) p->foot_y = p->base_y = p->cover_y = p->level_y = 222, p->level_x = 160;  // before the skull, not inside of it
       p->glows = spell == 0x34 || spell == 0x18 || spark_x >= 0;
+      p->leafy = player_is_indoors ? 0 : IsLeafy(g_owner[i].kind, g_owner[i].index, o, size);
+      p->spark = g_owner[i].kind == kHd2dOwner_Ancilla && IsLight(ancilla_type[g_owner[i].index]);  // also those that go with Link
       if (spark_x >= 0) p->level_x = spark_x, p->level_y = spark_y;
       if (spell == 0x18) p->level_x = ether_x2, p->level_y = ether_y3 + 4;  // they fly as high as Link stands, also beyond a cliff
       p->ghost = ow.kind == kHd2dOwner_Sprite && o->flags & 8 && (ppu->mathEnabled & 0x10) && (ppu->screenEnabled[1] & 2) && ppu->addSubscreen && !ppu->subtractColor && !ppu->halfColor;
@@ -1486,7 +1689,6 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
       }
       if (g_in_story && attract_sequence_kept == 4 && (o->charnum == 0xce || o->charnum == 0x26 || o->charnum == 0x36 || o->charnum == 0x20 || o->charnum == 0x22 || o->charnum == 0x24 || o->charnum == 0xc6))  // the light around her
         p->figure = 30 << 20, p->foot_x = sx + 128, p->foot_y = p->base_y = sy + 126, p->cover_y = sy + 161, p->glows = true;
-      if (g_in_story && attract_sequence_kept == 2 && ow.kind == kHd2dOwner_Story) p->cover_y = base + 5;  // the king sits on his throne, the cloth hangs before the door
       p->lies = spell == 0x1c;  // cracks in the ground
       if (spell_part) p->figure += spell_part << 20;
       if (worm > 0) p->figure += worm << 20;  // a figure of its own
@@ -1514,7 +1716,8 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
         stone = s->num_stones++, p->stone_x = p->stone_y = 0;
         s->stones[stone] = (Hd2dStone){ .x = wx, .y = wy, .size = 2, .block = true };
       }
-      p->stone = stone;
+      // The hanging is wider than the drawing of a stone, it lies where else the crown of a tree does: indoors there is none.
+      p->stone = stone >= 0 && s->stones[stone].mantle ? kHd2dCrown : stone;
       p->hidden = 0;
       if (legs >= 0)  // the crab itself, below its stone
         p->hidden = size - legs - 2, p->base_y -= 3, p->y -= 3;
@@ -1524,6 +1727,7 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
       }
     }
   }
+  if (g_in_story && attract_sequence_kept == 2 && only < 0 && (attract_state_kept == 4 || attract_state_kept == 5 || attract_state_kept == 8)) AddThrone(s, first);
 }
 
 static void AddShades(Hd2dScene *s) {
@@ -1767,7 +1971,7 @@ void Hd2dScene_SetView(const Hd2dRect *seen) {
 
 // Inside, the parts of a room behind walls and closed doors stay dark, and so do the enemies there.
 static bool RoomShows(const Hd2dScene *s, int x, int y) {
-  static int16_t groups[2][64 * 64];
+  static int16_t groups[3][64 * 64];
   static int version = -1;
   if (version != s->map_version) {
     static uint16 words[64 * 64];
@@ -1990,7 +2194,10 @@ static void DrawWaiting(Hd2dScene *s, int home, const Left *l) {
   frame_counter = frame, flag_unk1 = 1;
   Run(k);
   Look(k);
+  const uint16 old = g_old.mask;
+  g_old.mask = 0;
   CaptureSprites(s, k, 0);
+  g_old.mask = old;
 }
 
 static bool IsSeen(int x, int y) {
@@ -2167,6 +2374,186 @@ bool Hd2dScene_Available(void) {
      ppu->mode == 1 && !ppu->forcedBlank && ((ppu->screenEnabled[0] & 2) || (main_module_index == 18 && submodule_index >= 3));
 }
 
+// The way into the next area. The game exchanges tiles, colours and map one after the other, around the woods in a black
+// picture. Here the old area stays complete until the new one has been built, its neighbour can be seen beyond the border
+// anyway. Then the new one is shown with its own tiles and colours, no matter how far the game has come with them.
+static struct {
+  enum { kNone, kOld, kBuilds, kNew } state;
+  uint16 chars[1024 * 16], cgram[256];  // of the old area
+  uint16 vram[0x8000], colours[256];    // to draw with
+  uint16 next_vram[0x8000], next_colours[256];
+  uint8 mood, screen, destination, when;  // when: the step of the game it was taken in
+  uint16 figures_of[0x1000];
+  bool with_old;
+  bool ready, rain, behind, on, half, dark, figures, hud;
+  float sky_end;
+  int x, y;
+  uint16 fixed;
+} g_cross;
+static Hd2dScene g_next;
+
+static bool Crossing(void) {
+  return main_module_index == 9 && !player_is_indoors && overworld_screen_index < 0x80 && ((submodule_index >= 1 && submodule_index <= 8) || (submodule_index >= 13 && submodule_index <= 22));
+}
+// Simulation uses recorded flags. Skipped draws, worker readiness and the
+// active graphics profile must never decide how fast a transition runs.
+bool Hd2d_NoFade(void) { return (enhanced_features0 & kFeatures0_FastCrossing) && Crossing(); }
+
+// Link and all that is not of an area. The tiles kept for the ground reach over them, but they must stay as they are now,
+// else he would be stuck in the step in which he left and change to another one when the new area takes over.
+static void LiveFigures(uint16 *vram) { memcpy(vram + 0x4000, g_zenv.ppu->vram + 0x4000, 0x1000 * 2); }
+
+static void OwnTiles(uint16 *vram, uint16 *colours) {  // of the new area
+  const Ppu *ppu = g_zenv.ppu;
+  const int id = LookOf(overworld_screen_index, true);
+  memcpy(vram, ppu->vram, sizeof(ppu->vram));
+  if (!id) {  // exhausted look cache, use the game's palette and tiles
+    memcpy(colours, ppu->cgram, sizeof(ppu->cgram));
+    return;
+  }
+  const Hd2dLook *look = &g_looks[id - 1];
+  uint16 *to = vram + ppu->bgLayer[1].tileAdr;
+  memcpy(to, look->chars, sizeof(look->chars));
+  LiveFigures(vram);
+  if (OnMountain(g_cross.screen) == OnMountain(overworld_screen_index))  // the water goes on moving
+    memcpy(to + kHd2dMovingTile * 16, ppu->vram + ppu->bgLayer[1].tileAdr + kHd2dMovingTile * 16, kHd2dMovingTiles * 32);
+  memcpy(vram + 0x5000, &g_ram[0x10000], 0x2000);  // the new figures, the game needs 16 steps for them
+  memcpy(colours, aux_palette_buffer, 512);
+  memcpy(colours + 1, look->colours + 1, 31 * 2), memcpy(colours + 33, look->colours + 33, 95 * 2);
+  colours[0] = colours[32] = OnMountain(overworld_screen_index) ? 0 : look->colours[0];
+}
+
+static void TakeNext(Hd2dScene *s, bool wait) {
+  const Hd2dScene *n = &g_next;
+  const int cells = n->w * n->h;
+  s->w = n->w, s->h = n->h, s->x0 = n->x0, s->y0 = n->y0, s->looks = n->looks, s->blocks = n->blocks, s->dark_world = n->dark_world;
+  s->moving_looks = n->moving_looks;
+  s->turtle = n->turtle, s->gate_opens = n->gate_opens, s->grove = n->grove, s->falls = n->falls, s->camp = n->camp, s->indoors = n->indoors;
+  memcpy(s->words, n->words, cells * 2), memcpy(s->attr, n->attr, cells), memcpy(s->from, n->from, cells * 4), memcpy(s->look, n->look, cells);
+  s->map_version++;
+  Hd2d_TakePrepared(s->map_version, wait);
+}
+
+static void FollowCrossing(Hd2dScene *s) {
+  const bool on = Crossing(), there = (submodule_index >= 4 && submodule_index <= 8) || submodule_index >= 18;
+  if (!on || (g_cross.state != kNone && g_cross.destination != overworld_screen_index)) {
+    if (g_cross.state == kBuilds) {
+      if (main_module_index == 9 && !submodule_index && !player_is_indoors && g_cross.destination == overworld_screen_index)
+        TakeNext(s, true);
+      else
+        Hd2d_CancelPrepare();
+    }
+    g_cross.state = kNone;
+  } else if (g_cross.state == kNone) {
+    g_cross.destination = overworld_screen_index;
+    if (g_cross.ready && Hd2d_IsOn(0) && (uint8)(frame_counter - g_cross.when) < 30) g_cross.state = kOld;
+  } else if (g_cross.state == kOld && there) {
+    Hd2d_CancelPrepare();
+    CaptureMap(&g_next);
+    OwnTiles(g_cross.next_vram, g_cross.next_colours);
+    g_next.vram = g_cross.next_vram, g_next.cgram = g_next.full_colours = g_cross.next_colours, g_next.bg_tile_addr = g_zenv.ppu->bgLayer[1].tileAdr;
+    Hd2d_Prepare(&g_next);
+    g_cross.state = kBuilds;
+  } else if (g_cross.state == kBuilds && Hd2d_Prepared()) {
+    TakeNext(s, false);
+    g_cross.state = kNew;
+  }
+  s->crossing = g_cross.state != kNone;
+  if (s->crossing && !g_cross.with_old) {
+    int live = 0;
+    for (int k = 0; k < 16; k++) live |= (sprite_state[k] != 0) << k;
+    NoteOld(live);
+    memcpy(g_old.chars, g_cross.figures_of, sizeof(g_old.chars)), memcpy(g_old.cgram, g_cross.cgram, sizeof(g_old.cgram));
+  } else if (g_old.mask) {
+    int still = 0;
+    for (int k = 0; k < 16; k++) still |= (IsOld(k) ? 1 : 0) << k;
+    NoteOld(main_module_index == 9 && !player_is_indoors ? g_old.mask & still : 0);
+  }
+  g_cross.with_old = s->crossing;
+  s->old_figures = g_old.chars, s->old_colours = g_old.cgram;
+  if (s->crossing) {
+    s->to_x0 = overworld_offset_base_x * 8 - kHd2dMargin * 8, s->to_y0 = overworld_offset_base_y - kHd2dMargin * 8;
+    s->to_w = (overworld_area_is_big ? 128 : 64) + kHd2dMargin * 2;
+  }
+}
+
+// What the picture is drawn with on the way.
+static void CrossingLook(Hd2dScene *s) {
+  const Ppu *ppu = g_zenv.ppu;
+  s->cover_stays = g_cross.state == kOld || g_cross.state == kBuilds;
+  if (!s->crossing) return;
+  if (g_cross.state == kNew) OwnTiles(g_cross.vram, g_cross.colours);
+  else {
+    const int at = ppu->bgLayer[1].tileAdr;
+    memcpy(g_cross.vram, ppu->vram, 0x10000);
+    memcpy(g_cross.vram + at, g_cross.chars, sizeof(g_cross.chars));
+    LiveFigures(g_cross.vram);
+    if (OnMountain(g_cross.screen) == OnMountain(overworld_screen_index)) memcpy(g_cross.vram + at + kHd2dMovingTile * 16, ppu->vram + at + kHd2dMovingTile * 16, kHd2dMovingTiles * 32);
+    memcpy(g_cross.colours, g_cross.cgram, sizeof(g_cross.colours));
+    if (g_cross.state == kBuilds) memcpy(g_cross.vram + 0x5000, &g_ram[0x10000], 0x2000), memcpy(g_cross.colours + 128, aux_palette_buffer + 128, 256);
+  }
+  s->vram = g_cross.vram, s->cgram = s->full_colours = g_cross.colours;
+}
+
+static void KeepForCrossing(const Hd2dScene *s) {
+  const Ppu *ppu = g_zenv.ppu;
+  g_cross.ready = main_module_index == 9 && submodule_index == 0 && !player_is_indoors && !s->indoors && overworld_screen_index < 0x80 && s->w;
+  if (!g_cross.ready) return;
+  memcpy(g_cross.chars, ppu->vram + ppu->bgLayer[1].tileAdr, sizeof(g_cross.chars)), memcpy(g_cross.cgram, ppu->cgram, sizeof(g_cross.cgram));
+  memcpy(g_cross.figures_of, ppu->vram + 0x5000, sizeof(g_cross.figures_of));
+  g_cross.when = frame_counter, g_cross.screen = overworld_screen_index, g_cross.mood = s->mood, g_cross.rain = s->rain, g_cross.behind = s->cover_behind, g_cross.on = s->cover_on;
+  g_cross.half = s->cover_half, g_cross.dark = s->cover_dark, g_cross.figures = s->cover_figures, g_cross.hud = s->hud_on;
+  g_cross.sky_end = s->sky_end, g_cross.x = s->cover_x, g_cross.y = s->cover_y, g_cross.fixed = s->cover_fixed;
+}
+
+// Where the game darkens its colours one by one, lawn and neighbours would stay bright. Here all of the picture gets dark.
+static float EvenFade(Hd2dScene *s) {
+  static uint16 colours[256];
+  const bool fades = !s->crossing && !s->warp && !player_is_indoors && ((main_module_index == 9 && (submodule_index == 23 || submodule_index == 28 || submodule_index == 36 || submodule_index == 41)) || main_module_index == 11);
+  if (!fades) return 1;
+  int now = 0, full = 0;
+  for (int i = 32; i < 128; i++)
+    for (int k = 0; k < 15; k += 5) now += s->cgram[i] >> k & 31, full += aux_palette_buffer[i] >> k & 31;
+  if (!full || now * 50 >= full * 49) return 1;
+  memcpy(colours, aux_palette_buffer, sizeof(colours));
+  s->cgram = s->full_colours = colours;
+  return (float)now / full;
+}
+
+unsigned char Hd2d_Frozen(unsigned char tile) {
+  if (tile != 0x09 || !Hd2d_TreesBare() || (link_x_coord < 1024 && link_y_coord > 3072)) return tile;
+  return 0x0f;
+}
+
+bool Hd2d_TreesBare(void) { return !player_is_indoors && (enhanced_features0 & kFeatures0_Winter); }
+
+// Who leaves footprints: 0 nobody that flies, creeps, burrows, floats or never moves, 1 small feet, 2 like Link, 3 large ones.
+static int WalksOnFeet(int type) {
+  switch (type) {
+  case 0x08: case 0x0a: case 0x0b: case 0x0e: case 0x13: case 0x58: case 0x5a: case 0x6d: case 0xc9: return 1;
+  case 0x11: case 0x53: case 0xd0: return 3;
+  case 0x0d: case 0x12: case 0x22: case 0x27: case 0x29: case 0x2a: case 0x2b: case 0x34: case 0x3c: case 0x3d: case 0x41: case 0x42: case 0x43: case 0x45:
+  case 0x46: case 0x47: case 0x48: case 0x49: case 0x4a: case 0x4b: case 0x56: case 0x6a: case 0x6b: case 0x74: case 0x76: case 0xad: case 0xc4: return 2;
+  }
+  return 0;
+}
+
+// Whose breath shows in the cold: nobody made of stone or slime, but also people who only stand there.
+static int Breathes(int type) {
+  switch (type) {
+  case 0x0d: case 0x0e: case 0x53: case 0x58: case 0x5a: case 0xc9: return 0;
+  case 0x2c: case 0x39: case 0x73: case 0x75: case 0x76: return 2;
+  }
+  return WalksOnFeet(type);
+}
+
+static int LooksTo(int k) {
+  const int type = sprite_type[k];
+  if (type == 0x2c || type == 0x39 || type == 0x73 || type == 0x75) return 2;
+  const bool soldier = (type >= 0x41 && type <= 0x4b && type != 0x44) || type == 0x6a || type == 0x6b;
+  return (soldier ? sprite_head_dir[k] : sprite_D[k]) & 3;
+}
+
 static const Hd2dScene *Capture(void) {
   static Hd2dScene s;
   static bool was_warp;
@@ -2174,6 +2561,8 @@ static const Hd2dScene *Capture(void) {
   s.valid = Hd2dScene_Available();
   // While it loads a place the game shows nothing at all.
   s.black = ppu->forcedBlank || main_module_index == 6 || main_module_index == 8 || main_module_index == 10;
+  FollowCrossing(&s);
+  if (s.crossing) s.black = false, s.valid = true;
   if (s.black) s.valid = false;
   if (!s.valid) {
     s.lamp = false;
@@ -2187,7 +2576,7 @@ static const Hd2dScene *Capture(void) {
   if (stays && !was_warp) kept.mood = s.mood, kept.rain = s.rain, kept.behind = s.cover_behind, kept.on = s.cover_on, kept.half = s.cover_half, kept.dark = s.cover_dark, kept.figures = s.cover_figures, kept.sky_end = s.sky_end, kept.x = s.cover_x, kept.y = s.cover_y, kept.fixed = s.cover_fixed;
   was_warp = stays;
   const bool flees = main_module_index == 24 && overworld_map_state >= 2 && overworld_map_state <= 4 && s.w != 0;  // the room fades out, the game is outside already
-  if (stays || flees) {}
+  if (stays || flees || (s.crossing && g_cross.state != kNew)) {}
   else if (player_is_indoors) CaptureRoom(&s), s.open_world = false;
   else if (!unpacking || s.w == 0) CaptureMap(&s);
   g_shown = &s;
@@ -2203,6 +2592,8 @@ static const Hd2dScene *Capture(void) {
   AddShades(&s);
   s.vram = ppu->vram;
   s.cgram = s.warp ? g_warp.colours : ppu->cgram, s.full_colours = s.warp ? g_warp.colours : aux_palette_buffer;
+  CrossingLook(&s);
+  const float even = EvenFade(&s);
   s.bg_tile_addr = ppu->bgLayer[1].tileAdr;
   s.hud_tile_addr = ppu->bgLayer[2].tileAdr;
   s.hud_map_addr = ppu->bgLayer[2].tilemapAdr;
@@ -2218,6 +2609,8 @@ static const Hd2dScene *Capture(void) {
                                                         submodule_index == 18 || submodule_index == 19);
   s.lamp = s.dark && s.cover_on && (hdr_dungeon_dark_with_lantern || (changing_room && s.lamp));
   if (s.dark) s.cover_on = false;
+  // The shadow of the bridge is a flat picture over the camp. On its walls the hard edges of it look like steps.
+  if (SpecialArea() == 3) s.cover_on = false;
   s.cover_behind = (ppu->screenEnabled[1] & 1) && !(ppu->screenEnabled[0] & 1) && (ppu->mathEnabled & 0x22) == 0x20 && ppu->addSubscreen && !ppu->subtractColor;
   s.sky_end = s.cover_behind && overworld_screen_index == 0x5b ? s.y0 + kHd2dMargin * 8 + 320 : 0;
   s.cover_fixed = ppu->fixedColorR | ppu->fixedColorG << 5 | ppu->fixedColorB << 10;
@@ -2246,7 +2639,7 @@ static const Hd2dScene *Capture(void) {
   s.floor_moves = player_is_indoors && dung_hdr_collision_2 == 2 && FindFloor(&s);
   s.floor_x = (int16)dung_floor_x_offs, s.floor_y = (int16)dung_floor_y_offs;
   s.rain = s.cover_on && !player_is_indoors && BYTE(overlay_index) == 0x9f;
-  s.brightness = ppu->brightness / 15.0f;
+  s.brightness = s.crossing ? 1 : ppu->brightness / 15.0f * even;
   s.mood = kHd2dMood_None;
   if (!s.indoors && s.grove) s.mood = save_ow_event_info[0x80] & 0x40 ? kHd2dMood_GroveClear : kHd2dMood_GroveFog;
   else if (!s.indoors && s.falls) s.mood = kHd2dMood_Falls;
@@ -2273,6 +2666,21 @@ static const Hd2dScene *Capture(void) {
   }
   if (s.warp) s.cover_x = stays ? kept.x : (int16)(BG1HOFS_copy2 - BG2HOFS_copy2), s.cover_y = stays ? kept.y : (int16)(BG1VOFS_copy2 - BG2VOFS_copy2);
   if (stays) s.mood = kept.mood, s.rain = kept.rain, s.cover_behind = kept.behind, s.cover_on = kept.on, s.cover_half = kept.half, s.cover_dark = kept.dark, s.cover_figures = kept.figures, s.sky_end = kept.sky_end, s.cover_fixed = kept.fixed;
+  if (s.cover_stays) {
+    s.mood = g_cross.mood, s.rain = g_cross.rain, s.cover_behind = g_cross.behind, s.cover_on = g_cross.on, s.cover_half = g_cross.half, s.cover_dark = g_cross.dark;
+    s.cover_figures = g_cross.figures, s.sky_end = g_cross.sky_end, s.cover_fixed = g_cross.fixed, s.cover_x = g_cross.x, s.cover_y = g_cross.y;
+  }
+  if (s.crossing) s.hud_on = g_cross.hud;
+  KeepForCrossing(&s);
+  if (getenv("SPUR")) {  // for checks: how bright Link's own colours are and how many pieces he has
+    int light = 0, pieces = 0;
+    for (int i = 240; i < 256; i++) for (int k = 0; k < 15; k += 5) light += s.cgram[i] >> k & 31;
+    for (int i = 0; i < s.num_parts; i++) pieces += s.parts[i].figure >= 0 && s.parts[i].figure / 32 % 8 == kHd2dOwner_Link;
+    uint32 live = 0, used = 0;
+    for (int i = 0; i < 0x200; i++) live = live * 31 + ppu->vram[0x4000 + i], used = used * 31 + s.vram[0x4000 + i];
+    printf("bild anim %d dma %x %x tiles %08x %08x cam %d,%d\n", link_animation_steps, dma_source_addr_3, dma_source_addr_0, live, used, BG2HOFS_copy2, BG2VOFS_copy2);
+    printf("spur sub %d step %d cross %d area %x light %d pieces %d at %d,%d bright %.2f\n", submodule_index, subsubmodule_index, g_cross.state, overworld_screen_index, light, pieces, link_x_coord, link_y_coord, s.brightness);
+  }
   if (s.indoors && !s.warp && BYTE(cur_palace_index_x2) < 28) s.mood = kHd2dMood_Palace + (BYTE(cur_palace_index_x2) >> 1);
   s.nowhere = main_module_index == 18 && !(ppu->screenEnabled[0] & 2);
   if (s.nowhere) {
@@ -2285,11 +2693,18 @@ static const Hd2dScene *Capture(void) {
   s.iris = main_module_index != 15 && !opens && !(main_module_index == 18 && submodule_index == 3) ? -1 : (opens && !(main_module_index == 16 ? submodule_index : subsubmodule_index)) ? 0 : IntMin(spotlight_var1, 126) / 126.0f;
   s.iris_px = main_module_index == 14 && submodule_index == 5 && subsubmodule_index >= 2 ? spotlight_var1 : 0;
   if (s.iris_px) s.iris = 0.3f;
+  s.bump = 0, s.flame = false;
+  for (int k = 0; k < 10; k++) if (ancilla_type[k] == 0x2f) s.flame = true, s.flame_x = (int16)Ancilla_GetX(k) + 8, s.flame_y = (int16)Ancilla_GetY(k) + 12;
+  for (int k = 0; k < 10; k++) if (ancilla_type[k] == 0x1d && !player_is_indoors) s.bump = 1 + (link_direction_facing >> 1 & 3);
   s.shake_x = (int16)bg1_x_offset, s.shake_y = (int16)bg1_y_offset;
   s.view_x = (int16)BG2HOFS_copy2 + 128, s.view_y = (int16)BG2VOFS_copy2 + 112;
   s.in_pipe = s.indoors && link_visibility_status == 12 && s.rooms[0].num_mouths;
   s.room_scroll = s.indoors && main_module_index == 7 && (submodule_index == 1 || submodule_index == 2);
   s.in_mouth = s.deep_in = false, s.caped = g_cape_first >= 0 && link_cape_mode;
+  for (int k = 0; k < 16; k++)
+    s.walks[k] = sprite_state[k] == 9 && sprite_z[k] == 0 ? WalksOnFeet(sprite_type[k]) : 0, s.walks_x[k] = (sprite_x_lo[k] | sprite_x_hi[k] << 8) + 8;
+  for (int k = 0; k < 16; k++) s.breathes[k] = sprite_state[k] == 9 && sprite_z[k] == 0 ? Breathes(sprite_type[k]) : 0, s.heading[k] = LooksTo(k);
+  s.heading[16] = link_direction_facing == 0 ? 3 : link_direction_facing == 2 ? 2 : link_direction_facing == 4 ? 1 : 0;
   for (int m = 0; s.indoors && m < s.rooms[0].num_mouths; m++) {
     const Hd2dRoom *r = &s.rooms[0];
     const int at = r->mouths[m], way = at >> 12, w = way < 2 ? 32 : 48, h = way < 2 ? 48 : 32;
@@ -2298,9 +2713,10 @@ static const Hd2dScene *Capture(void) {
     s.in_mouth = true;
     s.deep_in = way == 0 ? y > 12 : way == 2 ? x > 14 : way == 3 ? x < w - 14 : false;  // into one that opens to the south one can look
   }
-  s.focus_x = link_x_coord + 8, s.focus_y = link_y_coord + 24 - g_jump_lift, s.below = s.indoors && link_is_on_lower_level;
+  s.focus_x = link_x_coord + 8, s.focus_y = link_y_coord + 24 - g_jump_lift;
+  s.below = PartBelow(kHd2dOwner_Link, 0);
   if (getenv("NOHUD")) s.hud_on = false;  // for pictures
-  if (g_hd2d_dev_zoom > 1 && s.indoors) s.view_x = s.focus_x = s.x0 + 80 * 8 - 256, s.view_y = s.focus_y = s.y0 + 80 * 8 - 270, s.hud_on = s.cover_on = s.cover_behind = s.dark = false;
+  if (g_hd2d_dev_zoom > 1 && s.indoors) s.view_x = s.focus_x = s.x0 + s.rooms[0].x * 8 + 256, s.view_y = s.focus_y = s.y0 + s.rooms[0].y * 8 + 242, s.hud_on = s.cover_on = s.cover_behind = s.dark = false;
   return &s;
 }
 
@@ -2363,7 +2779,7 @@ static const Hd2dScene *CaptureScene(void) {
   if ((!story && main_module_index != 26) || !Hd2dScene_Available()) return Capture();
   const uint16 x = link_x_coord, y = link_y_coord, h = BG2HOFS_copy2, v = BG2VOFS_copy2;
   const uint8 inside = player_is_indoors;
-  attract_sequence_kept = story ? attract_sequence : 0;
+  attract_sequence_kept = story ? attract_sequence : 0, attract_state_kept = story ? attract_state : 0;
   if (story) {  // the picture is given within the room
     player_is_indoors = 1;
     BG2HOFS_copy2 = (dungeon_room_index & 15) * 512 + (BG2HOFS_copy & 511), BG2VOFS_copy2 = (dungeon_room_index >> 4) * 512 + (BG2VOFS_copy & 511);

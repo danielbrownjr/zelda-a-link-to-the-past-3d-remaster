@@ -47,8 +47,14 @@ enum {
 
   kFeatures0_DimFlashes = 65536,
 
-  // The overworld without stops between its areas, see hd2d/seamless.h. Only with the 3D view.
+  // The overworld without stops between its areas, see hd2d/seamless.h.
   kFeatures0_SeamlessWorld = 131072,
+
+  // v1.5 gameplay decisions use the existing per-step replay patch stream.
+  // Older recordings leave these bits clear and keep their original rules.
+  kFeatures0_ForestFallback = 262144,
+  kFeatures0_FastCrossing = 524288,
+  kFeatures0_Winter = 1048576,
 };
 
 #define enhanced_features0 (*(uint32*)(g_ram+0x64c))

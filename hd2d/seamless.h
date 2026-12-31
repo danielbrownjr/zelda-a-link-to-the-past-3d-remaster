@@ -21,6 +21,7 @@ const uint16 *Seamless_Map(int area);       // 64 x 64 blocks of an area that is
 // Each step of the game, before and after Link has moved.
 void Seamless_BeginStep(void);
 bool Seamless_EndStep(void);                // true: the borders are taken care of
+void Seamless_LeaveForClassic(void);        // accepted classic exit after direction and recoil checks
 void Seamless_FollowLink(void);             // before the camera moves: brings it back to him, e.g. after he left a house near a border
 void Seamless_Followers(void);              // once in each step: enemies that came with him and are too far turn back
 bool Seamless_Away(int area, int home);    // this enemy is walking around or beaten: not to be set up a second time

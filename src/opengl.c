@@ -11,6 +11,7 @@
 #include "config.h"
 #include "hd2d/hd2d.h"
 #include "hd2d/settings.h"
+#include "hd2d/states.h"
 #ifdef __ANDROID__
 #include "graphics_report.h"
 #endif
@@ -70,6 +71,7 @@ static bool ReportGraphicsErrors(const char *operation) {
 // Waiting for the screen keeps pictures whole. The main loop still keeps the time: a picture that comes late
 // is followed by one left out, and on a faster screen the game is not faster.
 static void SwapWindow(void) {
+  if (OpenGLRenderer_ContextLost()) return;
   bool draw_error = ReportGraphicsErrors("frame draw failed");
 #ifdef __ANDROID__
   if (g_diagnostic_scene) g_diagnostic_rendered = g_was_3d && !draw_error;
@@ -93,6 +95,10 @@ static void SwapWindow(void) {
 #ifdef POCKET_MEASURE
   Qual_AfterSwap();
 #endif
+}
+
+bool OpenGLRenderer_PreviewError(void) {
+  return OpenGLRenderer_ContextLost() || ReportGraphicsErrors("save state preview failed");
 }
 
 static bool OpenGLRenderer_InitContext(SDL_Window *window, SDL_GLContext adopted) {
@@ -171,6 +177,7 @@ static bool OpenGLRenderer_InitContext(SDL_Window *window, SDL_GLContext adopted
     }
   }
   if (!glGenVertexArrays || !glBindFramebuffer || !glCreateProgram || !glCreateShader ||
+      !glReadPixels || !glBlitFramebuffer || !glCheckFramebufferStatus ||
       !glTexSubImage2D || !glDrawArrays || !glColorMaski || !glEnablei) {
     failure = "Could not load required OpenGL functions.";
     fprintf(stderr, "%s\n", failure);
@@ -351,6 +358,7 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
 }
 
 static void OpenGLRenderer_Release(bool current) {
+  Hd2dStates_ReleaseGraphics(current);
   Hd2d_ReleaseGraphics(current);
   if (g_glsl_shader) GlslShader_Destroy(g_glsl_shader, current);
   g_glsl_shader = NULL;
@@ -453,6 +461,12 @@ static void OpenGLRenderer_BeginDraw(int width, int height, uint8 **pixels, int 
   *pitch = width * 4;
 }
 
+// The pictures of the save states, where the picture of the game lies flat in the window.
+static void ShowStates(int window_h, int x, int y, int w, int h) {
+  const int top = window_h - y - h;
+  Hd2dStates_Frame(window_h, x, top, w, h, x, top, (float)w / g_draw_width, (float)h / g_draw_height);
+}
+
 static void OpenGLRenderer_EndDraw() {
 #ifdef __ANDROID__
   g_diagnostic_rendered = false;
@@ -524,6 +538,9 @@ static void OpenGLRenderer_EndDraw() {
   }
 #endif
   if (g_was_3d) {
+    // The menu lies in the middle, each of its pixels as large as a whole number of pixels of the window.
+    int dot = drawable_height / 224 > 1 ? drawable_height / 224 : 1;
+    Hd2dStates_Frame(drawable_height, 0, 0, drawable_width, drawable_height, (drawable_width - 256 * dot) / 2, (drawable_height - 224 * dot) / 2, dot, dot);
     SwapWindow();
     return;
   }
@@ -532,6 +549,7 @@ static void OpenGLRenderer_EndDraw() {
   if (!g_diagnostic_scene)
 #endif
   if (g_glsl_shader == NULL && Hd2d_DrawFlat(g_texture.gl_texture, g_draw_height, 0, drawable_width, drawable_height, viewport_x, viewport_y, viewport_width, viewport_height)) {
+    ShowStates(drawable_height, viewport_x, viewport_y, viewport_width, viewport_height);
     SwapWindow();
     return;
   }
@@ -546,6 +564,7 @@ static void OpenGLRenderer_EndDraw() {
 
   if (g_glsl_shader) {
     if (GlslShader_Render(g_glsl_shader, &g_texture, viewport_x, viewport_y, viewport_width, viewport_height)) {
+      ShowStates(drawable_height, viewport_x, viewport_y, viewport_width, viewport_height);
       SwapWindow();
       return;
     }
@@ -557,6 +576,8 @@ static void OpenGLRenderer_EndDraw() {
   glViewport(viewport_x, viewport_y, viewport_width, viewport_height);
   glUseProgram(g_program);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+  ShowStates(drawable_height, viewport_x, viewport_y, viewport_width, viewport_height);
   SwapWindow();
 }
 

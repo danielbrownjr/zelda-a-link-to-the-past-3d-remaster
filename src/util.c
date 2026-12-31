@@ -47,8 +47,7 @@ const char *StringStartsWithNoCase(const char *a, const char *b) {
   }
 }
 
-uint8 *ReadWholeFileBounded(const char *name, size_t max_size, size_t *length) {
-  FILE *f = fopen(name, "rb");
+static uint8 *ReadBoundedStream(FILE *f, size_t max_size, size_t *length) {
   if (!f) return NULL;
   long end;
   if (fseek(f, 0, SEEK_END) != 0 || (end = ftell(f)) < 0 ||
@@ -76,6 +75,14 @@ uint8 *ReadWholeFileBounded(const char *name, size_t max_size, size_t *length) {
   }
   if (length) *length = size;
   return buffer;
+}
+
+uint8 *ReadWholeFileBounded(const char *name, size_t max_size, size_t *length) {
+  return ReadBoundedStream(fopen(name, "rb"), max_size, length);
+}
+
+uint8 *ReadRegularFileBounded(const char *name, size_t max_size, size_t *length) {
+  return ReadBoundedStream(OpenRegularFileForRead(name), max_size, length);
 }
 
 uint8 *ReadWholeFile(const char *name, size_t *length) {

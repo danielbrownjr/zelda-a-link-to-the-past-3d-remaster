@@ -33,6 +33,7 @@
 #include "qualification.h"
 #endif
 #include "audio.h"
+#include "hd2d/states.h"
 #include "hd2d/settings.h"
 #include "hd2d/first_start.h"
 #include "hd2d/language.h"
@@ -40,6 +41,8 @@
 #include "hd2d/dev.h"
 #include "hd2d/hd2d.h"
 #include "hd2d/drama.h"
+#include "hd2d/figures.h"
+#include "hd2d/teleport.h"
 static SDL_GameController *g_gamepad;  // the last one that was plugged in
 
 static bool g_run_without_emu = 0;
@@ -139,6 +142,48 @@ void ChangeWindowScale(int scale_step) {
   } else {
     SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
   }
+}
+
+static int WindowScaleOfScreen(int *w, int *h) {  // the size in pixels; returns how many of them make one point, times 100
+  int pw, ph;
+  SDL_GetWindowSize(g_window, &pw, &ph);
+  *w = pw, *h = ph;
+  if (SDL_GetWindowFlags(g_window) & SDL_WINDOW_OPENGL) SDL_GL_GetDrawableSize(g_window, w, h);
+  return pw > 0 ? *w * 100 / pw : 100;
+}
+
+bool Hd2dWindow_Size(int *w, int *h) {
+  if (!g_window || g_screen || (SDL_GetWindowFlags(g_window) & (SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_FULLSCREEN))) return false;
+  WindowScaleOfScreen(w, h);
+  return true;
+}
+
+static void SetWindowHeight(int height) {  // a 16:9 window of so many pixels, in the middle of its screen
+  int w, h;
+  const int scale = WindowScaleOfScreen(&w, &h);
+  SDL_RestoreWindow(g_window);  // a maximized one does not change its size
+  SDL_SetWindowSize(g_window, height * 16 / 9 * 100 / scale, height * 100 / scale);
+  const int screen = IntMax(SDL_GetWindowDisplayIndex(g_window), 0);
+  SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED_DISPLAY(screen), SDL_WINDOWPOS_CENTERED_DISPLAY(screen));
+}
+
+void Hd2dWindow_Step(int by) {  // by 0: the next one, after the largest the smallest
+  static const int kHeights[] = { 540, 720, 900, 1080, 1260, 1440, 1800, 2160 };
+  int w, h;
+  if (!Hd2dWindow_Size(&w, &h)) return;
+  const int scale = WindowScaleOfScreen(&w, &h);
+  SDL_Rect r;
+  if (SDL_GetDisplayUsableBounds(IntMax(SDL_GetWindowDisplayIndex(g_window), 0), &r) != 0) return;
+  int fits[countof(kHeights)], n = 0;
+  for (int i = 0; i < (int)countof(kHeights); i++)
+    if (kHeights[i] * 16 / 9 * 100 / scale <= r.w && kHeights[i] * 100 / scale <= r.h) fits[n++] = kHeights[i];
+  if (!n) return;
+  int to = -1;
+  if (by < 0) { for (int i = 0; i < n; i++) if (fits[i] < h) to = fits[i]; }
+  else for (int i = n - 1; i >= 0; i--) if (fits[i] > h) to = fits[i];
+  if (to < 0 && by == 0) to = fits[0];
+  if (to < 0) return;
+  SetWindowHeight(g_hd2d_prefs.window_h = to);
 }
 
 // Some features of screens and other programs only work with 2: there the graphics driver never takes the screen for itself.
@@ -414,6 +459,8 @@ int main(int argc, char** argv) {
     kPalette_DungBgMain[0x486] = 0x57;
   }
   LoadLinkGraphics();
+  LinkFigures_Load();
+  LinkFigures_Use(LinkFigures_Find(g_hd2d_prefs.figure));
 
   ZeldaInitialize();
   g_zenv.ppu->extraLeftRight = UintMin(g_config.extended_aspect_ratio, kPpuExtraLeftRight);
@@ -517,6 +564,7 @@ int main(int argc, char** argv) {
   g_window = window;
 #ifndef __ANDROID__
   SDL_SetWindowHitTest(window, HitTestCallback, NULL);
+  if (g_hd2d_prefs.window_h && !g_hd2d_prefs.fullscreen) SetWindowHeight(g_hd2d_prefs.window_h);
   SetScreen(g_hd2d_prefs.fullscreen);
 #endif
 
@@ -720,6 +768,13 @@ int main(int argc, char** argv) {
 #ifdef __ANDROID__
     Hd2dLanguage_Frame();
 #endif
+    // Only dispatch a confirmed slot on the game thread after surface/focus
+    // recovery. The loading command seals any measurement window.
+    bool save;
+    int slot;
+    if (Hd2dStates_Take(&save, &slot))
+      HandleCommand((save ? kKeys_Save : kKeys_Load) + slot, true);
+
     if (Hd2dSettings_Open()) {
 #ifdef __ANDROID__
       Qual_Boundary(kQualSettings);
@@ -933,9 +988,9 @@ static void HandleCommand_Locked(uint32 j, bool pressed) {
   if (j <= kKeys_ReplayRef_Last || j == kKeys_Reset) Qual_Boundary(kQualLoading);
 #endif
   if (j <= kKeys_Load_Last) {
-    SaveLoadSlot(kSaveLoad_Load, j - kKeys_Load);
+    if (!SaveLoadSlot(kSaveLoad_Load, j - kKeys_Load)) Hd2d_ShowText("COULD NOT LOAD STATE");
   } else if (j <= kKeys_Save_Last) {
-    SaveLoadSlot(kSaveLoad_Save, j - kKeys_Save);
+    if (!SaveLoadSlot(kSaveLoad_Save, j - kKeys_Save)) Hd2d_ShowText("COULD NOT SAVE STATE");
   } else if (j <= kKeys_Replay_Last) {
     SaveLoadSlot(kSaveLoad_Replay, j - kKeys_Replay);
   } else if (j <= kKeys_LoadRef_Last) {
@@ -958,6 +1013,7 @@ static void HandleCommand_Locked(uint32 j, bool pressed) {
       break;
     }
     case kKeys_Reset:
+      Hd2dStates_CancelCapture();
       ZeldaReset(true);
       break;
     case kKeys_Pause: g_paused = !g_paused; break;
@@ -994,13 +1050,25 @@ static void SettingsKey(int key, int cmd) {
   SDL_LockMutex(g_audio_mutex);
   Hd2dSettings_Key(key, cmd);
   SDL_UnlockMutex(g_audio_mutex);
+#ifndef __ANDROID__
   SetScreen(g_hd2d_prefs.fullscreen);
+#endif
 }
 
 static void HandleInput(int keyCode, int keyMod, bool pressed) {
   int j = FindCmdForSdlKey(keyCode, keyMod);
+  // A key may be let go while Shift, Ctrl or Alt is down, as with Alt+Tab. What it held must still end.
+  if (!pressed && !j)
+    j = FindCmdForSdlKey(keyCode, 0);
   if (pressed && Hd2dSettings_Open() && j != kKeys_Fullscreen) {
     SettingsKey(keyCode, j);
+    return;
+  }
+  // For finding faults: . and , jump to the next room of the dungeon and back. Only with HD2D_ROOMS=1.
+  if (pressed && (keyCode == SDLK_PERIOD || keyCode == SDLK_COMMA) && getenv("HD2D_ROOMS")) {
+    char title[96];
+    Hd2dRooms_Step(keyCode == SDLK_PERIOD ? 1 : -1, title, sizeof(title));
+    SDL_SetWindowTitle(g_window, title);
     return;
   }
   if (j != 0)
@@ -1043,6 +1111,11 @@ static void HandleGamepadInput(int button, bool pressed) {
   g_gamepad_modifiers ^= 1 << button;
   if (pressed)
     g_gamepad_last_cmd[button] = FindCmdForGamepadButton(button, g_gamepad_modifiers);
+  if (pressed && Hd2dSettings_WantsButton()) {
+    Hd2dSettings_Button(button);
+    g_gamepad_last_cmd[button] = 0;
+    return;
+  }
   if (pressed && Hd2dSettings_Open()) {
     SettingsKey(0, g_gamepad_last_cmd[button]);
     return;

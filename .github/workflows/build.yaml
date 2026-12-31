@@ -10,6 +10,7 @@ on:
     - feat/hyrule-01-android-bootstrap
     - feat/hyrule-02-standalone-gameplay
     - feat/hyrule-03-device-qualification
+    - feat/hyrule-04b-v15-integration
   pull_request:
   workflow_dispatch:
 
@@ -53,7 +54,7 @@ jobs:
         sh android/tests/run-qualification.sh
         sh android/tests/run-gamepad.sh
         python3 android/tests/test-summary.py -v
-        make -j2 test-rom-free
+        make -j2 test-terrain test-rom-free
         cc -std=c17 -I. -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-stick.c -o "$RUNNER_TEMP/test-stick"
         "$RUNNER_TEMP/test-stick"
         python3 -m pip install Pillow==11.0.0 PyYAML==6.0.3
@@ -72,7 +73,8 @@ jobs:
     if: >-
       github.ref == 'refs/heads/feat/hyrule-01-android-bootstrap' ||
       github.ref == 'refs/heads/feat/hyrule-02-standalone-gameplay' ||
-      github.ref == 'refs/heads/feat/hyrule-03-device-qualification'
+      github.ref == 'refs/heads/feat/hyrule-03-device-qualification' ||
+      github.ref == 'refs/heads/feat/hyrule-04b-v15-integration'
     # This hosted image includes the Android SDK and its command-line tools.
     runs-on: ubuntu-24.04
     steps:

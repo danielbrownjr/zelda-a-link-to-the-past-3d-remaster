@@ -8,6 +8,7 @@ bool OpenGLRenderer_RecreateContext(void);
 bool OpenGLRenderer_RecoverLostContext(SDL_Window *window, bool replaced_by_sdl);
 bool OpenGLRenderer_ContextIsCurrent(SDL_Window *window);
 bool OpenGLRenderer_ContextLost(void);
+bool OpenGLRenderer_PreviewError(void);
 
 #ifdef __ANDROID__
 struct Hd2dScene;

@@ -3,6 +3,7 @@
 #include "hd2d/seamless.h"
 #include "hd2d/gameplay_state.h"
 #include "hd2d/scene.h"
+#include "hd2d/hd2d.h"
 #include "zelda_rtl.h"
 #include "variables.h"
 #include "misc.h"
@@ -17,6 +18,8 @@
 #include "util.h"
 #include "audio.h"
 #include "assets.h"
+#include "hd2d/figures.h"
+#include "hd2d/states.h"
 ZeldaEnv g_zenv;
 uint8 g_ram[131072];
 
@@ -531,6 +534,7 @@ static void LoadSnesState(SaveLoadFunc *func, void *ctx, bool legacy) {
 
   ZeldaRestoreMusicAfterLoad_Locked(false);
   ZeldaApuUnlock();
+  LinkFigures_Again();
   EmuSynchronizeWholeState();
 }
 
@@ -926,6 +930,7 @@ bool ZeldaRunFrame(int inputs) {
 
   frame_ctr_dbg++;
 
+  const bool winter = Hd2d_SeasonStep();
   bool is_replay = state_recorder.replay_mode;
 
   // Either copy state or apply state
@@ -952,8 +957,16 @@ bool ZeldaRunFrame(int inputs) {
         StateRecorder_RecordPatchByte(&state_recorder, kRam_BugsFixed, &g_ram[kRam_BugsFixed], 1);
       }
 
+      // Only live steps sample preferences. Replays receive these decisions
+      // from the original stream even if the date, view or draw rate differs.
+      const bool outside = !player_is_indoors && overworld_screen_index < 0x80;
+      const bool ordinary = outside && main_module_index == 9;
       const uint32 wanted_features = (g_wanted_zelda_features & ~kFeatures0_SeamlessWorld) |
-          (g_seamless_wanted ? kFeatures0_SeamlessWorld : 0);
+          (g_seamless_wanted ? kFeatures0_SeamlessWorld : 0) |
+          (ordinary && !submodule_index && g_seamless_wanted ? kFeatures0_ForestFallback : 0) |
+          (ordinary && submodule_index >= 13 && submodule_index <= 22 ? kFeatures0_FastCrossing : 0) |
+          (outside && winter && !savegame_is_darkworld && sram_progress_indicator >= 2 &&
+           BYTE(overlay_index) != 0x9f ? kFeatures0_Winter : 0);
       if (enhanced_features0 != wanted_features) {
         enhanced_features0 = wanted_features;
         EmuSyncMemoryRegion(&enhanced_features0, sizeof(enhanced_features0));
@@ -995,6 +1008,7 @@ bool ZeldaRunFrame(int inputs) {
     EmuSyncMemoryRegion(&irq_flag, 1);
     zelda_snes_dummy_write(NMITIMEN, 0x81);
   }
+  LinkFigures_Frame();
   ZeldaPushApuState();
 
   return is_replay;
@@ -1040,33 +1054,38 @@ static const char *const kReferenceSaves[] = {
   "Chapter 13 - After Ganon's Tower.sav",
 };
 
-void SaveLoadSlot(int cmd, int which) {
-  if (Seamless_IsPreview()) return;
+bool SaveLoadSlot(int cmd, int which) {
+  if (Seamless_IsPreview() || which < 0 || cmd < kSaveLoad_Save || cmd > kSaveLoad_Replay) return false;
   char name[128];
-  if (which < 0) return;
   if (which & 256) {
-    if (cmd == kSaveLoad_Save || (size_t)(which - 256) >= countof(kReferenceSaves)) return;
+    if (cmd == kSaveLoad_Save || (size_t)(which - 256) >= countof(kReferenceSaves)) return false;
     snprintf(name, sizeof(name), "saves/ref/%s", kReferenceSaves[which - 256]);
   } else {
     snprintf(name, sizeof(name), "saves/save%d.sav", which);
   }
   if (cmd == kSaveLoad_Save) {
-    if (AtomicWriteFile(name, StateRecorder_Save, &state_recorder))
-      printf("*** Saved slot %d\n", which);
-    return;
+    if (!AtomicWriteFile(name, StateRecorder_Save, &state_recorder)) return false;
+    // Only a committed replacement can invalidate the old slot's preview.
+    Hd2dStates_Saved(which);
+    printf("*** Saved slot %d\n", which);
+    return true;
   }
 
   size_t length = 0;
-  uint8 *file = ReadWholeFileBounded(name, kMaxSnapshotFile, &length);
+  uint8 *file = ReadRegularFileBounded(name, kMaxSnapshotFile, &length);
   if (!file) {
     if (errno != ENOENT) fprintf(stderr, "Unable to read %s.\n", name);
-    return;
+    return false;
   }
-  if (StateRecorder_Load(&state_recorder, (MemBlk){file, length}, cmd == kSaveLoad_Replay))
+  bool ok = StateRecorder_Load(&state_recorder, (MemBlk){file, length}, cmd == kSaveLoad_Replay);
+  if (ok) {
+    Hd2dStates_CancelCapture();
     printf("*** %s slot %d\n", cmd == kSaveLoad_Load ? "Loaded" : "Replaying", which);
-  else
+  } else {
     fprintf(stderr, "%s is invalid or incompatible. The current game was kept.\n", name);
+  }
   free(file);
+  return ok;
 }
 
 typedef struct StateRecoderMultiPatch {

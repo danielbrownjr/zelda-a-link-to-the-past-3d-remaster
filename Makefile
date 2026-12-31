@@ -15,7 +15,7 @@ else
     SDLFLAGS:=$(shell sdl2-config --libs) -lm -pthread
 endif
 
-.PHONY: all clean clean_obj clean_gen
+.PHONY: all clean clean_obj clean_gen test-terrain
 
 all: $(TARGET_EXEC) zelda3_assets.dat
 $(TARGET_EXEC): $(OBJS) $(RES)
@@ -35,7 +35,7 @@ zelda3_assets.dat:
 
 clean: clean_obj clean_gen
 clean_obj:
-	@$(RM) $(OBJS) $(TARGET_EXEC) tests/hyrule-test tests/main-under-test.o tests/test-app.o
+	@$(RM) $(OBJS) $(TARGET_EXEC) tests/hyrule-test tests/main-under-test.o tests/test-app.o tests/terrain-test.out
 clean_gen:
 	@$(RM) $(RES) zelda3_assets.dat assets/zelda3_assets.dat assets/*.txt tables/*.png assets/sprites/*.png assets/*.yaml
 	@rm -rf assets/__pycache__ assets/dungeon assets/img assets/overworld assets/sound
@@ -52,7 +52,7 @@ OBJCOPY ?= objcopy
 tests/main-under-test.o: src/main.o Makefile
 	$(OBJCOPY) --redefine-sym main=ZeldaDesktopMain $< $@
 
-tests/test-app.o: tests/test-app.cpp $(wildcard hd2d/*.h src/*.h snes/*.h)
+tests/test-app.o: tests/test-app.cpp $(wildcard tests/*.inc) $(wildcard hd2d/*.h src/*.h snes/*.h)
 	$(CXX) -std=c++17 -c $(CFLAGS) $< -o $@
 
 tests/hyrule-test: tests/test-app.o tests/main-under-test.o $(filter-out src/main.o,$(OBJS))
@@ -65,3 +65,10 @@ tests/hyrule-test: tests/test-app.o tests/main-under-test.o $(filter-out src/mai
 	  -Wl,--wrap=Intro_InitializeMemory_darken -Wl,--wrap=Overworld_LoadAllPalettes -Wl,--wrap=LoadOverworldSongs \
 	  -Wl,--wrap=Palette_SpecialOw -Wl,--wrap=Sprite_OverworldReloadAll_justLoad_Seamless \
 	  -Wl,--wrap=Gfx_SpritesLoaded -Wl,--wrap=Gfx_SpriteColoursLoaded -Wl,--wrap=Sprite_ListOfArea $(SDLFLAGS)
+
+# ROM-free terrain checks. Use production mesh builders without the game entry point.
+test-terrain: tests/terrain-test.out
+	./tests/terrain-test.out
+
+tests/terrain-test.out: tests/terrain-test.cpp hd2d/terrain.o hd2d/rooms.o hd2d/towers.o hd2d/grove.o hd2d/pipes.o
+	$(CXX) -std=c++17 $(CFLAGS) $^ -o $@ $(LDFLAGS)
