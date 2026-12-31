@@ -4,7 +4,7 @@ This integration combines the alpha.3 candidate with upstream v1.5 at
 `f4be819d44519fbc9d2132a2f7e7e0bb223bcfbd`. The Android application still uses
 the [standalone launcher and vanilla adventure](android-standalone.md) and
 [opt-in diagnostics](../android/qualification/README.md). Install the private
-debug build over the matching alpha.3 package. Keep the installed application
+alpha.4.1 debug build over the matching alpha.4 package. Keep the installed application
 and its data if Android reports a conflict.
 
 ## Input ownership
@@ -28,6 +28,25 @@ and its data if Android reports a conflict.
   an existing settings page through the dialog preserves that page. The game
   loop pauses simulation and audio for native settings. Focus loss clears
   held inputs and pending confirmation. Android owns fullscreen and resizing.
+
+Two single-player limitations remain. If a mapped **Pause** command is active,
+a pending native settings request opens after you unpause (H04B-AR-02).
+A different controller's stick click can discard a pending tap on the first
+controller (H04B-AR-03). Use one controller for the session menu.
+
+## View and seasonal gameplay
+
+On live steps, the session's HD-2D switch gates winter ice, bare trees and
+shortened crossing fades. Original 2D keeps shallow water, apple and bee
+drops and normal fades. The seamless forest fallback is independent of the
+view. Replays use recorded decisions, including any recorded by alpha.4.
+
+The switch does not report what the last frame showed. Automatic setup
+fallback clears it for subsequent live steps. Context replacement preserves
+it. An unavailable renderer can still show 2D with the switch on, for example
+after re-enabling HD-2D during a latched setup failure. Leave the switch off
+if recovery fails. A snapshot restores the recorded state before the next
+live step applies current preferences.
 
 ## Comparing the camera
 

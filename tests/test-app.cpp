@@ -654,6 +654,9 @@ extern "C" int SDLCALL __wrap_SDL_GL_GetAttribute(SDL_GLattr attr, int *value) {
 
 #include "states-cases.inc"
 
+static void TestViewPolicy(const RendererFuncs *draw);
+static void CheckFallbackPolicy();
+
 static void TestGraphics(const char *mode, const char *shader_path) {
   Require(SDL_Init(SDL_INIT_VIDEO) == 0, SDL_GetError());
   const bool gles = std::strncmp(mode, "gles-", 5) == 0;
@@ -695,6 +698,9 @@ static void TestGraphics(const char *mode, const char *shader_path) {
       TestFrameFixtures(funcs, shader_path);
     } else if (std::strcmp(mode, "v15-graphics") == 0) {
       TestV15Graphics(funcs, gles);
+      CheckFallbackPolicy();
+    } else if (std::strcmp(mode, "view-policy-skip") == 0) {
+      TestViewPolicy(&funcs);
     } else if (std::strcmp(mode, "post-effects") == 0) {
       SetOverworld(2, false);
       Hd2d_SetEnabled(true, true);
@@ -1263,6 +1269,19 @@ extern "C" void __wrap_Module_MainRouting() {
   if (frame_counter % 4 == 1) irq_flag = 0xff;
 }
 
+static void InstallSimulationAssets() {
+  g_asset_ptrs[70] = reinterpret_cast<const uint8 *>(blocks);
+  g_asset_sizes[70] = sizeof(blocks);
+  fixture_tile_attributes[1] = 9;
+  for (int area = 0; area < 64; area++)
+    fixture_area_sizes[area] = Seamless_AreaAt((area & 7) * 512 + 512, (area >> 3) * 512) != area;
+  g_asset_ptrs[107] = fixture_area_sizes;
+  g_asset_sizes[107] = sizeof(fixture_area_sizes);
+  g_asset_ptrs[108] = g_asset_ptrs[109] = fixture_area_look;
+  g_asset_ptrs[164] = fixture_tile_attributes;
+  g_asset_sizes[164] = sizeof(fixture_tile_attributes);
+}
+
 static void InitSimulation(bool seamless) {
   simulation_fixture = true;
   ZeldaInitialize();
@@ -1277,16 +1296,7 @@ static void InitSimulation(bool seamless) {
   BG2HOFS_copy2 = link_x_coord - 120;
   BG2VOFS_copy2 = link_y_coord - 100;
   g_zenv.ppu->extraLeftRight = 0;
-  g_asset_ptrs[70] = reinterpret_cast<const uint8 *>(blocks);
-  g_asset_sizes[70] = sizeof(blocks);
-  fixture_tile_attributes[1] = 9;
-  for (int area = 0; area < 64; area++)
-    fixture_area_sizes[area] = Seamless_AreaAt((area & 7) * 512 + 512, (area >> 3) * 512) != area;
-  g_asset_ptrs[107] = fixture_area_sizes;
-  g_asset_sizes[107] = sizeof(fixture_area_sizes);
-  g_asset_ptrs[108] = g_asset_ptrs[109] = fixture_area_look;
-  g_asset_ptrs[164] = fixture_tile_attributes;
-  g_asset_sizes[164] = sizeof(fixture_tile_attributes);
+  InstallSimulationAssets();
   Overworld_LoadGFXAndScreenSize();
   Overworld_SetCameraBoundaries(false, 2);
   Sprite_OverworldReloadAll_justLoad_Seamless(2);
@@ -1550,6 +1560,117 @@ static void TestForest() {
   SaveLoadSlot(kSaveLoad_Load, 24);
   Require(!__real_Hd2dScene_Capture()->crossing, "loading a snapshot discards old crossing artwork");
   std::puts("PASS wrapped crossing capture and interrupted snapshot artwork");
+}
+
+// Exercise the real tile and sprite consumers, including both kinds of tree drops.
+static void CheckSeasonalDrops(bool winter) {
+  TileDetect_ResetState();
+  TileDetect_ExecuteInner(9, 0, 7, false);
+  bool ice = tiledetect_icy_floor == 0x70 && !tiledetect_shallow_water;
+  bool water = tiledetect_shallow_water == 7 && !tiledetect_icy_floor;
+  auto spawns = [](void (*release)(int), uint8 type) {
+    std::fill_n(sprite_state, 16, 0);
+    sprite_ai_state[0] = sprite_E[0] = 0;
+    release(0);
+    int count = 0;
+    for (int i = 0; i < 16; ++i)
+      if (sprite_state[i] && sprite_type[i] == type) ++count;
+    return count;
+  };
+  int apples = spawns(Sprite_AC_Apple, 0xac), bees = spawns(Bee_DormantHive, 0x79);
+  std::printf("water=%d ice=%d bare=%d apples=%d bees=%d\n", water, ice, Hd2d_TreesBare(), apples, bees);
+  Require((winter ? ice : water) && Hd2d_TreesBare() == winter, "view gates winter water and trees");
+  Require(winter ? !apples && !bees : apples >= 3 && bees == 12, "view gates apple and bee release");
+}
+
+static void BeginViewCrossing(bool seamless) {
+  ForestArea(0, 4, true, seamless ? kFeatures0_SeamlessWorld : 0);
+  ForestPosition(240, 996, 0, 1);
+  record_forest_route = true;
+  g_ram[kRam_BugsFixed] = kBugFix_Latest;
+  PatchCommand('k');
+}
+
+static void TestViewPolicy(const RendererFuncs *draw) {
+  InitSimulation(false);
+  if (draw) SetOverworld(2, false);
+#ifdef POCKET_MEASURE
+  Qual_Start();
+  Qual_Enable(draw != nullptr);
+#endif
+  for (bool seamless : {false, true}) for (const char *season : {"4", "2", "0"}) for (bool hd : {false, true}) {
+    const bool winter = hd && *season == '4';
+    setenv("SEASON", season, 1);
+    Hd2d_SetEnabled(hd, true);
+    BeginViewCrossing(seamless);
+    uint64_t trace[34];
+    int steps = 0;
+    do {
+#ifdef POCKET_MEASURE
+      if (draw) Qual_BeginStep(Qual_Classify(main_module_index, submodule_index));
+#endif
+      Require(!ZeldaRunFrame(0), "live view policy");
+      trace[steps] = GameplayDigest();
+      std::printf("TRACE %d %s %d %d %016llx\n", seamless, season, hd, steps, (unsigned long long)trace[steps]);
+#ifdef POCKET_MEASURE
+      if (draw) Qual_EndSimulation(Qual_Classify(main_module_index, submodule_index));
+#endif
+      if (draw && steps % 5 == 0) {
+#ifdef POCKET_MEASURE
+        Qual_BeginRender();
+#endif
+        DrawColorFrame(*draw, false, false);
+        Require(GameplayDigest() == trace[steps] && Hd2d_IsOn(0) == hd, "draw preserves seasonal step");
+      }
+#ifdef POCKET_MEASURE
+      if (draw) Qual_EndStep();
+#endif
+      ++steps;
+    } while (submodule_index == 13 && steps < 34);
+    Require(SaveLoadSlot(kSaveLoad_Save, 25), "record view policy");
+    std::printf("seamless=%d season=%s hd=%d mosaic=%d ", seamless, season, hd, steps - 1);
+    CheckSeasonalDrops(winter);
+    Require(submodule_index == 14 && steps - 1 == (hd ? 3 : 33), "view gates mosaic duration independently of season");
+    if (!hd && !seamless) {
+      auto data = ReadBytes("saves/save25.sav");
+      Require(data.size() >= 32 && ReadLe32(&data[8]) == 0, "legacy control has no input or feature patches");
+    }
+    Hd2d_SetEnabled(!hd, true);
+    setenv("SEASON", winter ? "2" : "4", 1);
+    Require(SaveLoadSlot(kSaveLoad_Replay, 25), "load policy under opposite preferences");
+    for (int i = 0; i < steps; ++i) {
+      Require(ZeldaRunFrame(0) && GameplayDigest() == trace[i], "replay follows recorded view policy");
+      if (i == 1) {
+        Require(SaveLoadSlot(kSaveLoad_Save, 26), "snapshot mid-fade");
+        enhanced_features0 ^= kFeatures0_Winter | kFeatures0_FastCrossing;
+        Require(SaveLoadSlot(kSaveLoad_Load, 26) && GameplayDigest() == trace[i] &&
+                Hd2d_TreesBare() == winter && Hd2d_NoFade() == hd, "restore recorded decisions mid-fade");
+      }
+    }
+  }
+#ifdef POCKET_MEASURE
+  Qual_Enable(false);
+#endif
+  BeginViewCrossing(true);
+  setenv("SEASON", "4", 1);
+  Hd2d_SetEnabled(true, true);
+  Require(!ZeldaRunFrame(0) && Hd2d_TreesBare(), "live winter before view toggle");
+  Hd2d_Switch(0);
+  Require(!ZeldaRunFrame(0) && !Hd2d_TreesBare() && !Hd2d_NoFade(), "turn off before next live step");
+  Hd2d_Switch(0);
+  Require(!ZeldaRunFrame(0) && Hd2d_TreesBare() && Hd2d_NoFade(), "turn back on without a draw");
+  std::puts("PASS view policy, tree drops, water, mosaic, live toggles, replay with and without patches and restore");
+}
+
+static void CheckFallbackPolicy() {
+  // The injected upload failure has already switched the session to 2D.
+  simulation_fixture = true;
+  InstallSimulationAssets();
+  BeginViewCrossing(true);
+  setenv("SEASON", "4", 1);
+  Require(!ZeldaRunFrame(0) && !ZeldaRunFrame(0) && submodule_index == 13 &&
+          !Hd2d_TreesBare() && !Hd2d_NoFade(), "automatic fallback clears live winter and fast crossing");
+  std::puts("PASS 2D fallback on next live steps");
 }
 
 static void TestSeasonReplay() {
@@ -2397,6 +2518,8 @@ int main(int argc, char **argv) {
     TestForest();
   else if (std::strcmp(argv[1], "season-replay") == 0)
     TestSeasonReplay();
+  else if (std::strcmp(argv[1], "view-policy") == 0)
+    TestViewPolicy(nullptr);
   else if (std::strcmp(argv[1], "boundaries") == 0)
     TestBoundaries();
   else if (std::strcmp(argv[1], "background-transition") == 0 && argc >= 3)

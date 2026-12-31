@@ -76,10 +76,10 @@ def dump(apk, kind, *args):
     return tool(SDK / "aapt2", "dump", kind, apk, *args)
 
 
-def signature(apk, version):
+def signature(apk, version_code, version_name):
     badging = dump(apk, "badging")
-    require(badging.startswith(f"package: name='{PACKAGE}' versionCode='{version}' "
-                               f"versionName='0.1.0-alpha.{version}'"), "package or version")
+    require(badging.startswith(f"package: name='{PACKAGE}' versionCode='{version_code}' "
+                               f"versionName='{version_name}'"), "package or version")
     require("application-debuggable" in badging.splitlines(), "expected a debuggable APK")
     output = tool(SDK / "apksigner", "verify", "--verbose", "--print-certs", apk)
     digest = re.search(r"^Signer #1 certificate SHA-256 digest: ([0-9a-f]{64})$", output, re.M)
@@ -227,14 +227,16 @@ def payload(archive):
 
 
 def main(apk, reference=None):
-    badging, signer = signature(apk, 4)
+    badging, signer = signature(apk, 5, "0.1.0-alpha.4.1")
     print("PASS v2 Android Debug signature, certificate SHA-256", signer)
     if reference:
-        require(signature(reference, 3)[1] == signer, "alpha.3 signer mismatch")
-        require(sha256(reference.read_bytes()).hexdigest() ==
-                "30f5a7a9c2e3bdd7d69ce69eeb32cbbfb51d05e6bf3cc1b15e5cf72f1c523868",
-                "expected the reference alpha.3 reference")
-        print("PASS signer matches reference alpha.3 APK")
+        reference_sha = sha256(reference.read_bytes()).hexdigest()
+        require(reference_sha == "25470cb3adc7e6593ad1e4b9a665a5c5815233bfcca2b4278edfae3cb45b4c9e",
+                "expected the reference alpha.4 APK")
+        require(signature(reference, 4, "0.1.0-alpha.4")[1] == signer ==
+                "8ac3abd6d440bc72e1e959de48bcf90669ab6f957625cd6fa8c5b39ab57f6201",
+                "alpha.4 signer mismatch")
+        print("PASS signer matches reference alpha.4 APK, APK SHA-256", reference_sha)
     else:
         print("No reference APK supplied. Local signing continuity unchecked.")
     xml = manifest(apk, badging)

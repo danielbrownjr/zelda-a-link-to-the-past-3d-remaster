@@ -961,13 +961,15 @@ bool ZeldaRunFrame(int inputs) {
 
       // Only live steps sample preferences. Replays receive these decisions
       // from the original stream even if the date, view or draw rate differs.
+      // Session option, independent of the last draw and GL context readiness.
+      const bool hd2d = Hd2d_IsOn(0);
       const bool outside = !player_is_indoors && overworld_screen_index < 0x80;
       const bool ordinary = outside && main_module_index == 9;
       const uint32 wanted_features = (g_wanted_zelda_features & ~kFeatures0_SeamlessWorld) |
           (g_seamless_wanted ? kFeatures0_SeamlessWorld : 0) |
           (ordinary && !submodule_index && g_seamless_wanted ? kFeatures0_ForestFallback : 0) |
-          (ordinary && submodule_index >= 13 && submodule_index <= 22 ? kFeatures0_FastCrossing : 0) |
-          (outside && winter && !savegame_is_darkworld && sram_progress_indicator >= 2 &&
+          (hd2d && ordinary && submodule_index >= 13 && submodule_index <= 22 ? kFeatures0_FastCrossing : 0) |
+          (hd2d && outside && winter && !savegame_is_darkworld && sram_progress_indicator >= 2 &&
            BYTE(overlay_index) != 0x9f ? kFeatures0_Winter : 0);
       if (enhanced_features0 != wanted_features) {
         enhanced_features0 = wanted_features;

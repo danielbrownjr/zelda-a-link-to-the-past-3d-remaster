@@ -97,6 +97,23 @@ def test_transitions(harness, work, env):
         run([harness, "background-handoff", transition], work, env)
 
 
+def test_view_policy(harness, work, env, graphics):
+    baseline = None
+    for mode in (("view-policy", "view-policy-skip") if graphics else ("view-policy",)):
+        profile = work / mode
+        (profile / "saves").mkdir(parents=True)
+        output = run([harness, mode], profile, env, diagnostic="PASS view policy")
+        trace = [line for line in output.splitlines() if line.startswith("TRACE ")]
+        # Three seasons, two seamless choices, each with dispatch plus 3 or 33 fade steps.
+        if len(trace) != 3 * 2 * (4 + 34):
+            raise RuntimeError(f"incomplete view policy trace for {mode}")
+        if baseline is not None and trace != baseline:
+            raise RuntimeError("instrumented sparse draws changed the live seasonal trace")
+        baseline = trace
+    if graphics:
+        print("PASS 228 seasonal steps match with no draws and instrumented sparse draws", flush=True)
+
+
 def test_simulation(harness, work, env, graphics):
     run([harness, "boundaries"], work, env)
     for route in ("large", "horizontal", "vertical", "stock") + (("switch", "fallback") if graphics else ()):
@@ -220,6 +237,7 @@ def main():
             test_reference_snapshots(harness, work, env)
             run([harness, "capture-state"], work, env)
             simulation_env = env | {"SDL_VIDEODRIVER": "offscreen"}
+            test_view_policy(harness, work, simulation_env, args.suite == "all")
             test_simulation(harness, work, simulation_env, args.suite == "all")
         if args.suite != "native":
             run([harness, "terrain"], work, env)
