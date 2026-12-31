@@ -147,7 +147,9 @@ def inspect_elf(name, data):
     if name.endswith("/libpocket_hyrule.so"):
         symbols = tool(LLVM / "llvm-nm", "--dynamic", "--defined-only", "-", data=data)
         required = {"SDL_main", "ZeldaRunFrame", "Hd2d_Draw",
-                    "Java_com_danielbrownjr_pockethyrule_AppStorage_validateAssets"}
+                    "Java_com_danielbrownjr_pockethyrule_AppStorage_validateAssets",
+                    "Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_enable",
+                    "Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_poll"}
         require(required <= set(symbols.split()) and "libSDL2.so" in needed, "native engine contract")
         print("PASS engine exports", *sorted(required))
     if name.startswith("lib/"):
@@ -224,11 +226,14 @@ def payload(archive):
 
 
 def main(apk, reference=None):
-    badging, signer = signature(apk, 2)
+    badging, signer = signature(apk, 3)
     print("PASS v2 Android Debug signature, certificate SHA-256", signer)
     if reference:
-        require(signature(reference, 1)[1] == signer, "alpha.1 signer mismatch")
-        print("PASS signer matches supplied alpha.1 APK")
+        require(signature(reference, 2)[1] == signer, "alpha.2 signer mismatch")
+        require(sha256(reference.read_bytes()).hexdigest() ==
+                "fc56f576ad47d3051d57f0ce427ae7e02c3fb85b35cf551b99c91a5832d055e5",
+                "expected the accepted alpha.2 reference")
+        print("PASS signer matches accepted alpha.2 APK")
     else:
         print("No reference APK supplied. Local signing continuity unchecked.")
     xml = manifest(apk, badging)
@@ -237,6 +242,17 @@ def main(apk, reference=None):
     with ZipFile(apk) as archive:
         payload(archive)
         icons(apk, archive, xml)
+        dex = [archive.read(n) for n in archive.namelist() if re.fullmatch(r"classes\d*\.dex", n)]
+        for cls in ("EngineActivity", "LauncherActivity", "NativeDiagnostics", "GameDiagnostics",
+                    "GameMenu", "DiagnosticStore", "GameImport", "AdventureStore"):
+            name = f"L{PACKAGE.replace('.', '/')}/{cls};".encode()
+            require(any(name in data for data in dex), f"missing {cls}")
+        revision = os.environ.get("QUALIFICATION_COMMIT")
+        if revision:
+            require(re.fullmatch("[0-9a-f]{40}", revision) and
+                    any(revision.encode() in data for data in dex), "diagnostic build identity")
+            print("PASS embedded build identity", revision)
+        print("PASS launcher, import, adventure, session menu and diagnostic classes")
     print("APK bytes", apk.stat().st_size)
     print("APK SHA-256", sha256(apk.read_bytes()).hexdigest())
 

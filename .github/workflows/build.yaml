@@ -9,6 +9,7 @@ on:
     - feat/hyrule-00b3-graphics-portability
     - feat/hyrule-01-android-bootstrap
     - feat/hyrule-02-standalone-gameplay
+    - feat/hyrule-03-device-qualification
   pull_request:
   workflow_dispatch:
 
@@ -49,6 +50,9 @@ jobs:
       if: ${{ matrix.name == 'Linux' }}
       run: |
         cc -Werror=misleading-indentation -I . $(sdl2-config --cflags) -fsyntax-only hd2d/scene.c
+        sh android/tests/run-qualification.sh
+        sh android/tests/run-gamepad.sh
+        python3 android/tests/test-summary.py -v
         make -j2 test-rom-free
         cc -std=c17 -I. -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-stick.c -o "$RUNNER_TEMP/test-stick"
         "$RUNNER_TEMP/test-stick"
@@ -65,7 +69,10 @@ jobs:
 
   build-android:
     name: Android ARM64 debug
-    if: github.ref == 'refs/heads/feat/hyrule-01-android-bootstrap' || github.ref == 'refs/heads/feat/hyrule-02-standalone-gameplay'
+    if: >-
+      github.ref == 'refs/heads/feat/hyrule-01-android-bootstrap' ||
+      github.ref == 'refs/heads/feat/hyrule-02-standalone-gameplay' ||
+      github.ref == 'refs/heads/feat/hyrule-03-device-qualification'
     # This hosted image includes the Android SDK and its command-line tools.
     runs-on: ubuntu-24.04
     steps:
@@ -82,6 +89,7 @@ jobs:
     - name: Verify import and adventure storage with synthetic inputs
       run: |
         sh android/tests/run-game-import.sh
+        sh android/tests/run-diagnostic-bridge.sh
         sh android/tests/run-adventure-store.sh
         python3 -m pip install Pillow==11.0.0 PyYAML==6.0.3
     - name: Install pinned SDK packages
@@ -93,6 +101,6 @@ jobs:
       working-directory: android
       run: |
         ./prepare-sdl.sh
-        ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest :app:assembleDebug
+        ./gradlew --no-daemon --max-workers=2 -PqualificationBuild="$GITHUB_SHA" :app:testDebugUnitTest :app:assembleDebug
         python3 tests/test-compiler.py
-        ./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk
+        QUALIFICATION_COMMIT="$GITHUB_SHA" ./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk

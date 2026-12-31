@@ -17,6 +17,7 @@ extern "C" {
 #include "src/features.h"
 #include "src/nmi.h"
 #include "src/opengl.h"
+#include "src/qualification.h"
 #include "src/misc.h"
 #include "src/load_gfx.h"
 #include "src/overworld.h"
@@ -609,6 +610,15 @@ static void TestGraphics(const char *mode, const char *shader_path) {
     } else if (std::strcmp(mode, "recover-lost-context") == 0) {
       Hd2d_SetEnabled(false, true);
       DrawColorFrame(funcs, true, false);
+#ifdef POCKET_MEASURE
+      Qual_Start();
+      Qual_Enable(true);
+      Qual_BeginStep(kQualPlay);
+      Qual_EndSimulation(kQualPlay);
+      Qual_BeginRender();
+      DrawColorFrame(funcs, true, false);
+      Qual_EndStep();
+#endif
       auto replacement = SDL_GL_CreateContext(window);
       Require(replacement && SDL_GL_GetCurrentContext() == replacement, "SDL supplies a replacement context");
       GLuint texture = 0;
@@ -625,6 +635,15 @@ static void TestGraphics(const char *mode, const char *shader_path) {
               "failed replacement leaves no renderer-owned context");
       OpenGLRenderer_Create(&funcs, gles);
       Require(funcs.Initialize(window), "fresh initialize recovers on the existing window");
+#ifdef POCKET_MEASURE
+      char snapshot[kQualJsonSize];
+      Require(Qual_Poll(snapshot, sizeof(snapshot), true) &&
+              std::strstr(snapshot, "context_adopted") && std::strstr(snapshot, "context_recovery_failed") &&
+              std::strstr(snapshot, "\"presented\":1") && std::strstr(snapshot, "\"live\":null"),
+              "adoption and failed replacement delimit measured swaps");
+      Qual_Enable(false);
+      std::puts("PASS observed real GL swap, adoption, failed recovery and window reset");
+#endif
       DrawColorFrame(funcs, true, false);
     } else if (std::strcmp(mode, "shader-init") == 0) {
       SetOverworld(2, false);
@@ -1486,6 +1505,11 @@ static void TestSimulation(const char *condition, bool seamless) {
   constexpr int kSteps = 72;
   auto is = [condition](const char *mode) { return std::strcmp(condition, mode) == 0; };
   const bool draw = is("flat") || is("narrow") || is("wide") || is("skip");
+#ifdef POCKET_MEASURE
+  const bool observe = std::getenv("HYRULE_TEST_MEASURE") != nullptr;
+  Qual_Start();
+  Qual_Enable(observe);
+#endif
   if (draw) Require(SDL_Init(SDL_INIT_VIDEO) == 0, SDL_GetError());
   RendererFuncs funcs{};
   SDL_Window *window = nullptr;
@@ -1505,15 +1529,34 @@ static void TestSimulation(const char *condition, bool seamless) {
     SaveLoadSlot(kSaveLoad_Replay, 11);
   }
   for (int i = 0; i < kSteps; i++) {
+#ifdef POCKET_MEASURE
+    if (observe) Qual_BeginStep(kQualPlay);
+#endif
     const bool replay = ZeldaRunFrame(is("replay") ? 0 : SimulationInput(i));
+#ifdef POCKET_MEASURE
+    if (observe) Qual_EndSimulation(kQualPlay);
+#endif
     Require(replay == is("replay"), "replay consumes the recorded logical inputs");
     const uint64_t before = GameplayDigest();
     if (draw && (!is("skip") || i % 5 == 0)) {
+#ifdef POCKET_MEASURE
+      if (observe) Qual_BeginRender();
+#endif
       ZeldaDrawPpuFrame(reinterpret_cast<uint8 *>(fixture_pixels), 256 * 4, 0);
       DrawColorFrame(funcs, false, false);
       if (is("wide") && i % 4 == 0) DrawColorFrame(funcs, false, false);
       Require(before == GameplayDigest(), "draw leaves full gameplay RAM, SRAM and actor sidecar intact");
     }
+#ifdef POCKET_MEASURE
+    if (observe) {
+      Qual_EndStep();
+      if (i % 18 == 17) {
+        char sample[kQualJsonSize];
+        Require(Qual_Poll(sample, sizeof(sample), true) && std::strstr(sample, "\"windows\":[{") &&
+                (!draw || !std::strstr(sample, "\"presented\":0,")), "collect actual swaps in measured traces");
+      }
+    }
+#endif
     if (is("snapshot") && (i == 5 || i == 17)) {
       SaveLoadSlot(kSaveLoad_Save, 12);
       Seamless_Forget();
@@ -1545,6 +1588,12 @@ static void TestSimulation(const char *condition, bool seamless) {
     SDL_DestroyWindow(window);
     SDL_Quit();
   }
+#ifdef POCKET_MEASURE
+  if (observe) {
+    Qual_Enable(false);
+    std::puts("PASS measured simulation trace");
+  }
+#endif
   std::puts("PASS deterministic simulation trace");
 }
 

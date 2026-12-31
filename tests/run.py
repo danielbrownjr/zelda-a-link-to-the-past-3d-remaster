@@ -8,6 +8,7 @@ from pathlib import Path
 import runpy
 import stat
 import struct
+import sys
 import subprocess
 import tempfile
 from unittest.mock import patch
@@ -120,6 +121,14 @@ def test_simulation(harness, work, env, graphics):
             elif trace != control:
                 index = next(i for i, (left, right) in enumerate(zip(control, trace)) if left != right)
                 raise RuntimeError(f"{condition}/{policy} differs at logical step {index}")
+        if sys.platform.startswith("linux"):
+            measured = ("snapshot", "skip") if graphics else ("snapshot",)
+            for condition in measured:
+                output = run([harness, "simulation", condition, policy], work,
+                             env | {"HYRULE_TEST_MEASURE": "1"}, diagnostic="PASS measured simulation trace")
+                if [line for line in output.splitlines() if line.startswith("TRACE ")] != control:
+                    raise RuntimeError(f"instrumentation changed {condition}/{policy} trace")
+            print(f"PASS measurement off/on, seamless {policy}, {', '.join(measured)}", flush=True)
         print(f"PASS matching 72-step traces with seamless {policy} ({', '.join(modes)})", flush=True)
 
 

@@ -1,0 +1,85 @@
+"""Run with python3 android/tests/test-summary.py. Uses only temporary synthetic exports."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOL = Path(__file__).resolve().parents[1] / "qualification/summarize.py"
+
+
+def row(kind, stamp, **fields):
+    return json.dumps(dict(v=1, kind=kind, t_ms=stamp, **fields)) + "\n"
+
+
+START = row("recording_start", 2500, model="private-model", build="private-build")
+WINDOW = dict(steps=300, presented=300, skipped=0, intervals=300, over_budget=200,
+              long_frames=0, duration_ms=5000, steps_per_sec=60, presented_per_sec=60,
+              mean_ms=16.667, p50_ms=16.667, p95_ms=16.667, p99_ms=16.667,
+              max_ms=16.667, sim_ms=2, render_ms=4, swap_ms=6)
+
+
+class SummaryTest(unittest.TestCase):
+    def run_tool(self, data, code=0):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "private-source.jsonl"
+            path.write_text(data, encoding="utf-8")
+            result = subprocess.run([sys.executable, str(TOOL), str(path)],
+                                    text=True, capture_output=True, check=False)
+            self.assertEqual(path.read_text(encoding="utf-8"), data)
+        self.assertEqual(result.returncode, code)
+        self.assertNotIn("private-", result.stdout + result.stderr)
+        self.assertNotIn(directory, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_thirty_minutes_including_pause(self):
+        data = START + row("event", 0, name="session_start") + row("gpu", 2501, gpu={"vendor": "private-gpu"})
+        data += row("window", 7500, **dict(WINDOW, intervals=299, over_budget=199))
+        data += "".join(row("window", 2500 + i * 5000, **WINDOW) for i in range(2, 360))
+        data += row("event", 1797500, name="paused") + row("recording_end", 1802500, reason="stopped")
+        output = self.run_tool(data)
+        self.assertIn("1800.000 s (start to end), measured 1795.000 s in 359 windows", output)
+        self.assertIn("60.000 FPS, 60.000 steps/s", output)
+        self.assertIn("intervals 107699", output)
+        self.assertIn("(> 1/60 s) 71799, long frames (>= 2/60 s) 0", output)
+        self.assertNotIn("WARNING", output)
+
+    def test_partial_windows_have_different_weights_and_tails(self):
+        data = START + row("window", 2580, steps=3, presented=2, skipped=1, intervals=1,
+                           over_budget=1, long_frames=1, duration_ms=80, steps_per_sec=37.5,
+                           presented_per_sec=25, mean_ms=50, p50_ms=50, p95_ms=50,
+                           p99_ms=50, max_ms=50, sim_ms=1, render_ms=3, swap_ms=2)
+        data += row("window", 3640, steps=102, presented=100, skipped=2, intervals=100,
+                    over_budget=2, long_frames=2, duration_ms=1060, steps_per_sec=96.226,
+                    presented_per_sec=94.340, mean_ms=10.6, p50_ms=10, p95_ms=10,
+                    p99_ms=60, max_ms=80, sim_ms=3, render_ms=1, swap_ms=4)
+        output = self.run_tool(data + row("recording_end", 3640, reason="stopped"))
+        self.assertIn("89.474 FPS, 92.105 steps/s", output)
+        self.assertIn("Steps 105, presented 102, skipped 3, intervals 101", output)
+        self.assertIn("frame 10.990, sim 2.943, submit 1.039, swap 3.961", output)
+        self.assertIn("Maximum interval 80.000 ms", output)
+        self.assertIn("Worst per-window percentiles only (ms)  P95 50.000, P99 60.000", output)
+
+    def test_coverage_warnings(self):
+        data = START + row("dropped", 3000, count=2) + row("dropped", 4000, count=3)
+        output = self.run_tool(data + '{"kind":"recording_end"')
+        self.assertIn("lower bound", output)
+        self.assertIn("missing end marker", output)
+        self.assertIn("Dropped events and windows combined 5", output)
+        self.assertIn("n/a FPS", output)
+        self.assertNotIn("P95", output)
+        for reason, message in (("limit", "capacity limit"), ("interrupted", "interrupted")):
+            self.assertIn(message, self.run_tool(data + row("recording_end", 4000, reason=reason)))
+
+    def test_reject_bad_input_without_echoing(self):
+        for data in ("", "private-invalid\n", START.replace('"v": 1', '"v": 2'),
+                     START + row("window", 7500, **dict(WINDOW, skipped=7)),
+                     START + row("window", 7500, **dict(WINDOW, mean_ms=float("inf"))),
+                     " " * (4 * 1024 * 1024 + 1)):
+            self.assertEqual(self.run_tool(data, code=1), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

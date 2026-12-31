@@ -1,0 +1,122 @@
+# Pocket Hyrule gameplay diagnostics
+
+Alpha.3 keeps the [standalone installation and save layout](../../docs/android-standalone.md).
+Update over the matching debug-signed alpha.2 installation. Stop on a signature mismatch
+and keep the existing app and data. Continue uses the existing vanilla profile.
+The Android gameplay defaults exchange A with B and X with Y relative to alpha.2.
+Explicit gamepad maps, keyboard controls, desktop defaults, launcher confirm and back,
+and the separate graphics check retain their existing mappings.
+
+## On the handheld
+
+1. Open **Continue** and use your current file. Press **L3 + R3** together or use Android Back.
+2. Choose **Diagnostics**. Use the D-pad and the launcher's logical confirm and back buttons.
+   **Overlay** cycles Off, Compact, Expanded. **Start recording** works independently of the overlay.
+   Both start off in every new gameplay session.
+3. Choose **Back**, then **Resume**. The bottom-right overlay accepts no input.
+   The expanded strip shows up to 32 recent intervals from the current window, newest on the right.
+   The line marks 16.67 ms. Gold means at least two nominal frame budgets. Bars saturate at
+   50 ms. The numeric maximum retains the full value. The display updates about once per second.
+4. Play normally. Note the scene, time and symptom if anything looks or sounds wrong.
+   Save in the game before choosing **Return to launcher**. Leaving recording on through
+   a normal return captures shutdown. To finish early choose **Stop recording**.
+5. Open **Settings → Export latest recording** and choose a local destination.
+   Android's system picker can also offer cloud providers. Only choose one if you intend
+   to send the file there. Export the run before starting another recording.
+
+## What is timed
+
+- The SDL loop increments one logical step for each measured ZeldaRunFrame iteration.
+  The normal limiter uses 17, 17, 16 ms delays per three steps and can omit draws if late.
+  Turbo and replay fast-forward can also omit draws. Leave these off for qualification.
+  The engine requests swap interval 1 when VSync is selected or the manual delay is disabled.
+  The default enables VSync and manual delay. No refresh or simulation policy is changed.
+- The reference budget is one sixtieth of a second. A faster panel does not imply a faster
+  simulation. Display mode and app-reported refresh come from [Display.Mode](https://developer.android.com/reference/android/view/Display.Mode)
+  and [Display](https://developer.android.com/reference/android/view/Display). These values and SDL's
+  cached EGL swap interval do not measure scanout. Unavailable swap policy is -1.
+- CLOCK_MONOTONIC timestamps measure elapsed time on the calling thread, including scheduling,
+  driver waits and other blocking. Simulation starts after taking the audio lock and includes the
+  logical update, drama, sound and rumble work through unlock. CPU submission runs from the
+  draw call through software PPU and GL submission up to SDL_GL_SwapWindow. Swap measures
+  that call only. GPU execution time is unavailable. No per-frame GL synchronization or timer
+  queries were added.
+- A presentation is an observed return from SDL_GL_SwapWindow. SDL2 exposes no visibility
+  confirmation through this void call. A measured step without such a return counts as skipped.
+  A requested draw that never reaches swap also emits draw_without_swap. Intervals run between
+  consecutive returns. The first swap in a continuous segment only seeds the interval clock.
+- Active windows close at the first step reaching five seconds or 1,024 intervals. The previous
+  swap carries across normal rollover. A boundary seals a partial window and invalidates
+  any in-flight step and its swap baseline. Live snapshots overlap and are never recorded.
+  Rates use counts divided by observed duration. A segment starts with its first measured step
+  and ends at its last measured completion. Very short windows give noisy rates.
+- The conservative gameplay filter accepts modules 7, 9 and 11 with submodule zero before
+  and after the update. It excludes other submodules and file, load, interface and special
+  states. Some ordinary play during effects can therefore be excluded. This classification
+  cannot identify every internal synchronous load. Snapshot commands, pauses, settings,
+  focus loss, suspension and context recovery delimit windows. Activity and surface boundaries
+  also seal from the Java worker, including when SDL event handling is blocked.
+- Percentiles use nearest rank. Over-budget intervals exceed 1/60 s. Long intervals are
+  at least 2/60 s. Counts compare integer nanoseconds before rounding. A 17 ms interval
+  can count as over budget under normal pacing. Inspect long intervals and the distribution
+  before inferring a defect.
+
+## Private recording format
+
+UTF-8 JSON Lines v1. Each row has `v`, `kind` and `t_ms` in monotonic milliseconds from
+native game entry. Deep sleep is excluded. Java events use Android uptime relative to that
+origin. Rows from the worker and the game can arrive out of timestamp order.
+
+| Kind | Fields and interpretation |
+|---|---|
+| recording_start | model, android, sdk, version_name, version_code, build, optional display. Capture starts at this timestamp. |
+| display | display with width, height, mode_hz, refresh_hz. These describe the display and can differ from the render surface. |
+| gpu | gpu with vendor, renderer, gles, float, indexed, targets, buffers, texture, swap_interval, manual_limit and audio state. Changes emit new rows. |
+| event | name from a fixed allowlist. session_start at zero records only the time origin. play, loading, transition, interface, paused, settings and suspended indicate phases. Other codes mark surface, focus, activity, input release, audio, menu, renderer path, errors, recovery and shutdown. |
+| window | duration_ms, steps, presented, skipped, intervals, over_budget, long_frames, steps_per_sec, presented_per_sec, mean_ms, p50_ms, p95_ms, p99_ms, max_ms, sim_ms, render_ms and swap_ms. Timing fields are rounded to 0.001 ms. No intervals means no interval statistics. CPU submission and swap means use presentations. Simulation means use steps. |
+| dropped | count of events and windows omitted since the previous poll. Native storage holds eight queued windows plus the live window and 64 events. |
+| recording_end | reason stopped, interrupted or limit. A missing end marker indicates an incomplete capture. |
+
+Ordinary suspension does not mean context loss. context_adopted identifies a different current
+SDL handle, context_readopted the same handle, context_created a new renderer context and
+context_recovery_failed unsuccessful recovery. Handle reuse alone cannot prove driver behavior.
+flat_path may be intentional. Use errors and observed behavior to interpret it.
+
+The worker writes completed rows in `files/diagnostics/recording-0.jsonl`, rotating older
+captures to slots 1 and 2. Each file stops at 4 MiB including its last row, for 12 MiB
+of retained data. Sync occurs at start, at intervals of about ten seconds of new recorded
+data, on activity pause and on finish. Shutdown waits at most 400 ms for the diagnostics worker.
+Abrupt process death can lose the last window or tail. Export omits an incomplete trailing line.
+No raw input, game file, save, device identifier, user path or per-frame history is written.
+The app has no network permission. Export failure can leave an incomplete destination copy.
+A private recording remains available for retry.
+
+## Offline summary and verification
+
+With Python 3.10+ run `python3 android/qualification/summarize.py FILE.jsonl`.
+It reads one local file up to 4 MiB, prints totals and coverage warnings, and writes nothing.
+It weights rates by measured duration, interval means by interval count, simulation means by
+steps, and submission and swap means by presentations. The worst per-window P95 and P99
+are not whole-session percentiles. Individual intervals are deliberately omitted from storage.
+
+Run these from the repository root on Linux with the [desktop dependencies](../../tests/README.md),
+GNU ld, a C17 compiler with UBSan, JDK 17, Python 3.10+ and the existing
+[Android build environment](../../docs/android-bootstrap.md) with Python 3.13 and SDL prepared.
+The probes use temporary synthetic data and build products. Measure overhead on a quiet host.
+For installation builds use the existing private Android user home and verify the signer.
+
+```sh
+sh android/tests/run-qualification.sh
+sh android/tests/run-diagnostic-bridge.sh
+sh android/tests/run-gamepad.sh
+python3 android/tests/test-summary.py -v
+make -j2 test-rom-free
+test -z "$(git status --porcelain)"
+export QUALIFICATION_COMMIT="$(git rev-parse HEAD)"
+cd android
+./gradlew --no-daemon --max-workers=2 -PqualificationBuild="$QUALIFICATION_COMMIT" :app:testDebugUnitTest :app:assembleDebug
+./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/accepted-alpha.2.apk
+```
+
+A local build without the project property reports `local`. The verifier checks the embedded
+revision when QUALIFICATION_COMMIT is set. A host test cannot establish handheld performance.
