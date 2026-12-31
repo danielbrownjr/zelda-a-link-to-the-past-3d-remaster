@@ -148,6 +148,7 @@ def inspect_elf(name, data):
         symbols = tool(LLVM / "llvm-nm", "--dynamic", "--defined-only", "-", data=data)
         required = {"SDL_main", "ZeldaRunFrame", "Hd2d_Draw",
                     "Java_com_danielbrownjr_pockethyrule_AppStorage_validateAssets",
+                    "Java_com_danielbrownjr_pockethyrule_EngineActivity_requestGameSettings",
                     "Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_enable",
                     "Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_poll"}
         require(required <= set(symbols.split()) and "libSDL2.so" in needed, "native engine contract")
@@ -226,14 +227,14 @@ def payload(archive):
 
 
 def main(apk, reference=None):
-    badging, signer = signature(apk, 3)
+    badging, signer = signature(apk, 4)
     print("PASS v2 Android Debug signature, certificate SHA-256", signer)
     if reference:
-        require(signature(reference, 2)[1] == signer, "alpha.2 signer mismatch")
+        require(signature(reference, 3)[1] == signer, "alpha.3 signer mismatch")
         require(sha256(reference.read_bytes()).hexdigest() ==
-                "fc56f576ad47d3051d57f0ce427ae7e02c3fb85b35cf551b99c91a5832d055e5",
-                "expected the accepted alpha.2 reference")
-        print("PASS signer matches accepted alpha.2 APK")
+                "30f5a7a9c2e3bdd7d69ce69eeb32cbbfb51d05e6bf3cc1b15e5cf72f1c523868",
+                "expected the reference alpha.3 reference")
+        print("PASS signer matches reference alpha.3 APK")
     else:
         print("No reference APK supplied. Local signing continuity unchecked.")
     xml = manifest(apk, badging)
@@ -244,7 +245,7 @@ def main(apk, reference=None):
         icons(apk, archive, xml)
         dex = [archive.read(n) for n in archive.namelist() if re.fullmatch(r"classes\d*\.dex", n)]
         for cls in ("EngineActivity", "LauncherActivity", "NativeDiagnostics", "GameDiagnostics",
-                    "GameMenu", "DiagnosticStore", "GameImport", "AdventureStore"):
+                    "GameMenu", "ThumbButtons", "DiagnosticStore", "GameImport", "AdventureStore"):
             name = f"L{PACKAGE.replace('.', '/')}/{cls};".encode()
             require(any(name in data for data in dex), f"missing {cls}")
         revision = os.environ.get("QUALIFICATION_COMMIT")
