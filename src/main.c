@@ -35,6 +35,7 @@
 #include "hd2d/hd2d.h"
 #include "hd2d/drama.h"
 #include "hd2d/figures.h"
+#include "crash.h"
 #include "hd2d/teleport.h"
 static SDL_GameController *g_gamepad;  // the last one that was plugged in
 
@@ -138,9 +139,15 @@ static int WindowScaleOfScreen(int *w, int *h) {  // the size in pixels; returns
   return pw > 0 ? *w * 100 / pw : 100;
 }
 
+bool Hd2dWindow_Full(void) {
+  return g_window && (g_screen || (SDL_GetWindowFlags(g_window) & (SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_FULLSCREEN)));
+}
+
 bool Hd2dWindow_Size(int *w, int *h) {
-  if (!g_window || g_screen || (SDL_GetWindowFlags(g_window) & (SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_FULLSCREEN))) return false;
+  if (!g_window) return false;
   WindowScaleOfScreen(w, h);
+  const int chosen = g_hd2d_prefs.screen_h;
+  if (Hd2dWindow_Full() && chosen && chosen < *h) *w = *w * chosen / *h, *h = chosen;
   return true;
 }
 
@@ -157,19 +164,23 @@ void Hd2dWindow_Step(int by) {  // by 0: the next one, after the largest the sma
   static const int kHeights[] = { 540, 720, 900, 1080, 1260, 1440, 1800, 2160 };
   int w, h;
   if (!Hd2dWindow_Size(&w, &h)) return;
-  const int scale = WindowScaleOfScreen(&w, &h);
+  const bool full = Hd2dWindow_Full();
+  int dw, dh;
+  const int scale = WindowScaleOfScreen(&dw, &dh);
   SDL_Rect r;
   if (SDL_GetDisplayUsableBounds(IntMax(SDL_GetWindowDisplayIndex(g_window), 0), &r) != 0) return;
-  int fits[countof(kHeights)], n = 0;
+  int fits[countof(kHeights) + 1], n = 0;
   for (int i = 0; i < (int)countof(kHeights); i++)
-    if (kHeights[i] * 16 / 9 * 100 / scale <= r.w && kHeights[i] * 100 / scale <= r.h) fits[n++] = kHeights[i];
+    if (full ? kHeights[i] < dh : kHeights[i] * 16 / 9 * 100 / scale <= r.w && kHeights[i] * 100 / scale <= r.h) fits[n++] = kHeights[i];
+  if (full) fits[n++] = dh;  // the last one: the screen's own
   if (!n) return;
   int to = -1;
   if (by < 0) { for (int i = 0; i < n; i++) if (fits[i] < h) to = fits[i]; }
   else for (int i = n - 1; i >= 0; i--) if (fits[i] > h) to = fits[i];
   if (to < 0 && by == 0) to = fits[0];
   if (to < 0) return;
-  SetWindowHeight(g_hd2d_prefs.window_h = to);
+  if (full) g_hd2d_prefs.screen_h = to < dh ? to : 0;
+  else SetWindowHeight(g_hd2d_prefs.window_h = to);
 }
 
 // Some features of screens and other programs only work with 2: there the graphics driver never takes the screen for itself.
@@ -378,6 +389,7 @@ int main(int argc, char** argv) {
   } else {
     SwitchDirectory();
   }
+  CrashReport_Init();
   ParseConfigFile(config_file);
   if (argc >= 1 && strcmp(argv[0], "--hd2d-dev") == 0) SDL_setenv("HD2D_DEV", "1", 1);
   Hd2dSettings_Load();

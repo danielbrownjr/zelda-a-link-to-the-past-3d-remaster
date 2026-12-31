@@ -211,6 +211,33 @@ static void ShowStates(int window_h, int x, int y, int w, int h) {
   Hd2dStates_Frame(window_h, x, top, w, h, x, top, (float)w / g_draw_width, (float)h / g_draw_height);
 }
 
+// The 3D view in full screen at a lower resolution: drawn into a picture of that size, then stretched over the screen.
+static bool Draw3D(int w, int h) {
+  static GLuint fbo, tex;
+  static int tex_w, tex_h;
+  int pw = w, ph = h;
+  if (Hd2dWindow_Full()) Hd2dWindow_Size(&pw, &ph);
+  if (ph >= h)
+    return Hd2d_Draw(g_texture.gl_texture, g_draw_width, g_draw_height, 0, w, h);
+  if (pw != tex_w || ph != tex_h) {
+    if (!fbo) glGenFramebuffers(1, &fbo), glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tex_w = pw, tex_h = ph, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+  }
+  if (!Hd2d_Draw(g_texture.gl_texture, g_draw_width, g_draw_height, fbo, pw, ph))
+    return false;
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+  glDisable(GL_SCISSOR_TEST);
+  glBlitFramebuffer(0, 0, pw, ph, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  return true;
+}
+
 static void OpenGLRenderer_EndDraw() {
   int drawable_width, drawable_height;
 
@@ -252,11 +279,14 @@ static void OpenGLRenderer_EndDraw() {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
 
-  was_3d = !g_opengl_es && Hd2d_Draw(g_texture.gl_texture, g_draw_width, g_draw_height, 0, drawable_width, drawable_height);
+  was_3d = !g_opengl_es && Draw3D(drawable_width, drawable_height);
   if (was_3d) {
     // The menu lies in the middle, each of its pixels as large as a whole number of pixels of the window.
-    int dot = drawable_height / 224 > 1 ? drawable_height / 224 : 1;
-    Hd2dStates_Frame(drawable_height, 0, 0, drawable_width, drawable_height, (drawable_width - 256 * dot) / 2, (drawable_height - 224 * dot) / 2, dot, dot);
+    int pw = drawable_width, ph = drawable_height;
+    if (Hd2dWindow_Full()) Hd2dWindow_Size(&pw, &ph);
+    int dot = ph / 224 > 1 ? ph / 224 : 1;
+    const float to = (float)drawable_height / ph;  // the menu was drawn into the smaller picture
+    Hd2dStates_Frame(drawable_height, 0, 0, drawable_width, drawable_height, (pw - 256 * dot) / 2 * to, (ph - 224 * dot) / 2 * to, dot * to, dot * to);
     SwapWindow();
     return;
   }

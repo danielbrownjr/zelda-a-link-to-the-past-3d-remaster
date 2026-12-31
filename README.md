@@ -244,7 +244,7 @@ Settings
 ├── Weather              showers and wind, how often and how strong, lightning, thunder, puddles
 ├── Ground, Link         look of Link, short grass, sandy paths, footprints
 ├── Graphics
-│   ├── 3D view, Full screen, Window size, VSync, 3D resolution, Show frame rate
+│   ├── 3D view, Full screen, Resolution, VSync, 3D resolution, Show frame rate
 │   ├── Camera           indoors..., overworld..., boss camera, soft camera, seamless overworld, see Link through things
 │   └── Effects          glow and depth, every single effect
 ├── Sound                volume, sound of the place, own music
@@ -259,7 +259,7 @@ Settings
 | --- | --- | --- |
 | **3D view** | on | The 3D world. Off shows the original 2D picture. Same as **H** |
 | **Full screen** | off | Same as **Alt+Enter**. On Windows and Linux there is also *Borderless*: an ordinary window without a frame that covers the screen, for monitor features and programs that do not work with full screen |
-| **Window size** | as in `zelda3.ini` | The resolution of the window in pixels, from 960x540 to 3840x2160, as far as your screen has room. Not in full screen |
+| **Resolution** | as in `zelda3.ini`, in full screen the screen's own | The resolution of the picture in pixels. In a window it is the size of the window. In full screen and borderless a lower one is stretched over the screen (3D view only) |
 | **VSync** | on | Waits for the screen with each picture, so no picture is torn in two. The game runs at the same speed either way |
 | **3D resolution** | 100% | How finely the 3D world is drawn: 100%, 75% or 50%. Less is faster but softer |
 | **Show frame rate** | off | Frames per second in the corner. Same as **F** |
@@ -395,6 +395,8 @@ Put MSU-1 tracks into the `msu` folder (see [where your files are](#where-your-f
 ## Where your files are
 
 Saved games are in `saves`, your own music goes into `msu`, and `zelda3.ini` has more options. On Windows and Linux they are next to the game. On a Mac they are in `~/Library/Application Support/Zelda 3 HD-2D`: in the Finder choose **Go → Go to Folder** and paste that.
+
+If the game crashes on Windows, it leaves `saves/crash.txt`. Attach that file to your bug report: it says where the game crashed.
 
 To update, unpack the new package and copy `saves`, `msu`, `zelda3_assets.dat` and any `zelda3_language_….dat` over from the old folder. On a Mac just replace the app.
 

@@ -770,7 +770,7 @@ void main() {
     bool figure = mat > 1.5 && mat < 2.5;
     vec2 q = floor(vec2(world.x, world.z - tall) + 0.01);
     float much = realmMix * (figure ? 0.5 : 1.0), grey = dot(t.rgb, vec3(0.30, 0.59, 0.11));
-    float far = floor(smoothstep(50.0, 220.0, length(world.xz - vec2(uLinkAt.x, uLinkAt.y + uLinkAt.z))) * 10.0 + 0.5) / 10.0;
+    float far = smoothstep(50.0, 220.0, length(world.xz - vec2(uLinkAt.x, uLinkAt.y + uLinkAt.z)));  // smooth: in steps it drew rings
     if (realm > 3.5 && realm < 4.5 && (mat < 0.01 || (mat > 2.5 && mat < 3.5)) && n.y > 0.8) {  // deep water is plain to see. The rain darkens everything, so ask the map itself
       vec3 raw = texelFetch(uMap, ivec2(floor(uv)), 0).rgb;
       if (raw.r < 0.02 && raw.g > 0.28 && raw.g < 0.355 && raw.b < 0.18) t.rgb *= mix(vec3(1), vec3(0.6, 0.62, 0.86), min(realmMix * 2.2, 1.0));
@@ -799,7 +799,7 @@ void main() {
     bool figure = mat > 1.5 && mat < 2.5;
     float far = smoothstep(40.0, 210.0, length(world.xz - vec2(uLinkAt.x, uLinkAt.y + uLinkAt.z)));
     float wood = clamp((t.r - t.b) * 5.0, 0.0, 1.0) * step(t.g, t.r);  // wood and earth stay brown
-    vec3 dusk = mix(vec3(dot(t.rgb, vec3(0.30, 0.59, 0.11))), t.rgb, mix(0.68, 1.0, wood)) * mix(vec3(0.56, 0.72, 0.88), vec3(0.72, 0.68, 0.74), wood) * mix(1.0, 0.66, floor(far * 10.0 + 0.5) / 10.0);
+    vec3 dusk = mix(vec3(dot(t.rgb, vec3(0.30, 0.59, 0.11))), t.rgb, mix(0.68, 1.0, wood)) * mix(vec3(0.56, 0.72, 0.88), vec3(0.72, 0.68, 0.74), wood) * mix(1.0, 0.66, far);  // smooth: in steps it drew rings
     t.rgb = mix(t.rgb, dusk, uGloom * (figure ? 0.55 : 1.0));
   }
   vec3 lit_up = vec3(0), ambient = uAmbient;

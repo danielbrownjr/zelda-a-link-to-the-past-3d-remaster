@@ -46,6 +46,7 @@ typedef struct Hd2dPrefs {
   int wall_steep;   // in rooms: the walls close in upwards, in steps of 5 % of the size at their top; less than 0: they open
   int room_lens;    // in rooms: the camera is further away with a longer lens, 0 as outside, each step half as far again
   int out_angle, out_wall_less, out_lens;  // the camera outside; angle, wall_less and room_lens then only count indoors
+  int screen_h;     // of the picture in full screen and borderless, in pixels; 0: as the screen has them
 } Hd2dPrefs;
 enum { kHd2dAngle_Usual = 41, kHd2dAngle_Least = 40, kHd2dAngle_Most = 55 };
 enum { kHd2dWall_Least = 45, kHd2dWall_Most = 60 };  // the wall height, as the degrees their drawn 45 are raised to
@@ -66,7 +67,8 @@ bool Hd2dSettings_WantsButton(void);    // waiting for the controller button of 
 void Hd2dSettings_Button(int button);   // that button
 void Hd2dSettings_Draw(unsigned *pixels, int width, int height, int red_shift);
 // main.c: the size of the window in pixels (false in full screen), and the next larger or smaller of the usual ones
-bool Hd2dWindow_Size(int *w, int *h);
+bool Hd2dWindow_Size(int *w, int *h);  // of the window, in full screen of the picture
+bool Hd2dWindow_Full(void);             // full screen or borderless
 void Hd2dWindow_Step(int by);
 #ifdef __cplusplus
 }

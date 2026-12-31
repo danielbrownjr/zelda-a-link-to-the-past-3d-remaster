@@ -14,6 +14,7 @@
 #include "snes/snes_regs.h"
 #include "assets.h"
 #include "hd2d/seamless.h"
+#include "hd2d/settings.h"
 
 const uint16 kOverworld_OffsetBaseX[64] = {
   0,     0, 0x400, 0x600, 0x600, 0xa00, 0xa00, 0xe00,
@@ -734,13 +735,16 @@ void OverworldOverlay_HandleRain() {  // 82a4cd
   static const uint8 kOverworld_DrawBadWeather_Y[4] = { 0, 17, 0, 17 };
   if (BYTE(overworld_screen_index) != 0x70 && sram_progress_indicator >= 2 || (save_ow_event_info[0x70] & 0x20))
     return;
+  // Lightning and thunder of the first night, for those who switched them off under Weather as well.
+  const uint8 flash = g_hd2d_prefs.lightning ? 0x32 : 0x72;
   if (frame_counter == 3 || frame_counter == 88) {
-    CGADSUB_copy = 0x32;
+    CGADSUB_copy = flash;
   } else if (frame_counter == 5 || frame_counter == 44 || frame_counter == 90) {
     CGADSUB_copy = 0x72;
   } else if (frame_counter == 36) {
-    sound_effect_1 = 54;
-    CGADSUB_copy = 0x32;
+    if (g_hd2d_prefs.thunder)
+      sound_effect_1 = 54;
+    CGADSUB_copy = flash;
   }
   if (frame_counter & 3)
     return;

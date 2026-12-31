@@ -65,7 +65,7 @@ const Entry kEntries[kItemCount] = {
   { { "SPIELSTAND SPEICHERN...", "SAVE STATE..." } }, { { "SPIELSTAND LADEN...", "LOAD STATE..." } },
   { { "GRAFIK...", "GRAPHICS..." } }, { { "TON...", "SOUND..." } }, { { "STEUERUNG...", "CONTROLS..." } }, { { "SPRACHE...", "LANGUAGE..." } },
   { { "ALLES ZUR]CKSETZEN", "RESET EVERYTHING" } }, { { "ZUR]CK ZUM SPIEL", "BACK TO THE GAME" } }, { { "ZUR]CK", "BACK" }, { "EINE SEITE ZUR]CK", "ONE PAGE BACK" } },
-  { { "3D-ANSICHT", "3D VIEW" } }, { { "VOLLBILD", "FULL SCREEN" } }, { { "FENSTERGR\\SSE", "WINDOW SIZE" }, { "GR\\SSE DES FENSTERS IN PIXELN", "SIZE OF THE WINDOW IN PIXELS" } }, { { "VSYNC", "VSYNC" } }, { { "3D-AUFL\\SUNG", "3D RESOLUTION" } }, { { "BILDRATE ZEIGEN", "SHOW FRAME RATE" } },
+  { { "3D-ANSICHT", "3D VIEW" } }, { { "VOLLBILD", "FULL SCREEN" } }, { { "AUFL\\SUNG", "RESOLUTION" }, { "GR\\SSE DES BILDES IN PIXELN", "SIZE OF THE PICTURE IN PIXELS" } }, { { "VSYNC", "VSYNC" } }, { { "3D-AUFL\\SUNG", "3D RESOLUTION" } }, { { "BILDRATE ZEIGEN", "SHOW FRAME RATE" } },
   { { "KAMERA...", "CAMERA..." } }, { { "EFFEKTE...", "EFFECTS..." } }, { { "BILDFILTER...", "PICTURE FILTERS..." } },
   { { "INNENR[UME...", "INDOORS..." } }, { { "OBERWELT...", "OVERWORLD..." } },
   { { "KAMERAWINKEL", "CAMERA ANGLE" } }, { { "WANDH\\HE", "WALL HEIGHT" }, { "WIE HOCH DIE W[NDE IN R[UMEN SIND", "HOW HIGH THE WALLS IN ROOMS ARE" } },
@@ -350,11 +350,11 @@ void Change(int item, int by) {  // by 0: the main button
     if (by) return;
     const int menu = p.menu_language, full = p.fullscreen, game = p.game_language;
     const bool music = p.own_music != 0;
-    const int window = p.window_h;
+    const int window = p.window_h, screen = p.screen_h;
     int figures[3];  // the other files keep theirs
     memcpy(figures, p.figure_of, sizeof(figures));
     p = WithStart({ 1, 1, 1, 1, 1, 1, full, 128, menu, 100, 0, 0, 0, 0, {}, 0, 0, 0, 0, 1, 0, {}, 1, 2, 1, 1, 5, 4, game, 0, 1, 2, 0, 2, 1, 1, 1, 1, 1, 1, 1 });
-    p.window_h = window;
+    p.window_h = window, p.screen_h = screen;
     p.rules_set = p.rules_on = 0;  // back to zelda3.ini
     if (!music) SwitchMusic();
     memcpy(p.figure_of, figures, sizeof(figures)), *LinkFigures_Chosen() = 0, LinkFigures_Use(0);
@@ -496,6 +496,7 @@ extern "C" void Hd2dSettings_Load(void) {
       if (!strcmp(name, "rules_set")) p.rules_set = v;
       if (!strcmp(name, "rules_on")) p.rules_on = v;
       if (!strcmp(name, "window")) p.window_h = std::min(std::max(v, 0), 4320);
+      if (!strcmp(name, "screen")) p.screen_h = v >= 360 ? std::min(v, 4320) : 0;
       if (!strcmp(name, "volume")) p.volume = std::min(std::max(v, 0), 128);
       if (!strcmp(name, "sharp")) p.sharp = v >= 100 ? 100 : v >= 75 ? 75 : 50;
       if (!strcmp(name, "refine")) p.refine = std::min(std::max(v, 0), 8);
@@ -571,7 +572,7 @@ extern "C" void Hd2dSettings_Save(void) {
   const Hd2dPrefs &p = g_hd2d_prefs;
   fprintf(f, "view %d\nfilters %d\neffects %d\nfps %d\n", Hd2d_IsOn(0), Hd2d_IsOn(1), Hd2d_IsOn(2), Hd2d_IsOn(3));
   fprintf(f, "camera %d\nsoft %d\nrumble %d\nplaces %d\nmusic %d\nitems %d\nfullscreen %d\nmenu_language %d\nvolume %d\nsharp %d\n", p.camera, p.soft, p.rumble, p.place_sound, p.own_music, p.item_switch, p.fullscreen, p.menu_language, p.volume, p.sharp);
-  fprintf(f, "window %d\n", p.window_h);
+  fprintf(f, "window %d\nscreen %d\n", p.window_h, p.screen_h);
   if (p.rules_set) fprintf(f, "rules_set %d\nrules_on %d\n", p.rules_set, p.rules_on);
   fprintf(f, "refine %d\ntv %d\nscan %d\ngrey %d\ntube %d\ntube_old %d\ntube_fine %d\n", p.refine, p.tv, p.scan, p.grey, p.tube, p.tube_old, p.tube_fine);
   fprintf(f, "footprints %d\nshortgrass %d\nsandpaths %d\nclock %d\nseason %d\nyear %d\n", p.tracks, p.lawn, p.sand, p.clock, p.season, p.year);
