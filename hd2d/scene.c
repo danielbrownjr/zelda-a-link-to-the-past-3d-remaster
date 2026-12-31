@@ -587,10 +587,17 @@ static int Border(int side, int k) { return side == 0 ? k : side == 1 ? 63 * 64 
 static void UnpackNeighbour(int number, RoomData *d) {
   static uint8 memory[0x20000];
   static RoomData pipes;
+  // A visible border need not have an addressable room beyond it. Room
+  // assets contain 320 entries, with offsets indexed by room number.
+  d->number = -1;
+  if ((unsigned)number >= 0x140 || (unsigned)number >= kDungeonRoomHeadersOffs_SIZE / 2 ||
+      (unsigned)number >= kDungeonRoomOffs_SIZE / 2 || (unsigned)number >= kDungeonRoomDoorOffs_SIZE / 2 ||
+      kDungeonRoomHeadersOffs[number] + 14u > kDungeonRoomHeaders_SIZE ||
+      kDungeonRoomOffs[number] + 2u > kDungeonRoom_SIZE || kDungeonRoomDoorOffs[number] + 2u > kDungeonRoom_SIZE)
+    return;
   memcpy(memory, g_ram, sizeof(memory));
   dungeon_room_index = number;
   Dungeon_LoadRoom();
-  d->number = -1;
   if (CanLoadAttributes()) {
     Dungeon_LoadAttributeTable();
     Unpack(d->words, d->attr, d->low, false);
@@ -2384,13 +2391,17 @@ static struct {
   uint16 next_vram[0x8000], next_colours[256];
   uint8 mood, screen, destination, when;  // when: the step of the game it was taken in
   uint16 figures_of[0x1000];
-  bool with_old;
+  bool with_old, interrupted;
   bool ready, rain, behind, on, half, dark, figures, hud;
   float sky_end;
   int x, y;
   uint16 fixed;
 } g_cross;
 static Hd2dScene g_next;
+
+// Reset and snapshot restore replace the simulation. Discard pending artwork
+// on the next capture, on the renderer's thread, even for the same area.
+void Hd2dScene_InterruptCrossing(void) { g_cross.interrupted = true; }
 
 static bool Crossing(void) {
   return main_module_index == 9 && !player_is_indoors && overworld_screen_index < 0x80 && ((submodule_index >= 1 && submodule_index <= 8) || (submodule_index >= 13 && submodule_index <= 22));
@@ -2403,6 +2414,28 @@ bool Hd2d_NoFade(void) { return (enhanced_features0 & kFeatures0_FastCrossing) &
 // else he would be stuck in the step in which he left and change to another one when the new area takes over.
 static void LiveFigures(uint16 *vram) { memcpy(vram + 0x4000, g_zenv.ppu->vram + 0x4000, 0x1000 * 2); }
 
+// PPU character addresses wrap within the 32K-word VRAM. A crossing
+// copies a whole character bank, which may span the end of that array.
+static void CopyTiles(uint16 *dst, unsigned to, const uint16 *src, unsigned from, unsigned words) {
+  to &= 0x7fff;
+  from &= 0x7fff;
+  const unsigned first = IntMin(words, 0x8000 - IntMax(from, to));
+  memcpy(dst + to, src + from, first * sizeof(*dst));
+  if (first < words)
+    memcpy(dst + ((to + first) & 0x7fff), src + ((from + first) & 0x7fff), (words - first) * sizeof(*dst));
+}
+
+static void CrossingTiles(uint16 *vram, const uint16 *chars) {
+  const Ppu *ppu = g_zenv.ppu;
+  const unsigned at = ppu->bgLayer[1].tileAdr;
+  CopyTiles(vram, at, chars, 0, countof(g_cross.chars));
+  LiveFigures(vram);
+  if (OnMountain(g_cross.screen) == OnMountain(overworld_screen_index)) {
+    const unsigned water = at + kHd2dMovingTile * 16;
+    CopyTiles(vram, water, ppu->vram, water, kHd2dMovingTiles * 16);
+  }
+}
+
 static void OwnTiles(uint16 *vram, uint16 *colours) {  // of the new area
   const Ppu *ppu = g_zenv.ppu;
   const int id = LookOf(overworld_screen_index, true);
@@ -2412,11 +2445,7 @@ static void OwnTiles(uint16 *vram, uint16 *colours) {  // of the new area
     return;
   }
   const Hd2dLook *look = &g_looks[id - 1];
-  uint16 *to = vram + ppu->bgLayer[1].tileAdr;
-  memcpy(to, look->chars, sizeof(look->chars));
-  LiveFigures(vram);
-  if (OnMountain(g_cross.screen) == OnMountain(overworld_screen_index))  // the water goes on moving
-    memcpy(to + kHd2dMovingTile * 16, ppu->vram + ppu->bgLayer[1].tileAdr + kHd2dMovingTile * 16, kHd2dMovingTiles * 32);
+  CrossingTiles(vram, look->chars);
   memcpy(vram + 0x5000, &g_ram[0x10000], 0x2000);  // the new figures, the game needs 16 steps for them
   memcpy(colours, aux_palette_buffer, 512);
   memcpy(colours + 1, look->colours + 1, 31 * 2), memcpy(colours + 33, look->colours + 33, 95 * 2);
@@ -2436,6 +2465,12 @@ static void TakeNext(Hd2dScene *s, bool wait) {
 
 static void FollowCrossing(Hd2dScene *s) {
   const bool on = Crossing(), there = (submodule_index >= 4 && submodule_index <= 8) || submodule_index >= 18;
+  if (g_cross.interrupted) {
+    if (g_cross.state == kBuilds) Hd2d_CancelPrepare();
+    g_cross.state = kNone;
+    g_cross.with_old = g_cross.ready = g_cross.interrupted = false;
+    g_old.mask = 0;
+  }
   if (!on || (g_cross.state != kNone && g_cross.destination != overworld_screen_index)) {
     if (g_cross.state == kBuilds) {
       if (main_module_index == 9 && !submodule_index && !player_is_indoors && g_cross.destination == overworld_screen_index)
@@ -2484,11 +2519,8 @@ static void CrossingLook(Hd2dScene *s) {
   if (!s->crossing) return;
   if (g_cross.state == kNew) OwnTiles(g_cross.vram, g_cross.colours);
   else {
-    const int at = ppu->bgLayer[1].tileAdr;
-    memcpy(g_cross.vram, ppu->vram, 0x10000);
-    memcpy(g_cross.vram + at, g_cross.chars, sizeof(g_cross.chars));
-    LiveFigures(g_cross.vram);
-    if (OnMountain(g_cross.screen) == OnMountain(overworld_screen_index)) memcpy(g_cross.vram + at + kHd2dMovingTile * 16, ppu->vram + at + kHd2dMovingTile * 16, kHd2dMovingTiles * 32);
+    memcpy(g_cross.vram, ppu->vram, sizeof(g_cross.vram));
+    CrossingTiles(g_cross.vram, g_cross.chars);
     memcpy(g_cross.colours, g_cross.cgram, sizeof(g_cross.colours));
     if (g_cross.state == kBuilds) memcpy(g_cross.vram + 0x5000, &g_ram[0x10000], 0x2000), memcpy(g_cross.colours + 128, aux_palette_buffer + 128, 256);
   }
@@ -2499,7 +2531,8 @@ static void KeepForCrossing(const Hd2dScene *s) {
   const Ppu *ppu = g_zenv.ppu;
   g_cross.ready = main_module_index == 9 && submodule_index == 0 && !player_is_indoors && !s->indoors && overworld_screen_index < 0x80 && s->w;
   if (!g_cross.ready) return;
-  memcpy(g_cross.chars, ppu->vram + ppu->bgLayer[1].tileAdr, sizeof(g_cross.chars)), memcpy(g_cross.cgram, ppu->cgram, sizeof(g_cross.cgram));
+  CopyTiles(g_cross.chars, 0, ppu->vram, ppu->bgLayer[1].tileAdr, countof(g_cross.chars));
+  memcpy(g_cross.cgram, ppu->cgram, sizeof(g_cross.cgram));
   memcpy(g_cross.figures_of, ppu->vram + 0x5000, sizeof(g_cross.figures_of));
   g_cross.when = frame_counter, g_cross.screen = overworld_screen_index, g_cross.mood = s->mood, g_cross.rain = s->rain, g_cross.behind = s->cover_behind, g_cross.on = s->cover_on;
   g_cross.half = s->cover_half, g_cross.dark = s->cover_dark, g_cross.figures = s->cover_figures, g_cross.hud = s->hud_on;

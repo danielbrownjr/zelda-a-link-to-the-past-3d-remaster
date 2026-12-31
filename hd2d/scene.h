@@ -276,6 +276,7 @@ typedef struct Hd2dScene {
 void Hd2d_Prepare(const Hd2dScene *next);
 bool Hd2d_Prepared(void);
 void Hd2d_CancelPrepare(void);
+void Hd2dScene_InterruptCrossing(void);  // reset or snapshot restore
 void Hd2d_TakePrepared(uint32_t map_version, bool wait);
 bool Hd2d_NoFade(void);  // the game may go on into the next area at once, its black picture is not shown
 

@@ -41,4 +41,5 @@ __pycache__
 
 /tests/*.o
 /tests/hyrule-test
+/tests/terrain-test.out
 saves/*.ppm

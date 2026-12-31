@@ -513,6 +513,7 @@ void ZeldaReset(bool preserve_sram) {
   frame_ctr_dbg = 0;
   g_display_irq = 0;
   Seamless_Forget();
+  Hd2dScene_InterruptCrossing();
   dma_reset(g_zenv.dma);
   ppu_reset(g_zenv.ppu);
   memset(g_zenv.ram, 0, 0x20000);
@@ -733,6 +734,7 @@ static bool StateRecorder_Load(StateRecorder *sr, MemBlk file, bool replay_mode)
   incoming.replay_mode = replay_mode || incoming.replay_frame_counter != 0;
 
   Seamless_Forget();
+  Hd2dScene_InterruptCrossing();
   if (replay_mode && !base_size) {
     ZeldaReset(false);
   } else {

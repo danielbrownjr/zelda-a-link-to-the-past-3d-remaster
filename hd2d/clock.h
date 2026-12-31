@@ -14,7 +14,7 @@ void ClockSkip(float hours);
 float ClockHour();
 // How much of each season there is. All 0: there are none. Summer is the land as it was drawn.
 struct Season { float spring, summer, autumn, winter; };
-Season SeasonRun(float dt);  // once for every picture
+Season SeasonRun(float dt);  // sample the current season, advanced by Hd2d_SeasonStep
 int SeasonNow();             // 0 spring, 1 summer, 2 autumn, 3 winter, -1 none
 enum { kSeason_None, kSeason_Spring, kSeason_Summer, kSeason_Autumn, kSeason_Winter, kSeason_Date, kSeason_Turns, kSeasonChoices };
 extern const int kYearMinutes[8];
