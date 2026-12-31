@@ -59,6 +59,19 @@ static FORCEINLINE uint UintMax(uint a, uint b) { return a > b ? a : b; }
 
 #define BYTE(x) (*(uint8*)&(x))
 #define HIBYTE(x) (((uint8*)&(x))[1])
+// Word fields at odd emulated RAM offsets still use the same two bytes.
+#if defined(__GNUC__) || defined(__clang__)
+typedef struct __attribute__((packed, may_alias)) PackedWord {
+  uint16 value;
+} PackedWord;
+#else
+#pragma pack(push, 1)
+typedef struct PackedWord {
+  uint16 value;
+} PackedWord;
+#pragma pack(pop)
+#endif
+#define PACKED_WORD(x) (((PackedWord *)(void *)&(x))->value)
 #define WORD(x) (*(uint16*)&(x))
 #define DWORD(x) (*(uint32*)&(x))
 #define XY(x, y) ((y)*64+(x))

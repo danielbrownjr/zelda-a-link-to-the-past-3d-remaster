@@ -161,6 +161,7 @@ def main():
             bps = b"BPS1\x83\x83\x80\x88" + struct.pack("<II", zlib.crc32(payload), zlib.crc32(payload))
             (work / "copy.bps").write_bytes(bps + struct.pack("<I", zlib.crc32(bps)))
             run([harness, "native"], work, env)
+            run([harness, "packed-words"], work, env)
             run([harness, "persistence"], work, env)
             run([harness, "sram"], work, env, diagnostic="PASS SRAM compatibility")
             run([harness, "atomic-permissions"], work, env)

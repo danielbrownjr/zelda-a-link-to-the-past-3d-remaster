@@ -1484,6 +1484,19 @@ static void TestCaptureRestoration() {
   std::puts("PASS real scene capture restores gameplay and PPU state");
 }
 
+static void TestPackedWords() {
+  alignas(uint16) uint8 bytes[] = {0xa5, 0x34, 0x12, 0x5a};
+  Require(PACKED_WORD(bytes[1]) == 0x1234, "read an odd-address word");
+  PACKED_WORD(bytes[1]) += 0x100;
+  Require(bytes[0] == 0xa5 && bytes[1] == 0x34 && bytes[2] == 0x13 && bytes[3] == 0x5a,
+          "update only the two little-endian bytes of a packed word");
+  swimcoll_var5(0) = 0x1234;
+  swimcoll_var5(1) = 0xaabb;
+  Require(g_ram[0x32b] == 0x34 && g_ram[0x32c] == 0x12 &&
+          g_ram[0x32d] == 0xbb && g_ram[0x32e] == 0xaa, "packed emulated words use a two-byte stride");
+  std::puts("PASS packed emulated words");
+}
+
 int main(int argc, char **argv) {
   Require(argc >= 2, "choose a test");
   if (std::strcmp(argv[1], "terrain") == 0)
@@ -1492,6 +1505,8 @@ int main(int argc, char **argv) {
     TestTerrainEdge();
   else if (std::strcmp(argv[1], "room") == 0)
     TestRoom();
+  else if (std::strcmp(argv[1], "packed-words") == 0)
+    TestPackedWords();
   else if (std::strcmp(argv[1], "boundaries") == 0)
     TestBoundaries();
   else if (std::strcmp(argv[1], "background-transition") == 0 && argc >= 3)

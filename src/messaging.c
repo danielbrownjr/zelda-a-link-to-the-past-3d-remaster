@@ -626,7 +626,7 @@ void Death_Func1() {  // 89f2a4
   darkening_or_lightening_screen = 0;
   bg1_x_offset = 0;
   bg1_y_offset = 0;
-  mapbak_CGWSEL = WORD(CGWSEL_copy);
+  mapbak_CGWSEL = PACKED_WORD(CGWSEL_copy);
   some_menu_ctr = 32;
   hud_floor_changed_timer = 0;
   Hud_FloorIndicator();
@@ -876,7 +876,7 @@ void GameOver_RiseALittle() {  // 89f6b9
     main_palette_buffer[0] = 0;
     palette_filter_countdown = 0;
     darkening_or_lightening_screen = 2;
-    WORD(CGWSEL_copy) = mapbak_CGWSEL;
+    PACKED_WORD(CGWSEL_copy) = mapbak_CGWSEL;
     submodule_index++;
   }
   RevivalFairy_Main();
@@ -1090,14 +1090,14 @@ void WorldMap_FadeOut() {  // 8ab9a3
   EnableForceBlank();
   MOSAIC_copy = 3;
   overworld_map_state++;
-  WORD(mapbak_TM) = WORD(TM_copy);
+  PACKED_WORD(mapbak_TM) = WORD(TM_copy);
   mapbak_BG1HOFS_copy2 = BG1HOFS_copy2;
   mapbak_BG2HOFS_copy2 = BG2HOFS_copy2;
   mapbak_BG1VOFS_copy2 = BG1VOFS_copy2;
   mapbak_BG2VOFS_copy2 = BG2VOFS_copy2;
   BG1HOFS_copy2 = BG2HOFS_copy2 = BG3HOFS_copy2 = 0;
   BG1VOFS_copy2 = BG2VOFS_copy2 = BG3VOFS_copy2 = 0;
-  WORD(mapbak_CGWSEL) = WORD(CGWSEL_copy);
+  PACKED_WORD(mapbak_CGWSEL) = PACKED_WORD(CGWSEL_copy);
   link_dma_graphics_index = 0x1fc;
   if (BYTE(overworld_screen_index) < 0x80) {
     link_y_coord_spexit = link_y_coord;
@@ -1209,13 +1209,13 @@ void WorldMap_RestoreGraphics() {  // 8abbd6
   EnableForceBlank();
   overworld_map_state++;
   memcpy(main_palette_buffer, aux_palette_buffer, 512);
-  WORD(CGWSEL_copy) = WORD(mapbak_CGWSEL);
+  PACKED_WORD(CGWSEL_copy) = PACKED_WORD(mapbak_CGWSEL);
   BG3HOFS_copy2 = BG3VOFS_copy2 = 0;
   BG1HOFS_copy2 = mapbak_BG1HOFS_copy2;
   BG2HOFS_copy2 = mapbak_BG2HOFS_copy2;
   BG1VOFS_copy2 = mapbak_BG1VOFS_copy2;
   BG2VOFS_copy2 = mapbak_BG2VOFS_copy2;
-  WORD(TM_copy) = WORD(mapbak_TM);
+  WORD(TM_copy) = PACKED_WORD(mapbak_TM);
   Attract_SetUpConclusionHDMA();
 }
 
@@ -2865,7 +2865,7 @@ void DungMap_Backup() {  // 8ed94c
   BG1HOFS_copy2 = BG1VOFS_copy2 = 0;
   BG2HOFS_copy2 = BG2VOFS_copy2 = 0;
   BG3HOFS_copy2 = BG3VOFS_copy2 = 0;
-  mapbak_CGWSEL = WORD(CGWSEL_copy);
+  mapbak_CGWSEL = PACKED_WORD(CGWSEL_copy);
   CGWSEL_copy = 0x02;
   CGADSUB_copy = 0x20;
   for (int i = 0; i < 2048; i++)
@@ -2879,7 +2879,7 @@ void DungMap_FadeMapToBlack() {  // 8eda37
     return;
   EnableForceBlank();
   overworld_map_state++;
-  WORD(CGWSEL_copy) = mapbak_CGWSEL;
+  PACKED_WORD(CGWSEL_copy) = mapbak_CGWSEL;
   BG1HOFS_copy2 =  mapbak_BG1HOFS_copy2;
   BG2HOFS_copy2 =  mapbak_BG2HOFS_copy2;
   BG1VOFS_copy2 =  mapbak_BG1VOFS_copy2;

@@ -1299,7 +1299,7 @@ void LinkState_ExitingDash() {  // 87915e
     link_speed_setting = 0;
     link_player_handler_state = kPlayerState_Ground;
     link_is_running = 0;
-    swimcoll_var5[0] &= 0xff00;
+    swimcoll_var5(0) &= 0xff00;
     if (button_b_frames < 9)
       link_cant_change_direction = 0;
   } else {
@@ -1319,7 +1319,7 @@ void Link_CancelDash() {  // 879195
     link_speed_setting = 0;
     link_is_running = 0;
     link_cant_change_direction = 0;
-    swimcoll_var5[0] = 0;
+    swimcoll_var5(0) = 0;
   }
 }
 
@@ -1662,7 +1662,7 @@ void PlayerHandler_04_Swimming() {  // 87963b
     return;
 
   if (!(swimcoll_var7[0] | swimcoll_var7[1])) {
-    if ((uint8)swimcoll_var5[0] != 2 && (uint8)swimcoll_var5[1] != 2)
+    if ((uint8)swimcoll_var5(0) != 2 && (uint8)swimcoll_var5(1) != 2)
       ResetAllAcceleration();
     link_animation_steps &= 1;
     if (++link_counter_var1 >= 16) {
@@ -1748,7 +1748,7 @@ void Link_FlagMaxAccels() {  // 879785
   for (int i = 1; i >= 0; i--) {
     if (swimcoll_var7[i]) {
       swimcoll_var9[i] = swimcoll_var7[i];
-      swimcoll_var5[i] = 1;
+      swimcoll_var5(i) = 1;
     }
   }
 }
@@ -1767,10 +1767,10 @@ void Link_SetMomentum() {  // 8797c7
     if (joy & mask) {
       swimcoll_var3[i] = link_flag_moving ? kSwimmingTab2[link_flag_moving - 1] : 32;
       if (((link_some_direction_bits | link_direction) & mask) == mask) {
-        swimcoll_var5[i] = 2;
+        swimcoll_var5(i) = 2;
       } else {
         swimcoll_var11[i] = (joy & bit) ? 0 : 1;
-        swimcoll_var5[i] = 0;
+        swimcoll_var5(i) = 0;
       }
       if (!swimcoll_var9[i])
         swimcoll_var9[i] = 240;
@@ -1797,12 +1797,12 @@ void Link_ResetStateAfterDamagingPit() {  // 87984b
 }
 
 void ResetAllAcceleration() {  // 879873
-  swimcoll_var1[0] = 0;
-  swimcoll_var1[1] = 0;
+  swimcoll_var1(0) = 0;
+  swimcoll_var1(1) = 0;
   swimcoll_var3[0] = 0;
   swimcoll_var3[1] = 0;
-  swimcoll_var5[0] = 0;
-  swimcoll_var5[1] = 0;
+  swimcoll_var5(0) = 0;
+  swimcoll_var5(1) = 0;
   swimcoll_var7[0] = 0;
   swimcoll_var7[1] = 0;
   swimcoll_var9[0] = 0;
@@ -1839,20 +1839,20 @@ void Link_SetTheMaxAccel() {  // 879903
     return;
   uint8 mask = 12;
   for (int i = 0; i < 2; i++, mask >>= 2) {
-    if ((joypad1H_last & mask) && swimcoll_var5[i] != 2) {
-      if (swimcoll_var1[i] || swimcoll_var7[i] >= 240 && swimcoll_var7[i] >= swimcoll_var9[i]) {
-        swimcoll_var5[i] = 0;
+    if ((joypad1H_last & mask) && swimcoll_var5(i) != 2) {
+      if (swimcoll_var1(i) || swimcoll_var7[i] >= 240 && swimcoll_var7[i] >= swimcoll_var9[i]) {
+        swimcoll_var5(i) = 0;
         if (swimcoll_var7[i] >= 240) {
-          swimcoll_var1[i] = 1;
-          swimcoll_var5[i] = 1;
+          swimcoll_var1(i) = 1;
+          swimcoll_var5(i) = 1;
         } else {
           swimcoll_var9[i] = 240;
-          swimcoll_var1[i] = 0;
+          swimcoll_var1(i) = 0;
         }
       }
     } else {
       swimcoll_var9[i] = 240;
-      swimcoll_var1[i] = 0;
+      swimcoll_var1(i) = 0;
     }
   }
 }
@@ -2999,7 +2999,7 @@ do_mirror:
   button_mask_b_y = 0;
   button_b_frames = 0;
   link_cant_change_direction = 0;
-  swimcoll_var5[0] &= ~0xff;
+  swimcoll_var5(0) &= ~0xff;
   link_actual_vel_y = 0;
 
   if ((overworld_screen_index & 0x40) != last_light_vs_dark_world)
@@ -3867,8 +3867,8 @@ void Player_LimitDirections_Inner() {  // 87b660
       if (R14 & 3) {
         link_moving_against_diag_tile = 0;
         if (link_flag_moving && (bitfield_spike_cactus_tiles & 3) == 0 && (link_direction & 3)) {
-          swimcoll_var1[0] = 0;
-          swimcoll_var5[0] = 0;
+          swimcoll_var1(0) = 0;
+          swimcoll_var5(0) = 0;
           swimcoll_var7[0] = 0;
           swimcoll_var9[0] = 0;
         }
@@ -3895,8 +3895,8 @@ set_thingy:
         if (R14 & 3) {
           link_moving_against_diag_tile = 0;
           if (link_flag_moving && (bitfield_spike_cactus_tiles & 3) == 0 && (link_direction & 0xC)) {
-            swimcoll_var1[1] = 0;
-            swimcoll_var5[1] = 0;
+            swimcoll_var1(1) = 0;
+            swimcoll_var5(1) = 0;
             swimcoll_var7[1] = 0;
             swimcoll_var9[1] = 0;
           }
@@ -5809,9 +5809,9 @@ void HandleSwimStrokeAndSubpixels() {  // 87e42a
   for (int i = 1; i >= 0; i--) {
     if ((int16)--swimcoll_var3[i] < 0) {
       swimcoll_var3[i] = 0;
-      swimcoll_var5[i] = 1;
+      swimcoll_var5(i) = 1;
     }
-    uint16 t = swimcoll_var5[i];
+    uint16 t = swimcoll_var5(i);
     if (link_flag_moving)
       t += link_flag_moving * 4;
 
@@ -5820,12 +5820,12 @@ void HandleSwimStrokeAndSubpixels() {  // 87e42a
       link_direction &= kSwimmingTab5[i];
       link_direction_last = link_direction;
       //link_actual_vel_y = link_y_page_movement_delta; // WTF bug?!
-      if (swimcoll_var5[i] == 2) {
-        swimcoll_var5[i] = 0;
+      if (swimcoll_var5(i) == 2) {
+        swimcoll_var5(i) = 0;
         swimcoll_var9[i] = 240;
         swimcoll_var7[i] = 2;
       } else {
-        swimcoll_var5[i] = 0;
+        swimcoll_var5(i) = 0;
         swimcoll_var9[i] = 0;
         swimcoll_var7[i] = 0;
       }

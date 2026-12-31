@@ -6780,7 +6780,7 @@ void Dungeon_ResetTorchBackgroundAndPlayerInner() {  // 828b0c
     g_ram[0xc7] = 0xff;
     link_delay_timer_spin_attack = 0;
     link_speed_setting = 0;
-    swimcoll_var5[0] &= ~0xff;
+    swimcoll_var5(0) &= ~0xff;
     link_is_running = 0;
     link_player_handler_state = 0;
   }
@@ -6926,7 +6926,7 @@ void ResetTransitionPropsAndAdvance_ResetInterface() {  // 828ca9
 }
 
 void ResetTransitionPropsAndAdvanceSubmodule() {  // 828cac
-  WORD(mosaic_level) = 0;
+  PACKED_WORD(mosaic_level) = 0;
   darkening_or_lightening_screen = 0;
   palette_filter_countdown = 0;
   mosaic_target_level = 31;
