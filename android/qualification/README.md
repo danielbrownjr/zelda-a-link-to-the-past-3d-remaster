@@ -1,9 +1,9 @@
 # Pocket Hyrule gameplay diagnostics
 
-Alpha.3 keeps the [standalone installation and save layout](../../docs/android-standalone.md).
-Update over the matching debug-signed alpha.2 installation. Stop on a signature mismatch
+[Alpha.4](../../docs/android-v15.md) keeps the [standalone installation and save layout](../../docs/android-standalone.md).
+Update over the matching debug-signed alpha.3 installation. Stop on a signature mismatch
 and keep the existing app and data. Continue uses the existing vanilla profile.
-The Android gameplay defaults exchange A with B and X with Y relative to alpha.2.
+The alpha.3 Android gameplay defaults remain in effect. They exchange A with B and X with Y relative to alpha.2.
 Explicit gamepad maps, keyboard controls, desktop defaults, launcher confirm and back,
 and the separate graphics check retain their existing mappings.
 
@@ -109,13 +109,14 @@ For installation builds use the existing private Android user home and verify th
 sh android/tests/run-qualification.sh
 sh android/tests/run-diagnostic-bridge.sh
 sh android/tests/run-gamepad.sh
+sh android/tests/run-session-lifecycle.sh
 python3 android/tests/test-summary.py -v
-make -j2 test-rom-free
+make -j2 test-terrain test-rom-free
 test -z "$(git status --porcelain)"
 export QUALIFICATION_COMMIT="$(git rev-parse HEAD)"
 cd android
 ./gradlew --no-daemon --max-workers=2 -PqualificationBuild="$QUALIFICATION_COMMIT" :app:testDebugUnitTest :app:assembleDebug
-./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/accepted-alpha.2.apk
+./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.3.apk
 ```
 
 A local build without the project property reports `local`. The verifier checks the embedded

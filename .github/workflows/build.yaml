@@ -53,6 +53,7 @@ jobs:
         cc -Werror=misleading-indentation -I . $(sdl2-config --cflags) -fsyntax-only hd2d/scene.c
         sh android/tests/run-qualification.sh
         sh android/tests/run-gamepad.sh
+        sh android/tests/run-session-lifecycle.sh
         python3 android/tests/test-summary.py -v
         make -j2 test-terrain test-rom-free
         cc -std=c17 -I. -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-stick.c -o "$RUNNER_TEMP/test-stick"
