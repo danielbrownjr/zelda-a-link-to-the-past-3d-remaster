@@ -734,6 +734,7 @@ private:
 void Renderer::Release(bool current) {
   ahead_.Wait();
   stage_view_.Release(current);
+  effects_.Release(current);
   ReleaseShaders({shadow_sh_, scene_sh_, ao_sh_, blur_sh_, bright_sh_, dof_sh_, final_sh_,
                   mote_sh_, rain_sh_, sky_sh_, warp_sh_, cloak_sh_, mirror_sh_, mirror_soft_sh_,
                   mirror_mix_sh_, smoke_sh_, copy_sh_, shade_sh_}, current);

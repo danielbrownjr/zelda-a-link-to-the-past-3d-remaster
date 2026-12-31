@@ -117,6 +117,11 @@ void main() {
 class Effects {
 public:
   void Init(Shader *dots, GLuint vao, GLuint vbo) { dots_ = dots, sheet_ = new Shader(kSheetVs, kSheetFs), vao_ = vao, vbo_ = vbo; }
+  void Release(bool current) {
+    // The dots shader and mesh are borrowed from the renderer.
+    ReleaseShaders({sheet_, fine_}, current);
+    if (current) glDeleteTextures(1, &fine_tex_);
+  }
 
   static bool Alike(int a, int b) { return (a == kHd2dMood_Graves || a == kHd2dMood_Chapel) && (b == kHd2dMood_Graves || b == kHd2dMood_Chapel); }
   void SetTint(const Vec3 &t) { tint_ = t; }  // the light of the time of day, on everything that does not shine itself
