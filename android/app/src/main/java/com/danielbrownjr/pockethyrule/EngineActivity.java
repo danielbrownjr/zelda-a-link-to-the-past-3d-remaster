@@ -30,7 +30,8 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
     private GameMenu returnDialog;
     private GameDiagnostics gameplay;
     private OnBackInvokedCallback backCallback;
-    private int thumbDevice, heldThumbs;
+    private final ThumbButtons thumbs = new ThumbButtons();
+    private static native void requestGameSettings();
 
     @Override
     protected void onCreate(Bundle savedState) {
@@ -86,7 +87,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
         enterImmersive();
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
-        heldThumbs = 0;
+        thumbs.clear();
         if (gameplay != null) gameplay.boundary("surface_destroyed");
     }
 
@@ -95,7 +96,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
         super.onWindowFocusChanged(hasFocus);
         if (gameplay != null) gameplay.boundary(hasFocus ? "window_focus_gained" : "window_focus_lost");
         if (hasFocus) enterImmersive();
-        else heldThumbs = 0;
+        else thumbs.clear();
     }
 
     @Override
@@ -112,7 +113,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
     @Override
     protected void onPause() {
         if (gameplay != null) gameplay.pause();
-        heldThumbs = 0;
+        thumbs.clear();
         if (monitor != null) {
             monitor.shutdownNow();
             monitor = null;
@@ -168,20 +169,9 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) requestReturn();
             return true;
         }
-        boolean handled = super.dispatchKeyEvent(event);
-        if (!graphicsCheck && (key == KeyEvent.KEYCODE_BUTTON_THUMBL || key == KeyEvent.KEYCODE_BUTTON_THUMBR)) {
-            if (event.getDeviceId() != thumbDevice) {
-                thumbDevice = event.getDeviceId();
-                heldThumbs = 0;
-            }
-            int bit = key == KeyEvent.KEYCODE_BUTTON_THUMBL ? 1 : 2;
-            if (event.getAction() == KeyEvent.ACTION_UP) heldThumbs &= ~bit;
-            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                heldThumbs |= bit;
-                if (heldThumbs == 3) requestReturn();
-            }
-        }
-        return handled;
+        if (!graphicsCheck && thumbs.handle(event, super::dispatchKeyEvent, this::requestReturn))
+            return true;
+        return super.dispatchKeyEvent(event);
     }
 
     private void requestReturn() {
@@ -191,7 +181,8 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
             return;
         }
         // A separate dialog window takes focus, so SDL suspends gameplay and audio.
-        returnDialog = new GameMenu(this, gameplay, () -> {
+        thumbs.clear();
+        returnDialog = new GameMenu(this, gameplay, EngineActivity::requestGameSettings, () -> {
             returnDialog = null;
             enterImmersive();
         });

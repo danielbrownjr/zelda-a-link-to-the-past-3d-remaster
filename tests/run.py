@@ -208,6 +208,10 @@ def main():
             test_word_definitions()
             run([harness, "packed-words"], work, env)
             run([harness, "persistence"], work, env)
+            for feature in ("states", "forest", "season-replay", "preferences"):
+                profile = work / feature
+                (profile / "saves").mkdir(parents=True)
+                run([harness, feature], profile, env)
             run([harness, "sram"], work, env, diagnostic="PASS SRAM compatibility")
             run([harness, "atomic-permissions"], work, env)
             test_launcher(game, work, env)
@@ -237,6 +241,8 @@ def main():
                 diagnostic="PASS software GLES recover-lost-context")
             run([harness, "gles-shader", shader], work, es, diagnostic="PASS software GLES shader")
             run([harness, "gles-post-effects"], work, es, diagnostic="PASS software GLES post-effects")
+            run([harness, "v15-graphics"], work, gl, diagnostic="PASS software GL v15-graphics")
+            run([harness, "gles-v15-graphics"], work, es, diagnostic="PASS software GLES v15-graphics")
             test_frame_parity(harness, work, gl)
             run([harness, "unsupported"], work, gl | {"MESA_GL_VERSION_OVERRIDE": "3.1"},
                 diagnostic="Could not create the OpenGL 3.3 context")

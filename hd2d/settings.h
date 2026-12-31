@@ -57,6 +57,7 @@ void Hd2dSettings_Load(void);    // after the configuration file, before the sou
 void Hd2dSettings_Save(void);
 int Hd2dSettings_Tracks(void);   // how many tracks of own music there are
 void Hd2dSettings_MusicAgain(void);  // before the sound starts: other music may be there now
+void Hd2dSettings_CancelPending(void);  // focus loss cancels pending overwrite and rebinding
 void Hd2dSettings_Ask(void);     // opens as soon as the picture is not black, or closes
 bool Hd2dSettings_Open(void);    // the game stands still
 // `key`: the SDL key, 0 for a controller. `cmd`: what it does in the game.

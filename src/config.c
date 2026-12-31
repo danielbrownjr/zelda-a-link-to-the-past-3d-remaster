@@ -273,6 +273,10 @@ bool SetControlButton(int control, int button) {
 // The settings go before zelda3.ini, but a combination of buttons written there keeps working.
 int FindCmdForGamepadButton(int button, uint32 modifiers) {
   const int cmd = FindGamepadCmdInFile(button, modifiers), control = cmd ? PadControl(cmd) : -1;
+  // Preserve explicit multi-button commands, including a chord mapped to a
+  // normal gameplay control. A menu override is a single-button binding.
+  if (cmd && (modifiers & ~(1u << button)) &&
+      cmd != FindGamepadCmdInFile(button, 1u << button)) return cmd;
   if (cmd > kKeys_Controls_Last && !(control >= 0 && g_first_button[control] == button)) return cmd;
   for (int i = 0; i < kPadControls; i++)
     if (g_control_button[i] == button) return PadCommand(i);

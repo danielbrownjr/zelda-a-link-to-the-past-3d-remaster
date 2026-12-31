@@ -38,6 +38,8 @@ extern "C" {
 const Hd2dScene *__real_Hd2dScene_Capture(void);
 }
 #include "hd2d/terrain.h"
+#include "hd2d/clock.h"
+#include "hd2d/texts.h"
 
 static void Require(bool condition, const char *name) {
   if (!condition) {
@@ -143,6 +145,24 @@ extern "C" const Hd2dStage *__wrap_Hd2dStage_Capture(void) {
   return &test_stage;
 }
 
+// Feed the production open-neighbor builder a second synthetic floor.
+// Leave the rest of the harness and the missing-table control unmodified.
+static uint64_t GameplayDigest();
+static bool room_fixture;
+static int unpacked_rooms;
+extern "C" void __real_Dungeon_LoadRoom();
+extern "C" void __real_Dungeon_LoadAttributeTable();
+extern "C" void __wrap_Dungeon_LoadRoom() {
+  if (!room_fixture) return __real_Dungeon_LoadRoom();
+  ++unpacked_rooms;
+  std::fill_n(dung_bg2, 4096, (uint16)0x100);
+  std::fill_n(dung_bg1, 4096, (uint16)0);
+}
+extern "C" void __wrap_Dungeon_LoadAttributeTable() {
+  if (!room_fixture) return __real_Dungeon_LoadAttributeTable();
+  std::fill_n(dung_bg2_attr_table, 4096, (uint8)0);
+}
+
 static void TestRoom() {
   ZeldaInitialize();
   player_is_indoors = 1;
@@ -157,9 +177,18 @@ static void TestRoom() {
   link_y_coord = 128;
   for (int i = 0; i < 128; i++) oam_buf[i].y = 0xf0;
   std::fill_n(dung_bg2, 4096, (uint16)0x100);
+  room_fixture = true;
+  static const uint16 zero[320] = {};
+  for (int i = 3; i <= 7; ++i) {
+    g_asset_ptrs[i] = reinterpret_cast<const uint8 *>(zero);
+    g_asset_sizes[i] = sizeof(zero);
+  }
   const auto capture = []() { return __real_Hd2dScene_Capture()->rooms[0]; };
+  const auto before = GameplayDigest();
   auto room = capture();
   Require(room.number == 1 && room.num_bars == 0, "current synthetic room without bars");
+  Require(unpacked_rooms > 0 && __real_Hd2dScene_Capture()->num_rooms >= 2 &&
+          GameplayDigest() == before, "visible adjacent room restores simulation memory");
   submodule_index = 6;
   dungeon_room_index = 2;
   // Recognition markers for the pending room. The previous room stays visible.
@@ -174,7 +203,7 @@ static void TestRoom() {
   submodule_index = 0;
   room = capture();
   Require(room.number == 2 && room.num_bars == 1, "bars appear when room is accepted");
-  std::puts("PASS room transition");
+  std::puts("PASS room transition and open-neighbor capture");
 }
 
 static void DrawColorFrame(const RendererFuncs &funcs, bool require_pixels, bool centered) {
@@ -427,6 +456,125 @@ static void GL_APIENTRY TrackUniformWrite(GLint location, GLfloat value) {
   native_uniform_write(location, value);
 }
 
+// Probe the actual linked programs in each profile, including the draw after context replacement.
+static GLuint scene_program, lens_program;
+static decltype(glMultiDrawArrays) native_multi_draw;
+static unsigned ranges_drawn;
+
+static GLint GL_APIENTRY TrackSceneProgram(GLuint program, const GLchar *name) {
+  if (!std::strcmp(name, "uSeason")) scene_program = program;
+  if (!std::strcmp(name, "uLong")) lens_program = program;
+  return native_uniform_location(program, name);
+}
+
+static void GL_APIENTRY CheckDrawRanges(GLenum mode, const GLint *first, const GLsizei *counts, GLsizei n) {
+  for (int i = 0; i < n; ++i)
+    Require(counts[i] > 0, "llvmpipe never receives an empty multi-draw range");
+  ranges_drawn += n;
+  native_multi_draw(mode, first, counts, n);
+}
+
+static void TestV15Graphics(const RendererFuncs &funcs, bool gles) {
+  ZeldaInitialize();
+  Hd2d_SetEnabled(true, true);
+  if (!Hd2d_IsOn(1)) Hd2d_ToggleFilters();
+  const auto draw = [&]() {
+    scene_program = lens_program = 0;
+    native_uniform_location = glGetUniformLocation;
+    native_multi_draw = glMultiDrawArrays;
+    glGetUniformLocation = TrackSceneProgram;
+    if (!gles) glMultiDrawArrays = CheckDrawRanges;
+    DrawColorFrame(funcs, false, false);
+    glGetUniformLocation = native_uniform_location;
+    glMultiDrawArrays = native_multi_draw;
+    Require(Hd2d_IsOn(0) && scene_program && lens_program, "v1.5 real scene and lens passes ran");
+  };
+  const auto uniform = [](GLuint program, const char *name, int index = 0) {
+    GLint location = glGetUniformLocation(program, name);
+    Require(location >= 0, name);
+    float value[16] = {};
+    glGetUniformfv(program, location, value);
+    Require(glGetError() == GL_NO_ERROR, "read linked shader input");
+    return value[index];
+  };
+  SetOverworld(2, false);
+  std::fill_n(vram + scene.bg_tile_addr, 8, 0x00ff);
+  colors[1] = 9 | 21 << 5 | 13 << 10;
+  setenv("SEASON", "3", 1);
+  setenv("WEATHER", "0.6,0.4,0.5,0.3,0.8", 1);
+  draw();
+  Require(uniform(scene_program, "uSeason", 1) == 1 &&
+          std::fabs(uniform(scene_program, "uDrops") - 0.6f) < 0.001f,
+          "autumn and controlled rain reach the scene shader");
+  setenv("SEASON", "4", 1);
+  setenv("WEATHER", "0,0,0,0,0", 1);
+  draw();
+  Require(uniform(scene_program, "uSeason", 2) == 1 && uniform(scene_program, "uIce") == 1,
+          "winter reaches the ice pass");
+
+  static Hd2dScene next;
+  SetOverworld(3, false, next);
+  Hd2d_Prepare(&next);
+  Require(OpenGLRenderer_RecreateContext(), "rebuild with a crossing under construction");
+  Require(!Hd2d_Prepared(), "new context has no stale crossing geometry");
+  Hd2d_TakePrepared(2, true);
+  draw();
+  Hd2d_Prepare(&next);
+  Hd2d_CancelPrepare();
+  Require(!Hd2d_Prepared(), "cancelled geometry cannot be taken");
+  Hd2d_Prepare(&next);
+  Hd2d_TakePrepared(2, true);
+  scene = next;
+  scene.map_version = 2;
+  draw();
+
+  // One synthetic room in the height-map path. Black in both profiles would also pass a parity check.
+  // Dungeon_ObjectTiles reads the four pillar signatures. None matches the test floor.
+  static const uint16 pillar_tiles[0x1000] = {};
+  const auto *saved_tiles = g_asset_ptrs[69];
+  g_asset_ptrs[69] = reinterpret_cast<const uint8 *>(pillar_tiles);
+  scene.map_version++;
+  scene.indoors = true;
+  scene.num_rooms = 1;
+  scene.rooms[0].x = scene.rooms[0].y = kHd2dMargin;
+  scene.rooms[0].number = 1;
+  scene.rooms[0].group2 = -1;
+  std::fill_n(scene.words, scene.w * scene.h, 0x100);
+  std::fill_n(vram + scene.bg_tile_addr + 0x100 * 16, 8, 0x00ff);
+  draw();
+  const float rad = 3.14159f / 180;
+  Require(std::fabs(uniform(scene_program, "uView", 6) - std::sin(55 * rad)) < 0.001f &&
+          std::fabs(uniform(scene_program, "uRise") - std::tan(52 * rad)) < 0.001f &&
+          uniform(lens_program, "uLong") == 2 && g_hd2d_prefs.wall_steep == 0,
+          "v1.5 room defaults use 55 degree pitch, 52 degree walls, no slope and a 2x lens");
+  std::vector<uint8> pixels(200 * 200 * 4);
+  glReadPixels(0, 0, 200, 200, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+  size_t visible = 0;
+  for (size_t i = 0; i < pixels.size(); i += 4)
+    if (pixels[i + 1] > 30 && pixels[i + 1] > pixels[i]) ++visible;
+  Require(glGetError() == GL_NO_ERROR && visible > 1000, "synthetic green room floor remains visible");
+  Require(gles || ranges_drawn, "desktop sent nonempty geometry batches");
+  g_hd2d_prefs.angle = g_hd2d_prefs.room_lens = 0;
+  g_hd2d_prefs.wall_less = 15;
+  draw();
+  Require(std::fabs(uniform(scene_program, "uView", 6) - std::sin(41 * rad)) < 0.001f &&
+          std::fabs(uniform(scene_program, "uRise") - 1) < 0.001f &&
+          uniform(lens_program, "uLong") == 1, "matched legacy camera and wall height");
+  g_hd2d_prefs.wall_steep = 1;
+  draw();
+  g_asset_ptrs[69] = saved_tiles;
+
+  // A failed upload from a callback in C must wait for capture to restore game state before fallback.
+  Hd2d_Prepare(&next);
+  native_buffer_data = glBufferData;
+  glBufferData = FailBuffer;
+  Hd2d_TakePrepared(4, true);
+  Require(glBufferData == native_buffer_data && Hd2d_IsOn(0), "crossing upload error deferred until draw");
+  DrawColorFrame(funcs, true, false);
+  Require(!Hd2d_IsOn(0), "failed crossing upload uses the normal 2D fallback");
+  std::printf("PASS v1.5 weather, ice, prepared terrain, context, room (%zu visible pixels), default and legacy camera\n", visible);
+}
+
 static void TestRebuiltCameraAndTerrain(const RendererFuncs &funcs) {
   SetOverworld(2, false);
   Hd2d_SetEnabled(true, true);
@@ -493,7 +641,6 @@ static void TestRebuiltCameraAndTerrain(const RendererFuncs &funcs) {
 }
 
 static bool report_requested_version;
-static uint64_t GameplayDigest();
 extern "C" int SDLCALL __real_SDL_GL_GetAttribute(SDL_GLattr attr, int *value);
 extern "C" int SDLCALL __wrap_SDL_GL_GetAttribute(SDL_GLattr attr, int *value) {
   // Simulate SDL reporting the original request despite a lower context.
@@ -504,6 +651,8 @@ extern "C" int SDLCALL __wrap_SDL_GL_GetAttribute(SDL_GLattr attr, int *value) {
   }
   return __real_SDL_GL_GetAttribute(attr, value);
 }
+
+#include "states-cases.inc"
 
 static void TestGraphics(const char *mode, const char *shader_path) {
   Require(SDL_Init(SDL_INIT_VIDEO) == 0, SDL_GetError());
@@ -544,6 +693,8 @@ static void TestGraphics(const char *mode, const char *shader_path) {
       TestErrorAttribution(funcs);
     } else if (std::strcmp(mode, "parity") == 0) {
       TestFrameFixtures(funcs, shader_path);
+    } else if (std::strcmp(mode, "v15-graphics") == 0) {
+      TestV15Graphics(funcs, gles);
     } else if (std::strcmp(mode, "post-effects") == 0) {
       SetOverworld(2, false);
       Hd2d_SetEnabled(true, true);
@@ -589,6 +740,7 @@ static void TestGraphics(const char *mode, const char *shader_path) {
       Require(Hd2d_IsOn(0), "HD-2D initializes after the injected failure");
     } else if (std::strcmp(mode, "recreate") == 0) {
       ZeldaInitialize();
+      TestPreviewGraphics();
       SetOverworld(2, false);
       const uint64_t before = GameplayDigest();
       Hd2d_SetEnabled(true, true);
@@ -597,6 +749,7 @@ static void TestGraphics(const char *mode, const char *shader_path) {
         Require(Hd2d_IsOn(0), "HD-2D draw succeeds in each context");
         Require(OpenGLRenderer_RecreateContext(), "recreate context on the same SDL window");
         Require(SDL_GL_GetCurrentWindow() == window && Hd2d_IsOn(0), "window and rendering option survive");
+        TestPreviewGraphics();
         Require(GameplayDigest() == before, "context replacement preserves gameplay and persistence");
       }
       TestReconstructedAnimation(funcs);
@@ -787,6 +940,53 @@ static void TestNative() {
   std::puts("PASS packed data, BPS and asset publication");
 }
 
+static void TestPreferences() {
+  ZeldaInitialize();
+  ParseConfigFile("/dev/null");
+  const auto &p = g_hd2d_prefs;
+  Require(p.angle + kHd2dAngle_Usual == 55 && kHd2dWall_Most - p.wall_less == 52 &&
+          p.wall_steep == 0 && p.room_lens == 2 && p.vsync && p.seamless,
+          "fresh v1.5 camera, geometry and presentation defaults");
+  const auto write = [](const char *path, const char *text) {
+    WriteBytes(path, std::vector<uint8>(text, text + std::strlen(text)));
+  };
+  const char *settings = "saves/hd2d_settings.txt";
+  write(settings, "german 1\nangle 41\nsoft 0\nvolume 57\nvsync 0\nseamless 0\nitems 1\nsharp 75\n");
+  write("saves/hd2d_time.txt", "11.750 1\n");
+  const auto original = ReadBytes(settings);
+  Hd2dSettings_Load();
+  Require(p.menu_language == kMenu_De && p.angle == 0 && p.volume == 57 && !p.vsync &&
+          !p.seamless && !g_seamless_wanted && !p.soft && p.sharp == 75 && p.item_switch &&
+          ReadBytes(settings) == original, "alpha.3 preferences load without replacing user values");
+  Require(hd2d::ClockMode() == 1 && hd2d::ClockHour() == 11.75f, "legacy two-field clock");
+  hd2d::ClockSet(2);
+  const auto clock = ReadBytes("saves/hd2d_time.txt");
+  Require(std::string(clock.begin(), clock.end()).find("11.750 2 ") == 0, "real-time mode and year persisted");
+  auto &live = g_hd2d_prefs;
+  live.wall_less = 15;
+  live.wall_steep = -3;
+  live.room_lens = 4;
+  live.season = hd2d::kSeason_Winter;
+  live.year = 3;
+  live.weather_often = 4;
+  Require(SetControlButton(12, kGamepadBtn_R3), "assign a free button to quick save");
+  Hd2dSettings_Save();
+  live.wall_less = live.wall_steep = live.room_lens = live.season = live.year = live.weather_often = 0;
+  ResetControlButtons();
+  Hd2dSettings_Load();
+  Require(p.angle == 0 && p.wall_less == 15 && p.wall_steep == -3 && p.room_lens == 4 &&
+          p.year == 3 && p.season == hd2d::kSeason_Winter && p.weather_often == 4 &&
+          GetControlButton(12) == kGamepadBtn_R3 && p.volume == 57, "round trip camera, sky and shortcuts");
+  Require(Hd2d_SeasonStep(), "fixed winter active");
+  const float winter = hd2d::SeasonRun(0).winter;
+  live.season = hd2d::kSeason_Summer;
+  for (int i = 0; i < 90; ++i) hd2d::SeasonRun(0.1f);
+  Require(hd2d::SeasonRun(0).winter == winter, "repeated draws do not advance seasonal physics");
+  for (int i = 0; i < 60; ++i) Hd2d_SeasonStep();
+  Require(hd2d::SeasonRun(0).summer > 0.99f, "logical steps change season without draws");
+  std::puts("PASS alpha.3 settings, v1.5 defaults, real clock, camera, weather, remaps and logical season");
+}
+
 static void TestPersistence() {
   ZeldaInitialize();
   const char *slot = "saves/save7.sav", *prefs = "saves/hd2d_settings.txt";
@@ -921,6 +1121,7 @@ static void TestAtomicPermissions() {
 // Synthetic route fixtures stub resource decoding and unrelated module/NMI
 // dispatch. The recorder, area transfer, map ownership and actor code are live.
 static bool simulation_fixture, patterned_overworld, distinguish_worlds;
+static bool forest_fixture, record_forest_route;
 static constexpr uint8 kNeighbourList[] = {0x08, 0x01, 0x41, 0xff};
 static constexpr uint8 kEmptyList[] = {0xff};
 static uint8 fixture_tile_attributes[3824] = {};
@@ -946,6 +1147,14 @@ extern "C" void __real_Interrupt_NMI(uint16 input);
 extern "C" void __real_Overworld_DecompressAndDrawAllQuadrants();
 extern "C" void __real_Overworld_DecompressAndDrawOneQuadrant(uint16 *dst, int screen);
 extern "C" void __real_InitializeTilesets();
+extern "C" void __real_DecodeAnimatedSpriteTile_variable(uint8);
+extern "C" void __real_Overworld_LoadOverlays2();
+extern "C" void __wrap_DecodeAnimatedSpriteTile_variable(uint8 which) {
+  if (!forest_fixture) __real_DecodeAnimatedSpriteTile_variable(which);
+}
+extern "C" void __wrap_Overworld_LoadOverlays2() {
+  if (!forest_fixture) __real_Overworld_LoadOverlays2();
+}
 extern "C" void __real_Overworld_LoadPalettes(uint8 bg, uint8 spr);
 extern "C" void __real_Palette_SpecialOw();
 extern "C" void __real_DecompressAnimatedOverworldTiles(uint8 which);
@@ -976,7 +1185,7 @@ extern "C" void __wrap_Interrupt_NMI(uint16 input) {
 extern "C" void __wrap_Overworld_DecompressAndDrawOneQuadrant(uint16 *dst, int screen) {
   if (!simulation_fixture) return __real_Overworld_DecompressAndDrawOneQuadrant(dst, screen);
   if (patterned_overworld) return FillPatternedMap(dst, screen, 32);
-  for (int y = 0; y < 32; y++) std::fill_n(dst + y * 64, 32, (uint16)(screen == 2 ? 0 : 1));
+  for (int y = 0; y < 32; y++) std::fill_n(dst + y * 64, 32, (uint16)(!forest_fixture && screen == 2 ? 0 : 1));
 }
 extern "C" void __wrap_Overworld_DecompressAndDrawAllQuadrants() {
   if (!simulation_fixture) return __real_Overworld_DecompressAndDrawAllQuadrants();
@@ -1024,6 +1233,11 @@ extern "C" void __wrap_Sprite_OverworldReloadAll_justLoad_Seamless(int area) {
 
 extern "C" void __wrap_Module_MainRouting() {
   if (!simulation_fixture) return __real_Module_MainRouting();
+  if (record_forest_route) {
+    if (submodule_index == 0) OverworldHandleTransitions();
+    else if (submodule_index == 13) Overworld_StartMosaicTransition();
+    return;
+  }
   Seamless_BeginStep();
   if (joypad1H_last & 1) link_x_coord += 6;
   if (joypad1H_last & 2) link_x_coord -= 6;
@@ -1174,6 +1388,208 @@ static void TestBoundaries() {
   link_x_coord = 1538;
   Require(!Seamless_EndStep() && overworld_screen_index == 2, "disabled seamless defers to stock transition");
   std::puts("PASS seamless crossing, ownership, retained map and actor eviction");
+}
+
+// Synthetic area 00 and its four neighbours use the real edge tests, map
+// lookup, recoil guard, seamless Enter and classic dispatch. Resource-backed
+// sprite tiles and fog uploads are outside the fixture.
+static void ForestPosition(int x, int y, int dx, int dy) {
+  link_x_coord = x;
+  link_y_coord = y;
+  link_x_coord_prev = x - dx;
+  link_y_coord_prev = y - dy;
+  current_area_of_player = ((y & 0x1e00) >> 5) | ((x & 0x1e00) >> 8);
+}
+
+static void ForestArea(int area, int dir, bool solid, uint32 policy) {
+  Seamless_Forget();
+  std::memset(g_ram, 0, sizeof(g_ram));
+  forest_fixture = true;
+  main_module_index = 9;
+  animated_tile_data_src = 0xa680;
+  sram_progress_indicator = 3;
+  nmi_disable_core_updates = 1;
+  enhanced_features0 = policy;
+  g_seamless_wanted = (policy & kFeatures0_SeamlessWorld) != 0;
+  overworld_screen_index = overworld_area_index = area;
+  Overworld_LoadGFXAndScreenSize();
+  Overworld_SetCameraBoundaries(overworld_area_is_big != 0, area);
+  BYTE(overworld_right_bottom_bound_for_scroll) = 0xe4;
+  tilemap_location_calc_mask = 0xfff8;
+  link_direction = dir;
+  link_x_vel = (dir == 1) - (dir == 2);
+  link_y_vel = (dir == 4) - (dir == 8);
+  std::fill_n(blocks, 4, 0);
+  std::fill_n(blocks + 4, 4, 1);
+  fixture_tile_attributes[1] = solid;
+  g_asset_ptrs[163] = fixture_tile_attributes;
+  g_asset_sizes[163] = sizeof(fixture_tile_attributes);
+  Seamless_BeginStep();
+}
+
+static void TestForest() {
+  InitSimulation(true);
+  constexpr uint32 seamless = kFeatures0_SeamlessWorld | kFeatures0_ForestFallback;
+  for (int dir : {1, 2, 4, 8}) {
+    const int dx = (dir == 1) - (dir == 2), dy = (dir == 4) - (dir == 8);
+    for (int lane : {240, 752}) {
+      const int other = (dy ? 0x10 : 2) + (lane / 512) * (dy ? 1 : 8);
+      const int from = dx + dy > 0 ? 0 : other, to = from ? 0 : other;
+      const int x = dx ? (dx > 0 ? 1000 : 1029) : lane, y = dy ? (dy > 0 ? 996 : 1027) : lane;
+      enum Mode { Classic, Legacy, Solid, Open, Swimming, SpecialHandler, Still, Denied, Interrupted };
+      for (Mode m : {Classic, Legacy, Solid, Open, Swimming, SpecialHandler, Still, Denied, Interrupted}) {
+        ForestArea(from, dir, m != Open, m == Classic ? 0 : m == Legacy ? kFeatures0_SeamlessWorld : seamless);
+        if (m == Swimming) link_is_in_deep_water = 1;
+        if (m == SpecialHandler) link_player_handler_state = 1;
+        if (m == Still) link_x_vel = link_y_vel = 0;
+        if (m == Denied) link_incapacitated_timer = 1;
+        if (m == Interrupted) trigger_special_entrance = 1;
+        int step = -1;
+        for (; step <= 32; ++step) {
+          ForestPosition(x + step * dx, y + step * dy, dx, dy);
+          if (dx) TileDetect_Movement_X(DirToEnum(dir));
+          else TileDetect_Movement_Y(DirToEnum(dir));
+          if (R14 & 7) {
+            Require(m == Legacy && (R14 & 7) == 7 && step > 0, "only legacy solid controls stop on collision");
+            break;
+          }
+          OverworldHandleTransitions();
+          if (step < 0) {
+            Require(overworld_screen_index == from && !submodule_index, "no early forest transition");
+          } else if (m == Open) {
+            Require(!submodule_index, "open border does not transfer to classic scroll");
+            if (overworld_screen_index == to) break;
+          } else if (m == Classic || m == Solid) {
+            Require(submodule_index == 13 && overworld_screen_index == to && overworld_screen_trans_dir_bits == dir,
+                    "forest mosaic dispatched exactly at threshold");
+            break;
+          } else {
+            Require(!submodule_index && overworld_screen_index == from, "guarded forest approach retains source");
+            if (m == Denied)
+              Require(link_recoilmode_timer == 3 && link_x_coord == x - dx && link_y_coord == y - dy,
+                      "classic recoil guard runs and restores player coordinates");
+            if (m != Legacy) break;
+          }
+        }
+        Require(step <= 32, "forest route reaches dispatch, guard or collision");
+        if (m == Open) Require(step > 0 && Seamless_Loaded(from), "open crossing keeps previous area");
+      }
+      std::printf("PASS forest %02x -> %02x classic + fallback at threshold, legacy collision, seamless open, guards\n", from, to);
+    }
+  }
+
+  // A real neighbour is following us when we reach a solid approach. A
+  // denied or interrupted attempt must not reset the world or abandon it.
+  ForestArea(2, 1, true, seamless);
+  ForestPosition(1512, 128, 1, 0);
+  Seamless_Followers();
+  int slot = -1;
+  for (int k = 0; k < 16; ++k) if (Seamless_IsFollowing(k)) slot = k;
+  Require(slot >= 0 && Seamless_Away(3, 0x81), "a visitor exists before the attempted exit");
+  const int world_right = ow_scroll_vars0.xend;
+  link_incapacitated_timer = 1;
+  OverworldHandleTransitions();
+  Require(link_recoilmode_timer == 3 && !submodule_index && ow_scroll_vars0.xend == world_right &&
+          Seamless_IsFollowing(slot) && Seamless_Away(3, 0x81), "denial keeps world bounds and follower ownership");
+  link_incapacitated_timer = 0;
+  ForestPosition(1512, 128, 1, 0);
+  trigger_special_entrance = 1;
+  OverworldHandleTransitions();
+  Require(Seamless_IsFollowing(slot) && !submodule_index, "interruption keeps the visiting actor");
+  trigger_special_entrance = 0;
+  SaveLoadSlot(kSaveLoad_Save, 21);
+  for (int i = 0; i < 2; ++i) {
+    if (i) SaveLoadSlot(kSaveLoad_Load, 21);
+    Require(Seamless_IsFollowing(slot), "snapshot retains original follower");
+    OverworldHandleTransitions();
+    Require(submodule_index == 1 && overworld_screen_index == 3 && ow_scroll_vars0.xend != world_right &&
+            !sprite_state[slot] && !Seamless_IsFollowing(slot) && !Seamless_Away(3, 0x81),
+            "permitted exit settles once and releases visitor without a defeat");
+  }
+  std::puts("PASS denied, interrupted and accepted exit with active follower and restored ownership");
+
+  for (int y : {240, 1007, 1008, 1011, 1012}) {
+    ForestArea(0, 0, false, seamless);
+    ForestPosition(240, y, 0, 0);
+    blocks[0] = 0x105;
+    OverworldHandleTransitions();
+    Require(y + 16 < 1024 ? submodule_index == 23 && main_module_index == 11 && dungeon_room_index == 0x180
+                          : !submodule_index && main_module_index == 9, "special grove switch uses the accepted feet anchor");
+  }
+  ForestArea(0, 0, false, seamless);
+  main_module_index = 11;
+  overworld_screen_index = 0x80;
+  ForestPosition(240, 240, 0, 0);
+  ScrollAndCheckForSOWExit();
+  Require(!submodule_index, "ordinary tile cannot start the return");
+  blocks[0] = 0x17c;
+  ScrollAndCheckForSOWExit();
+  Require(submodule_index == 36 && link_direction == 4, "special area return selects its own transition");
+  std::puts("PASS special area entry, last row anchor and special return");
+
+  ForestArea(0, 4, true, seamless);
+  ForestPosition(240, 996, 0, 1);
+  Hd2d_SetEnabled(true, true);
+  Ppu *ppu = g_zenv.ppu;
+  ppu->mode = 1;
+  ppu->forcedBlank = false;
+  ppu->screenEnabled[0] = 2;
+  ppu->bgLayer[1].tileAdr = 0xf000;
+  ppu->vram[0x7000] = 0x1234;
+  ppu->vram[0] = 0x5678;
+  for (int i = 0; i < 128; ++i) oam_buf[i].y = 0xf0;
+  Require(__real_Hd2dScene_Capture()->valid, "capture outgoing tile bank");
+  OverworldHandleTransitions();
+  ppu->vram[0x7000] = ppu->vram[0] = 0;
+  const auto before = GameplayDigest();
+  const Hd2dScene *picture = __real_Hd2dScene_Capture();
+  Require(picture->crossing && picture->vram[0x7000] == 0x1234 && picture->vram[0] == 0x5678 &&
+          !ppu->vram[0x7000] && !ppu->vram[0] && before == GameplayDigest(),
+          "crossing presents wrapped outgoing tiles without changing simulation or live VRAM");
+  SaveLoadSlot(kSaveLoad_Save, 24);
+  SaveLoadSlot(kSaveLoad_Load, 24);
+  Require(!__real_Hd2dScene_Capture()->crossing, "loading a snapshot discards old crossing artwork");
+  std::puts("PASS wrapped crossing capture and interrupted snapshot artwork");
+}
+
+static void TestSeasonReplay() {
+  InitSimulation(true);
+  ForestArea(0, 4, true, kFeatures0_SeamlessWorld);
+  ForestPosition(240, 996, 0, 1);
+  PatchCommand('k');
+  record_forest_route = true;
+  setenv("SEASON", "4", 1);
+  uint64_t trace[4];
+  for (int replay = 0; replay < 2; ++replay) {
+    if (replay) {
+      setenv("SEASON", "2", 1);
+      SaveLoadSlot(kSaveLoad_Replay, 22);
+    }
+    for (int i = 0; i < 4; ++i) {
+      Require(ZeldaRunFrame(0) == bool(replay), "record or replay forest step");
+      Require(overworld_screen_index == 0x10 && submodule_index == (i == 3 ? 14 : 13),
+              "recorded fallback and accelerated mosaic advance on simulation steps without rendering");
+      Require(Hd2d_TreesBare() && Hd2d_Frozen(9) == 15 && Hd2d_Frozen(8) == 8, "recorded season affects shallow water only");
+      if (!replay) trace[i] = GameplayDigest();
+      else Require(GameplayDigest() == trace[i], "season and transition replay despite changed live preference");
+      if (i == 1) {
+        SaveLoadSlot(kSaveLoad_Save, 23);
+        Seamless_Forget();
+        submodule_index = 0;
+        SaveLoadSlot(kSaveLoad_Load, 23);
+        Require(GameplayDigest() == trace[i] && Hd2d_NoFade(), "snapshot resumes mid-mosaic with recorded policy");
+      }
+    }
+    if (!replay) SaveLoadSlot(kSaveLoad_Save, 22);
+  }
+  TileDetect_ResetState();
+  TileDetect_ExecuteInner(9, 0, 7, false);
+  Require(tiledetect_icy_floor == 0x70 && !tiledetect_shallow_water, "winter ice mask");
+  link_is_in_deep_water = 1;
+  TileDetect_ResetState();
+  TileDetect_ExecuteInner(9, 0, 7, false);
+  Require(tiledetect_shallow_water == 7 && !tiledetect_icy_floor, "swimmer climbs onto the ice first");
+  std::puts("PASS forest fallback, winter and accelerated mosaic under replay, changed season, snapshot and restore");
 }
 
 static void TestReplayPreference(bool initial) {
@@ -1977,6 +2393,10 @@ int main(int argc, char **argv) {
     TestRoom();
   else if (std::strcmp(argv[1], "packed-words") == 0)
     TestPackedWords();
+  else if (std::strcmp(argv[1], "forest") == 0)
+    TestForest();
+  else if (std::strcmp(argv[1], "season-replay") == 0)
+    TestSeasonReplay();
   else if (std::strcmp(argv[1], "boundaries") == 0)
     TestBoundaries();
   else if (std::strcmp(argv[1], "background-transition") == 0 && argc >= 3)
@@ -2002,6 +2422,10 @@ int main(int argc, char **argv) {
     TestNative();
   else if (std::strcmp(argv[1], "persistence") == 0)
     TestPersistence();
+  else if (std::strcmp(argv[1], "preferences") == 0)
+    TestPreferences();
+  else if (std::strcmp(argv[1], "states") == 0)
+    TestStates();
   else if (std::strcmp(argv[1], "sram") == 0)
     TestSram();
   else if (std::strcmp(argv[1], "atomic-permissions") == 0)

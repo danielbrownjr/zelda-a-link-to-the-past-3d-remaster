@@ -1,6 +1,23 @@
 #include "lifecycle.h"
+#include <jni.h>
 #include "src/opengl.h"
 #include "src/qualification.h"
+
+// UI requests do not call game code or touch its context. Consume once,
+// after SDL regains focus and its current surface.
+static SDL_atomic_t settings_requested;
+
+JNIEXPORT void JNICALL
+Java_com_danielbrownjr_pockethyrule_EngineActivity_requestGameSettings(JNIEnv *env, jclass type) {
+  (void)env;
+  (void)type;
+  SDL_AtomicSet(&settings_requested, 1);
+}
+
+bool PocketLifecycle_TakeSettings(void) {
+  return SDL_AtomicGet(&settings_requested) && SDL_AtomicSet(&settings_requested, 0);
+}
+
 
 PocketLifecycle PocketLifecycle_Start(SDL_Window *window) {
   return (PocketLifecycle){

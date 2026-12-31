@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.drawable.GradientDrawable;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.MotionEvent;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -16,10 +17,12 @@ final class GameMenu {
     private final GameDiagnostics diagnostics;
     private final AlertDialog dialog;
     private final TextView message;
-    private final Button[] buttons = new Button[3];
+    private final Button[] buttons = new Button[4];
+    private final Runnable openSettings;
     private boolean options;
 
-    GameMenu(Activity activity, GameDiagnostics diagnostics, Runnable onDismiss) {
+    GameMenu(Activity activity, GameDiagnostics diagnostics, Runnable openSettings, Runnable onDismiss) {
+        this.openSettings = openSettings;
         this.activity = activity;
         this.diagnostics = diagnostics;
         ScrollView viewport = new ScrollView(activity);
@@ -82,6 +85,7 @@ final class GameMenu {
     void dismiss() { dialog.dismiss(); }
 
     private void render() {
+        buttons[3].setVisibility(options ? View.GONE : View.VISIBLE);
         if (options) {
             message.setText("Diagnostics  ·  " + diagnostics.status() + "\nRecordings stay on this device.");
             buttons[0].setText("Overlay  ·  " + diagnostics.mode().label);
@@ -91,7 +95,8 @@ final class GameMenu {
             message.setText("Leaving will lose unsaved progress. Resume to save in the game first.");
             buttons[0].setText("Resume");
             buttons[1].setText("Diagnostics");
-            buttons[2].setText("Return to launcher");
+            buttons[2].setText("Game settings & saves");
+            buttons[3].setText("Return to launcher");
         }
     }
 
@@ -107,7 +112,8 @@ final class GameMenu {
             render();
             buttons[0].requestFocus();
         } else {
-            if (index == 2) {
+            if (index == 2) openSettings.run();
+            if (index == 3) {
                 diagnostics.event("return_selected");
                 activity.finish();
             }
@@ -123,7 +129,8 @@ final class GameMenu {
             case KeyEvent.KEYCODE_DPAD_DOWN:
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
                     int direction = key == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1;
-                    buttons[(focused + direction + buttons.length) % buttons.length].requestFocus();
+                    int count = options ? 3 : buttons.length;
+                    buttons[(focused + direction + count) % count].requestFocus();
                 }
                 return true;
             case KeyEvent.KEYCODE_BUTTON_A:

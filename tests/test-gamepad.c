@@ -64,6 +64,35 @@ int main(int argc, char **argv) {
     fprintf(stderr, "Explicit settings chord unavailable\n");
     return 1;
   }
+  if (map != partial) {
+    // Save, load and reset may not replace an assigned action. A modifier
+    // binding continues to win over a single-button shortcut in the SDL map.
+    const int quick[] = {kKeys_Save, kKeys_Load, kKeys_Reset};
+    for (int i = 0; i < 3; ++i) {
+      if (SetControlButton(12 + i, map[6]) || !SetControlButton(12 + i, kGamepadBtn_R3) ||
+          SetControlButton(12 + (i + 1) % 3, kGamepadBtn_R3) ||
+          FindCmdForGamepadButton(kGamepadBtn_R3, 1u << kGamepadBtn_R3) != quick[i]) return 1;
+      if (map == remapped &&
+          FindCmdForGamepadButton(kGamepadBtn_R3, (1u << kGamepadBtn_L3) |
+                                  (1u << kGamepadBtn_R3)) != kKeys_Settings) return 1;
+      ResetControlButtons();
+      if (GetControlButton(6) != map[6] || GetControlButton(12 + i) != -1) return 1;
+    }
+    puts("PASS quick operation exclusivity, precedence and reset");
+  }
+#ifdef __ANDROID__
+  for (int i = 0; i < kGamepadBtn_Count; ++i) {
+    int menu = AndroidMenuCommand(i);
+    if (i == kGamepadBtn_A || i == kGamepadBtn_B) {
+      if (menu != kKeys_Controls + (i == kGamepadBtn_A ? 6 : 7)) return 1;
+    } else if (i == kGamepadBtn_L3) {
+      if (menu != kKeys_Settings) return 1;
+    } else if (i >= kGamepadBtn_DpadUp && i <= kGamepadBtn_DpadRight) {
+      if (menu != kKeys_Controls + i - kGamepadBtn_DpadUp) return 1;
+    } else if (menu) return 1;
+  }
+  puts("PASS native menu D-pad, confirm/back and quick command isolation");
+#endif
   printf("PASS %s gamepad map (%d buttons)\n", argv[1], kGamepadBtn_Count);
   return 0;
 }

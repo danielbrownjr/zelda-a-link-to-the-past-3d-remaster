@@ -62,6 +62,7 @@ public final class GameDiagnosticsTest {
     private GameDiagnostics diagnostics;
     private AlertDialog dialog;
     private final FakeProbe probe = new FakeProbe();
+    private int requests;
 
     @Before public void create() {
         controller = Robolectric.buildActivity(Activity.class).setup();
@@ -72,7 +73,7 @@ public final class GameDiagnosticsTest {
         activity = controller.get();
         diagnostics = new GameDiagnostics(activity, probe);
         diagnostics.resume();
-        new GameMenu(activity, diagnostics, () -> {}).show();
+        new GameMenu(activity, diagnostics, () -> requests++, () -> {}).show();
         dialog = ShadowAlertDialog.getLatestAlertDialog();
         assertFocus("Resume");
     }
@@ -246,6 +247,48 @@ public final class GameDiagnosticsTest {
         assertEquals(previous, probe.polls.get());
     }
 
+    @Test public void settingsRequestDismissesSessionMenuWithoutReturningOrRecording() {
+        press(KeyEvent.KEYCODE_DPAD_UP);
+        assertFocus("Return to launcher");
+        press(KeyEvent.KEYCODE_DPAD_UP);
+        assertFocus("Game settings & saves");
+        press(KeyEvent.KEYCODE_BUTTON_A);
+        assertEquals(1, requests);
+        assertFalse(dialog.isShowing());
+        assertFalse(activity.isFinishing());
+        assertFalse(probe.enabled);
+    }
+
+    @Test public void thumbChordNeverDispatchesAQuickOperationInEitherOrder() {
+        ThumbButtons buttons = new ThumbButtons();
+        ArrayList<KeyEvent> sdl = new ArrayList<>();
+        int left = KeyEvent.KEYCODE_BUTTON_THUMBL, right = KeyEvent.KEYCODE_BUTTON_THUMBR;
+        for (int first : new int[]{left, right}) {
+            int second = first == left ? right : left;
+            for (KeyEvent e : new KeyEvent[]{
+                    new KeyEvent(KeyEvent.ACTION_DOWN, first), new KeyEvent(KeyEvent.ACTION_DOWN, second),
+                    new KeyEvent(KeyEvent.ACTION_UP, first), new KeyEvent(KeyEvent.ACTION_UP, second)})
+                assertTrue(buttons.handle(e, sdl::add, () -> requests++));
+        }
+        assertEquals(2, requests);
+        assertTrue(sdl.isEmpty());
+        buttons.handle(new KeyEvent(KeyEvent.ACTION_DOWN, left), sdl::add, () -> fail());
+        buttons.clear();  // focus, surface or activity lost
+        buttons.handle(new KeyEvent(KeyEvent.ACTION_UP, left), sdl::add, () -> fail());
+        assertTrue(sdl.isEmpty());
+        buttons.handle(new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, left, 0, 0, 11, 0), sdl::add, () -> fail());
+        buttons.handle(new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, right, 0, 0, 12, 0), sdl::add, () -> fail());
+        buttons.handle(new KeyEvent(0, 1, KeyEvent.ACTION_DOWN, right, 1, 0, 12, 0), sdl::add, () -> fail());
+        assertTrue(sdl.isEmpty());
+        buttons.handle(new KeyEvent(0, 2, KeyEvent.ACTION_UP, right, 0, 0, 12, 0), sdl::add, () -> fail());
+        assertEquals(2, sdl.size());
+        assertEquals(KeyEvent.ACTION_DOWN, sdl.get(0).getAction());
+        assertEquals(right, sdl.get(0).getKeyCode());
+        assertEquals(KeyEvent.ACTION_UP, sdl.get(1).getAction());
+        assertFalse(buttons.handle(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_A),
+                sdl::add, () -> fail()));
+    }
+
     @Test public void unavailableProbeLeavesResumeAndReturnAccessible() throws Exception {
         probe.fail = true;
         options();
@@ -255,6 +298,8 @@ public final class GameDiagnosticsTest {
         assertFocus("Overlay · Off");
         press(KeyEvent.KEYCODE_BACK);
         assertFocus("Diagnostics");
+        press(KeyEvent.KEYCODE_DPAD_DOWN);
+        assertFocus("Game settings & saves");
         press(KeyEvent.KEYCODE_DPAD_DOWN);
         assertFocus("Return to launcher");
         press(KeyEvent.KEYCODE_BUTTON_A);

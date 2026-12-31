@@ -581,6 +581,12 @@ extern "C" void Hd2dSettings_Save(void) {
   AtomicWriteFile(kFile, WriteSettings, nullptr);
 }
 
+extern "C" void Hd2dSettings_CancelPending(void) {
+  g_sure = g_ask = false;
+  g_wait = -1;
+  g_taken = 0;
+}
+
 extern "C" void Hd2dSettings_Ask(void) {
   if (g_open) g_open = false; else g_ask = true;
 }
@@ -684,7 +690,12 @@ extern "C" void Hd2dSettings_Draw(unsigned *pixels, int width, int height, int r
       middle(x + 22, y + 29, line, here ? white : grey);
     }
     const bool save = g_page == kSavePage;
-    const char *help = g_sure ? T("NOCHMAL: [BERSCHREIBEN", "ONCE MORE: OVERWRITE") : save ? T("ENTER: SPEICHERN   ESC: ZUR]CK", "ENTER: SAVE   ESC: BACK") : T("ENTER: LADEN   ESC: ZUR]CK", "ENTER: LOAD   ESC: BACK");
+    const char *help = g_sure ? T("NOCHMAL: [BERSCHREIBEN", "ONCE MORE: OVERWRITE") :
+#ifdef __ANDROID__
+        save ? T("A: SPEICHERN   B: ZUR]CK", "A: SAVE   B: BACK") : T("A: LADEN   B: ZUR]CK", "A: LOAD   B: BACK");
+#else
+        save ? T("ENTER: SPEICHERN   ESC: ZUR]CK", "ENTER: SAVE   ESC: BACK") : T("ENTER: LADEN   ESC: ZUR]CK", "ENTER: LOAD   ESC: BACK");
+#endif
     middle(x0 + w / 2, y0 + h - 10, help, g_sure ? bright : colour(0x80, 0x80, 0x90));
     return;
   }

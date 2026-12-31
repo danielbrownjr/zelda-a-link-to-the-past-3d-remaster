@@ -119,6 +119,17 @@ bool ControlKeyChanged(int control);
 void ResetControlKeys(void);
 // The same for a controller: the button (kGamepadBtn_*) of each of the twelve, or -1.
 enum { kPadControls = 15 };  // for a controller: the twelve, then quick save, quick load and reset
+#ifdef __ANDROID__
+// The same logical A and B as the launcher, independent of gameplay shortcuts.
+static inline int AndroidMenuCommand(int button) {
+  if (button >= kGamepadBtn_DpadUp && button <= kGamepadBtn_DpadRight)
+    return kKeys_Controls + button - kGamepadBtn_DpadUp;
+  if (button == kGamepadBtn_A) return kKeys_Controls + 6;
+  if (button == kGamepadBtn_B) return kKeys_Controls + 7;
+  return button == kGamepadBtn_L3 ? kKeys_Settings : 0;
+}
+#endif
+
 int GetControlButton(int control);
 bool SetControlButton(int control, int button);  // false: that button does something else already
 bool ControlButtonChanged(int control);

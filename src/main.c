@@ -88,7 +88,12 @@ static uint32 g_gamepad_modifiers;
 static uint16 g_gamepad_last_cmd[kGamepadBtn_Count];
 
 #ifdef __ANDROID__
+// Single thumb clicks are delivered as a pair on release by EngineActivity.
+// Preserve one logical tap when a user explicitly binds one to a game button.
+static int g_thumb_taps;
 static void ClearHeldInput(void) {
+  Hd2dSettings_CancelPending();
+  g_thumb_taps = 0;
   g_input1_state = g_gamepad_modifiers = 0;
   g_turbo = false;
   memset(g_gamepad_last_cmd, 0, sizeof(g_gamepad_last_cmd));
@@ -713,7 +718,10 @@ int main(int argc, char** argv) {
         }
         break;
       case SDL_KEYDOWN:
-        if (event.key.repeat && event.key.keysym.sym == SDLK_ESCAPE) break;
+        // Do not let a held confirm turn into slot selection and overwrite.
+        if (event.key.repeat && (event.key.keysym.sym == SDLK_ESCAPE ||
+            (Hd2dSettings_Open() && event.key.keysym.sym != SDLK_UP && event.key.keysym.sym != SDLK_DOWN &&
+             event.key.keysym.sym != SDLK_LEFT && event.key.keysym.sym != SDLK_RIGHT))) break;
         HandleInput(event.key.keysym.sym, event.key.keysym.mod, true);
         break;
       case SDL_KEYUP:
@@ -746,8 +754,14 @@ int main(int argc, char** argv) {
     const bool suspended = false;
 #endif
     const bool pause = g_paused || suspended;
-    if (pause != audiopaused) {
-      audiopaused = pause;
+#ifdef __ANDROID__
+    if (!pause && PocketLifecycle_TakeSettings() && !Hd2dSettings_Open()) Hd2dSettings_Ask();
+    const bool mute = pause || Hd2dSettings_Open();
+#else
+    const bool mute = pause;
+#endif
+    if (mute != audiopaused) {
+      audiopaused = mute;
       if (device) {
         SDL_PauseAudioDevice(device, audiopaused);
 #ifdef __ANDROID__
@@ -778,6 +792,8 @@ int main(int argc, char** argv) {
     if (Hd2dSettings_Open()) {
 #ifdef __ANDROID__
       Qual_Boundary(kQualSettings);
+      g_input1_state = g_thumb_taps = 0;
+      g_turbo = false;
 #endif
       for (int k = 0; k < 4; k++)  // the stick works there as well
         if (g_stick.buttons & ~g_stick.previous & 0x10 << k) SettingsKey(0, kKeys_Controls + k);
@@ -795,6 +811,8 @@ int main(int argc, char** argv) {
     inputs |= g_stick.buttons;
 
 #ifdef __ANDROID__
+    inputs |= g_thumb_taps;
+    g_thumb_taps = 0;
     const bool measure = Qual_Enabled();
 #endif
     SDL_LockMutex(g_audio_mutex);
@@ -1006,12 +1024,14 @@ static void HandleCommand_Locked(uint32 j, bool pressed) {
     case kKeys_ClearKeyLog: PatchCommand('k'); break;
     case kKeys_StopReplay: PatchCommand('l'); break;
     case kKeys_Settings: Hd2dSettings_Ask(); break;
+#ifndef __ANDROID__
     case kKeys_Fullscreen: {  // back to the one of both that was used last
       static int last = 1;
       if (g_screen) last = g_screen;
       SetScreen(g_hd2d_prefs.fullscreen = g_screen ? 0 : last);
       break;
     }
+#endif
     case kKeys_Reset:
       Hd2dStates_CancelCapture();
       ZeldaReset(true);
@@ -1031,8 +1051,10 @@ static void HandleCommand_Locked(uint32 j, bool pressed) {
 #endif
       break;
     case kKeys_ReplayTurbo: g_replay_turbo = !g_replay_turbo; break;
+#ifndef __ANDROID__
     case kKeys_WindowBigger: ChangeWindowScale(1); break;
     case kKeys_WindowSmaller: ChangeWindowScale(-1); break;
+#endif
     case kKeys_DisplayPerf: g_display_perf ^= 1, Hd2d_ToggleFps(), Hd2dSettings_Save(); break;
     case kKeys_ToggleRenderer: g_ppu_render_flags ^= kPpuRenderFlags_NewRenderer; break;
     case kKeys_ToggleHd2d: Hd2d_Toggle(), Hd2dSettings_Save(); break;
@@ -1117,11 +1139,26 @@ static void HandleGamepadInput(int button, bool pressed) {
     return;
   }
   if (pressed && Hd2dSettings_Open()) {
-    SettingsKey(0, g_gamepad_last_cmd[button]);
+    // Binding and quick commands never own native menu navigation on Android.
+    int cmd = g_gamepad_last_cmd[button];
+#ifdef __ANDROID__
+    cmd = AndroidMenuCommand(button);
+#endif
+    if (cmd) SettingsKey(0, cmd);
+    g_gamepad_last_cmd[button] = 0;
     return;
   }
+#ifdef __ANDROID__
+  if (pressed && button == kGamepadBtn_L3 && !g_gamepad_last_cmd[button])
+    g_gamepad_last_cmd[button] = kKeys_Settings;
+  const int before = g_input1_state;
+#endif
   if (g_gamepad_last_cmd[button] != 0)
     HandleCommand(g_gamepad_last_cmd[button], pressed);
+#ifdef __ANDROID__
+  if (pressed && (button == kGamepadBtn_L3 || button == kGamepadBtn_R3))
+    g_thumb_taps |= g_input1_state & ~before;
+#endif
 }
 
 static void HandleVolumeAdjustment(int volume_adjustment) {
@@ -1157,10 +1194,10 @@ static bool LoadRom(const char *filename) {
 static bool ParseLinkGraphics(uint8 *file, size_t length) {
   if (length < 27 || memcmp(file, "ZSPR", 4) != 0)
     return false;
-  uint32 pixel_offs = DWORD(file[9]);
-  uint32 pixel_length = WORD(file[13]);
-  uint32 palette_offs = DWORD(file[15]);
-  uint32 palette_length = WORD(file[19]);
+  uint32 pixel_offs = ReadLe32(file + 9);
+  uint32 pixel_length = ReadLe16(file + 13);
+  uint32 palette_offs = ReadLe32(file + 15);
+  uint32 palette_length = ReadLe16(file + 19);
   if ((uint64)pixel_offs + pixel_length > length ||
       (uint64)palette_offs + palette_length > length ||
       pixel_length != 0x7000)

@@ -60,6 +60,8 @@ tests/hyrule-test: tests/test-app.o tests/main-under-test.o $(filter-out src/mai
 	  -Wl,--wrap=Hd2dScene_SetView -Wl,--wrap=Hd2dScene_Ahead -Wl,--wrap=Hd2dScene_CaptureAhead \
 	  -Wl,--wrap=Module_MainRouting -Wl,--wrap=Interrupt_NMI -Wl,--wrap=PpuBeginDrawing -Wl,--wrap=ppu_runLine \
 	  -Wl,--wrap=Overworld_DecompressAndDrawAllQuadrants -Wl,--wrap=Overworld_DecompressAndDrawOneQuadrant \
+	  -Wl,--wrap=Dungeon_LoadRoom -Wl,--wrap=Dungeon_LoadAttributeTable \
+	  -Wl,--wrap=DecodeAnimatedSpriteTile_variable -Wl,--wrap=Overworld_LoadOverlays2 \
 	  -Wl,--wrap=InitializeTilesets -Wl,--wrap=Overworld_LoadPalettes \
 	  -Wl,--wrap=DecompressAnimatedOverworldTiles -Wl,--wrap=OverworldLoadScreensPaletteSet \
 	  -Wl,--wrap=Intro_InitializeMemory_darken -Wl,--wrap=Overworld_LoadAllPalettes -Wl,--wrap=LoadOverworldSongs \
