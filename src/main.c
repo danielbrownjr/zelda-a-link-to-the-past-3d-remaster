@@ -25,6 +25,10 @@
 #include "assets.h"
 #include "load_gfx.h"
 #include "util.h"
+#include "opengl.h"
+#ifdef __ANDROID__
+#include "lifecycle.h"
+#endif
 #include "audio.h"
 #include "hd2d/settings.h"
 #include "hd2d/first_start.h"
@@ -327,8 +331,6 @@ static const struct RendererFuncs kSdlRendererFuncs  = {
   &SdlRenderer_EndDraw,
 };
 
-void OpenGLRenderer_Create(struct RendererFuncs *funcs, bool use_opengl_es);
-
 #undef main
 #ifdef __ANDROID__
 int PocketHyrule_RunGame(int argc, char** argv) {
@@ -340,8 +342,10 @@ int main(int argc, char** argv) {
   ParseConfigFile(NULL);
   Hd2dSettings_Load();
   g_config.output_method = kOutputMethod_OpenGL_ES;
+  g_config.enable_audio = !(argc >= 1 && strcmp(argv[0], "--mute") == 0);
+  argc = 0;  // SDL intent arguments never enter the desktop command-line or ROM paths.
   if (ZeldaReadAssets(true) != kAssetsReady) {
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Validated game data is required.");
+    PocketHyrule_Log("Validated game data is required.");
     return 1;
   }
 #else
@@ -444,10 +448,22 @@ int main(int argc, char** argv) {
     g_config.audio_samples = kDefaultSamples;
 
   // set up SDL
+#ifdef __ANDROID__
+  if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
+    PocketHyrule_LogSdlError("SDL initialization failed");
+    return 1;
+  }
+  if (g_config.enable_audio && SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+    PocketHyrule_LogSdlError("SDL audio initialization failed. Continuing muted.");
+    g_config.enable_audio = false;
+  }
+  g_win_flags = SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE;
+#else
   if(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
     printf("Failed to init SDL: %s\n", SDL_GetError());
     return 1;
   }
+#endif
 
   bool custom_size  = g_config.window_width != 0 && g_config.window_height != 0;
   int window_width  = custom_size ? g_config.window_width  : g_current_window_scale * g_snes_width;
@@ -463,20 +479,33 @@ int main(int argc, char** argv) {
 
   SDL_Window* window = SDL_CreateWindow(kWindowTitle, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, window_width, window_height, g_win_flags);
   if(window == NULL) {
+#ifdef __ANDROID__
+    PocketHyrule_LogSdlError("SDL window creation failed");
+#else
     printf("Failed to create window: %s\n", SDL_GetError());
+#endif
     SDL_Quit();
     return 1;
   }
   g_window = window;
+#ifndef __ANDROID__
   SDL_SetWindowHitTest(window, HitTestCallback, NULL);
   SetScreen(g_hd2d_prefs.fullscreen);
+#endif
 
   if (!g_renderer_funcs.Initialize(window)) {
+#ifdef __ANDROID__
+    PocketHyrule_LogSdlError("GLES setup failed");
+#endif
     SDL_DestroyWindow(window);
     SDL_Quit();
     return 1;
   }
 
+#ifdef __ANDROID__
+  PocketLifecycle lifecycle = PocketLifecycle_Start(window);
+  bool graphics_failed = false;
+#endif
   SDL_AudioDeviceID device = 0;
   SDL_AudioSpec want = { 0 }, have;
   g_audio_mutex = SDL_CreateMutex();
@@ -490,18 +519,23 @@ int main(int argc, char** argv) {
     want.callback = &AudioCallback;
     device = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     if (device == 0) {
+#ifdef __ANDROID__
+      PocketHyrule_LogSdlError("Cannot open an audio device. Continuing muted.");
+#else
       printf("Failed to open audio device: %s\n", SDL_GetError());
       goto STARTUP_FAIL;
+#endif
+    } else {
+      g_audio_channels = have.channels;
+      g_frames_per_block = (534 * have.freq) / 32000;
+      g_audiobuffer = malloc(g_frames_per_block * have.channels * sizeof(int16));
+      if (!g_audiobuffer) {
+        fprintf(stderr, "Could not allocate the audio buffer.\n");
+        SDL_CloseAudioDevice(device);
+        goto STARTUP_FAIL;
+      }
+      g_audiobuffer_cur = g_audiobuffer_end = g_audiobuffer;
     }
-    g_audio_channels = have.channels;
-    g_frames_per_block = (534 * have.freq) / 32000;
-    g_audiobuffer = malloc(g_frames_per_block * have.channels * sizeof(int16));
-    if (!g_audiobuffer) {
-      fprintf(stderr, "Could not allocate the audio buffer.\n");
-      SDL_CloseAudioDevice(device);
-      goto STARTUP_FAIL;
-    }
-    g_audiobuffer_cur = g_audiobuffer_end = g_audiobuffer;
   }
 
   if (argc >= 1 && !g_run_without_emu)
@@ -536,6 +570,20 @@ int main(int argc, char** argv) {
 
   while(running) {
     while(SDL_PollEvent(&event)) {
+#ifdef __ANDROID__
+      PocketLifecycle_Event(&lifecycle, &event);
+      if (event.type == SDL_APP_WILLENTERBACKGROUND ||
+          (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
+        g_input1_state = g_gamepad_buttons = g_gamepad_modifiers = 0;
+        memset(g_gamepad_last_cmd, 0, sizeof(g_gamepad_last_cmd));
+      }
+      if (!lifecycle.foreground || !lifecycle.focused) {
+        if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP ||
+            event.type == SDL_CONTROLLERBUTTONDOWN || event.type == SDL_CONTROLLERBUTTONUP ||
+            event.type == SDL_CONTROLLERAXISMOTION)
+          continue;
+      }
+#endif
       switch(event.type) {
       case SDL_CONTROLLERDEVICEREMOVED:
         if (g_gamepad && SDL_GameControllerFromInstanceID(event.cdevice.which) == g_gamepad) SDL_GameControllerClose(g_gamepad), g_gamepad = NULL;
@@ -576,24 +624,45 @@ int main(int argc, char** argv) {
         Hd2dLanguage_Drop(event.drop.file);
         SDL_free(event.drop.file);
         break;
+#ifdef __ANDROID__
+      case SDL_APP_TERMINATING:
+#endif
       case SDL_QUIT:
         running = false;
         break;
       }
     }
 
+#ifdef __ANDROID__
+    if (!running) break;
+    const PocketFrameState frame = PocketLifecycle_Frame(&lifecycle, window);
+    if (frame == kPocketFrameFailed) {
+      graphics_failed = true;
+      break;
+    }
+    const bool suspended = frame != kPocketFrameReady;
+#else
     Hd2dLanguage_Frame();
-    if (g_paused != audiopaused) {
-      audiopaused = g_paused;
+    const bool suspended = false;
+#endif
+    const bool pause = g_paused || suspended;
+    if (pause != audiopaused) {
+      audiopaused = pause;
       if (device)
         SDL_PauseAudioDevice(device, audiopaused);
     }
 
-    if (g_paused) {
+    if (pause) {
+#ifdef __ANDROID__
+      lastTick = SDL_GetTicks();
+#endif
       SDL_Delay(16);
       continue;
     }
 
+#ifdef __ANDROID__
+    Hd2dLanguage_Frame();
+#endif
     static int stick;
     if (Hd2dSettings_Open()) {
       for (int k = 0; k < 4; k++)  // the stick works there as well
@@ -667,7 +736,7 @@ int main(int argc, char** argv) {
     HandleCommand(kKeys_Save + 0, true);
 
   // clean sdl
-  if (g_config.enable_audio) {
+  if (device) {
     SDL_PauseAudioDevice(device, 1);
     SDL_CloseAudioDevice(device);
   }
@@ -679,7 +748,11 @@ int main(int argc, char** argv) {
 
   SDL_DestroyWindow(window);
   SDL_Quit();
+#ifdef __ANDROID__
+  return graphics_failed ? 1 : 0;
+#else
   return 0;
+#endif
 
 STARTUP_FAIL:
   SDL_DestroyMutex(g_audio_mutex);

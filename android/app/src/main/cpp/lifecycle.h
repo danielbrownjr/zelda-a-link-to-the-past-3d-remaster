@@ -1,0 +1,25 @@
+#pragma once
+
+#include <SDL.h>
+#include <stdbool.h>
+
+typedef struct PocketLifecycle {
+  bool foreground;
+  bool focused;
+  bool active;
+  bool reset;
+  bool redraw;
+} PocketLifecycle;
+
+typedef enum PocketFrameState {
+  kPocketFrameSuspended,
+  kPocketFrameReady,
+  kPocketFrameFailed,
+} PocketFrameState;
+
+PocketLifecycle PocketLifecycle_Start(SDL_Window *window);
+void PocketLifecycle_Event(PocketLifecycle *state, const SDL_Event *event);
+PocketFrameState PocketLifecycle_Frame(PocketLifecycle *state, SDL_Window *window);
+
+void PocketHyrule_Log(const char *message);
+void PocketHyrule_LogSdlError(const char *message);

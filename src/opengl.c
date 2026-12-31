@@ -5,7 +5,7 @@
 #include <limits.h>
 #include <string.h>
 #include "types.h"
-#include "util.h"
+#include "opengl.h"
 #include "glsl_shader.h"
 #include "config.h"
 #include "hd2d/hd2d.h"
@@ -25,6 +25,10 @@ static GlslShader *g_glsl_shader;
 static bool g_opengl_es;
 static int g_swap_interval = -1;
 static bool g_was_3d;
+static bool g_context_lost;
+#ifdef __ANDROID__
+static const struct Hd2dScene *g_diagnostic_scene;
+#endif
 
 static void GL_APIENTRY MessageCallback(GLenum source,
                 GLenum type,
@@ -47,6 +51,10 @@ static bool ReportGraphicsErrors(const char *operation) {
   while ((error = glGetError()) != GL_NO_ERROR) {
     fprintf(stderr, "OpenGL %s (GL 0x%x).\n", operation, error);
     failed = true;
+    if (error == GL_CONTEXT_LOST) {
+      g_context_lost = true;
+      break;
+    }
   }
   return failed;
 }
@@ -55,42 +63,53 @@ static bool ReportGraphicsErrors(const char *operation) {
 // is followed by one left out, and on a faster screen the game is not faster.
 static void SwapWindow(void) {
   ReportGraphicsErrors("frame draw failed");
+  if (g_context_lost) return;
   const int wanted = g_config.disable_frame_delay || g_hd2d_prefs.vsync;
   if (wanted != g_swap_interval)
     SDL_GL_SetSwapInterval(g_swap_interval = wanted);
   SDL_GL_SwapWindow(g_window);
 }
 
-static bool OpenGLRenderer_Init(SDL_Window *window) {
-  if (g_context) return false;
+static bool OpenGLRenderer_InitContext(SDL_Window *window, SDL_GLContext adopted) {
+  if (g_context) {
+    SDL_SetError("Graphics context is already initialized");
+    return false;
+  }
   g_window = window;
-  g_context = SDL_GL_CreateContext(window);
+  g_context_lost = false;
+  const char *failure = "OpenGL presentation objects or shaders failed to initialize";
+  g_context = adopted ? adopted : SDL_GL_CreateContext(window);
   if (!g_context) {
     fprintf(stderr, "Could not create the %s context: %s (select SDL or SDL-Software in zelda3.ini).\n",
             g_opengl_es ? "OpenGL ES 3.0" : "OpenGL 3.3", SDL_GetError());
+    g_window = NULL;
     return false;
   }
 
-  if (ogl_LoadFunctions() == ogl_LOAD_FAILED || !glGetIntegerv) {
-    fprintf(stderr, "Could not load OpenGL context functions.\n");
+  if (ogl_LoadFunctions() == ogl_LOAD_FAILED || !glGetIntegerv || !glGetString || !glGetError) {
+    failure = "Could not load OpenGL context functions.";
+    fprintf(stderr, "%s\n", failure);
     goto CONTEXT_FAIL;
   }
   GLint major = 0, minor = 0;
   glGetIntegerv(GL_MAJOR_VERSION, &major);
   glGetIntegerv(GL_MINOR_VERSION, &minor);
   if (major < 3 || (!g_opengl_es && major == 3 && minor < 3)) {
+    failure = g_opengl_es ? "This device needs OpenGL ES 3.0 or later." : "This renderer requires OpenGL 3.3.";
     fprintf(stderr, "This renderer requires %s. Select SDL or SDL-Software in zelda3.ini.\n",
             g_opengl_es ? "OpenGL ES 3.0" : "OpenGL 3.3");
     goto CONTEXT_FAIL;
   }
   const char *version = (const char *)glGetString(GL_VERSION);
   if (!version || (strncmp(version, "OpenGL ES ", 10) == 0) != g_opengl_es) {
-    fprintf(stderr, "SDL returned a different OpenGL profile than requested.\n");
+    failure = "SDL returned a different OpenGL profile than requested.";
+    fprintf(stderr, "%s\n", failure);
     goto CONTEXT_FAIL;
   }
   if (g_opengl_es) {
     if (!SDL_GL_ExtensionSupported("GL_EXT_color_buffer_float")) {
-      fprintf(stderr, "HD-2D GLES needs GL_EXT_color_buffer_float for its lighting and depth data targets.\n");
+      failure = "HD-2D requires the GL_EXT_color_buffer_float extension.";
+      fprintf(stderr, "%s\n", failure);
       goto CONTEXT_FAIL;
     }
     if (major == 3 && minor < 2) {
@@ -101,14 +120,28 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
       glEnablei = (void (GL_APIENTRY *)(GLenum, GLuint))
           (ext ? SDL_GL_GetProcAddress("glEnableiEXT") : oes ? SDL_GL_GetProcAddress("glEnableiOES") : NULL);
       if (!glColorMaski || !glEnablei) {
-        fprintf(stderr, "HD-2D GLES 3.0 needs indexed draw-buffer state (EXT or OES_draw_buffers_indexed).\n");
+        failure = "HD-2D requires indexed draw-buffer state (EXT or OES_draw_buffers_indexed).";
+        fprintf(stderr, "%s\n", failure);
         goto CONTEXT_FAIL;
       }
     }
   }
+  if (g_opengl_es) {
+    GLint attachments = 0, buffers = 0, texture_size = 0;
+    glGetIntegerv(GL_MAX_COLOR_ATTACHMENTS, &attachments);
+    glGetIntegerv(GL_MAX_DRAW_BUFFERS, &buffers);
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &texture_size);
+    // The scene writes color and lighting data together and uses a 2048px shadow map.
+    if (attachments < 2 || buffers < 2 || texture_size < 2048) {
+      failure = "HD-2D requires two color targets and 2048-pixel textures.";
+      fprintf(stderr, "%s\n", failure);
+      goto CONTEXT_FAIL;
+    }
+  }
   if (!glGenVertexArrays || !glBindFramebuffer || !glCreateProgram || !glCreateShader ||
       !glTexSubImage2D || !glDrawArrays || !glColorMaski || !glEnablei) {
-    fprintf(stderr, "Could not load required OpenGL functions.\n");
+    failure = "Could not load required OpenGL functions.";
+    fprintf(stderr, "%s\n", failure);
     goto CONTEXT_FAIL;
   }
 
@@ -273,13 +306,15 @@ CONTEXT_FAIL:
   SDL_GL_DeleteContext(g_context);
   g_context = NULL;
   g_window = NULL;
+  SDL_SetError("%s", failure);
   return false;
 }
 
-static void OpenGLRenderer_Destroy(void) {
-  if (!g_context) return;
-  const bool current = SDL_GL_GetCurrentContext() == g_context ||
-                       SDL_GL_MakeCurrent(g_window, g_context) == 0;
+static bool OpenGLRenderer_Init(SDL_Window *window) {
+  return OpenGLRenderer_InitContext(window, NULL);
+}
+
+static void OpenGLRenderer_Release(bool current) {
   Hd2d_ReleaseGraphics(current);
   if (g_glsl_shader) GlslShader_Destroy(g_glsl_shader, current);
   g_glsl_shader = NULL;
@@ -290,7 +325,6 @@ static void OpenGLRenderer_Destroy(void) {
     glDeleteBuffers(1, &g_vbo);
     glDeleteVertexArrays(1, &g_VAO);
   }
-  SDL_GL_DeleteContext(g_context);
   g_context = NULL;
   g_window = NULL;
   g_program = g_vbo = g_VAO = 0;
@@ -301,7 +335,49 @@ static void OpenGLRenderer_Destroy(void) {
   g_draw_width = g_draw_height = 0;
   g_swap_interval = -1;
   g_was_3d = false;
+  g_context_lost = false;
 }
+
+static void OpenGLRenderer_Destroy(void) {
+  if (!g_context) return;
+  SDL_GLContext owned = g_context;
+  const bool current = !OpenGLRenderer_ContextLost() && (SDL_GL_GetCurrentContext() == owned ||
+                       SDL_GL_MakeCurrent(g_window, owned) == 0);
+  OpenGLRenderer_Release(current);
+  SDL_GL_DeleteContext(owned);
+}
+
+bool OpenGLRenderer_RecoverLostContext(SDL_Window *window, bool replaced_by_sdl) {
+  SDL_GLContext replacement = NULL;
+  if (replaced_by_sdl && SDL_GL_GetCurrentWindow() == window)
+    replacement = SDL_GL_GetCurrentContext();
+  SDL_GLContext lost = g_context;
+  if (lost) {
+    // SDL may have made a new EGL context current. Its object names can overlap the lost ones.
+    OpenGLRenderer_Release(false);
+    if (lost != replacement) SDL_GL_DeleteContext(lost);
+  }
+  return OpenGLRenderer_InitContext(window, replacement);
+}
+
+bool OpenGLRenderer_ContextLost(void) {
+  return g_context_lost || Hd2d_GraphicsContextLost();
+}
+
+bool OpenGLRenderer_ContextIsCurrent(SDL_Window *window) {
+  return g_context && !OpenGLRenderer_ContextLost() && SDL_GL_GetCurrentContext() == g_context &&
+         SDL_GL_GetCurrentWindow() == window;
+}
+
+#ifdef __ANDROID__
+void OpenGLRenderer_SetDiagnosticScene(const struct Hd2dScene *scene) {
+  g_diagnostic_scene = scene;
+}
+
+bool OpenGLRenderer_DiagnosticRendered(void) {
+  return g_was_3d;
+}
+#endif
 
 bool OpenGLRenderer_RecreateContext(void) {
   if (!g_context) return false;
@@ -336,6 +412,7 @@ static void OpenGLRenderer_EndDraw() {
   int drawable_width, drawable_height;
 
   SDL_GL_GetDrawableSize(g_window, &drawable_width, &drawable_height);
+  if (drawable_width <= 0 || drawable_height <= 0) return;
   
   int viewport_width = drawable_width, viewport_height = drawable_height;
 
@@ -354,6 +431,7 @@ static void OpenGLRenderer_EndDraw() {
   if (!g_was_3d && g_draw_height > 40)
     Hd2d_DrawFps((unsigned *)g_screen_buffer, g_draw_width, 4, g_draw_height - 19, 16);
   ReportGraphicsErrors("error pending before frame upload");
+  if (g_context_lost) return;
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, g_texture.gl_texture);
   const GLenum format = g_opengl_es ? GL_RGBA : GL_BGRA;
@@ -379,16 +457,27 @@ static void OpenGLRenderer_EndDraw() {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
 
-  g_was_3d = Hd2d_Draw(g_texture.gl_texture, g_draw_width, g_draw_height, 0, drawable_width, drawable_height);
+#ifdef __ANDROID__
+  if (g_diagnostic_scene)
+    g_was_3d = Hd2d_DrawDiagnosticScene(g_diagnostic_scene, g_texture.gl_texture, g_draw_width, g_draw_height,
+                                      drawable_width, drawable_height);
+  else
+#endif
+    g_was_3d = Hd2d_Draw(g_texture.gl_texture, g_draw_width, g_draw_height, 0, drawable_width, drawable_height);
+  if (OpenGLRenderer_ContextLost()) return;
   if (g_was_3d) {
     SwapWindow();
     return;
   }
 
+#ifdef __ANDROID__
+  if (!g_diagnostic_scene)
+#endif
   if (g_glsl_shader == NULL && Hd2d_DrawFlat(g_texture.gl_texture, g_draw_height, 0, drawable_width, drawable_height, viewport_x, viewport_y, viewport_width, viewport_height)) {
     SwapWindow();
     return;
   }
+  if (OpenGLRenderer_ContextLost()) return;
 
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glActiveTexture(GL_TEXTURE0);

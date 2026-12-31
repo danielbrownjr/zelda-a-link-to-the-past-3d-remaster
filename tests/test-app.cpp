@@ -15,6 +15,7 @@ extern "C" {
 #include "src/config.h"
 #include "src/features.h"
 #include "src/nmi.h"
+#include "src/opengl.h"
 #include "src/misc.h"
 #include "src/load_gfx.h"
 #include "src/overworld.h"
@@ -32,7 +33,6 @@ extern "C" {
 #include "hd2d/settings.h"
 #include "hd2d/stage.h"
 #include "third_party/gl_core/gl_core_3_1.h"
-void OpenGLRenderer_Create(struct RendererFuncs *, bool);
 const Hd2dScene *__real_Hd2dScene_Capture(void);
 }
 #include "hd2d/terrain.h"
@@ -492,6 +492,26 @@ static void TestGraphics(const char *mode, const char *shader_path) {
       funcs.Destroy();
       Require(!SDL_GL_GetCurrentContext(), "destroy releases the renderer context");
       Require(funcs.Initialize(window), "initialize again after destruction");
+      DrawColorFrame(funcs, true, false);
+    } else if (std::strcmp(mode, "recover-lost-context") == 0) {
+      Hd2d_SetEnabled(false, true);
+      DrawColorFrame(funcs, true, false);
+      auto replacement = SDL_GL_CreateContext(window);
+      Require(replacement && SDL_GL_GetCurrentContext() == replacement, "SDL supplies a replacement context");
+      GLuint texture = 0;
+      glGenTextures(1, &texture);
+      glBindTexture(GL_TEXTURE_2D, texture);
+      Require(OpenGLRenderer_RecoverLostContext(window, true), "adopt SDL's replacement context");
+      Require(glIsTexture(texture), "abandon old GL names without deleting replacement textures");
+      glDeleteTextures(1, &texture);
+      DrawColorFrame(funcs, true, false);
+
+      SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 99);
+      Require(!OpenGLRenderer_RecoverLostContext(window, false), "unavailable replacement fails cleanly");
+      Require(!OpenGLRenderer_RecreateContext() && !SDL_GL_GetCurrentContext(),
+              "failed replacement leaves no renderer-owned context");
+      OpenGLRenderer_Create(&funcs, gles);
+      Require(funcs.Initialize(window), "fresh initialize recovers on the existing window");
       DrawColorFrame(funcs, true, false);
     } else if (std::strcmp(mode, "shader-init") == 0) {
       SetOverworld(2, false);

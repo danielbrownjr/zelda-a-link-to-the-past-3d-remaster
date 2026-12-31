@@ -11,10 +11,16 @@ extern "C" {
 // 2D picture itself. Needs a supported current desktop GL or GLES context.
 bool Hd2d_Draw(unsigned flat_tex, int flat_w, int flat_h, unsigned target, int width, int height);
 // The original picture with the filters of the settings, into x, y, w, h of the window (y from below). False if none is on.
+#ifdef __ANDROID__
+struct Hd2dScene;
+bool Hd2d_DrawDiagnosticScene(const struct Hd2dScene *scene, unsigned flat_tex, int flat_w, int flat_h,
+                             int width, int height);
+#endif
 bool Hd2d_DrawFlat(unsigned flat_tex, int flat_h, unsigned target, int width, int height, int x, int y, int w, int h);
 void Hd2d_SetGraphicsProfile(bool gles);
 // Release with the owning context current, or abandon its handles when it is gone.
 void Hd2d_ReleaseGraphics(bool current);
+bool Hd2d_GraphicsContextLost(void);
 void Hd2d_Toggle(void);
 struct Hd2dScene;
 void Hd2d_DumpGround(const struct Hd2dScene *s, const char *path);

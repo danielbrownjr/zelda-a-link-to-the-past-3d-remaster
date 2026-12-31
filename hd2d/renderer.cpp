@@ -89,7 +89,7 @@ const Vec3 kSunDir = Normalize({ -0.62f, 1.0f, 0.38f });
 const int kShadowSize = 2048;
 
 // ---------------------------------------------------------------- GL helpers --
-struct GraphicsSetupError {};
+struct GraphicsSetupError { bool context_lost = false; };
 bool g_use_gles;
 constexpr GLenum kAnySamplesPassed = 0x8c2f;
 
@@ -97,7 +97,7 @@ void CheckGraphics(const char *operation) {
   const GLenum error = glGetError();
   if (error == GL_NO_ERROR) return;
   fprintf(stderr, "HD-2D %s failed (GL 0x%x).\n", operation, error);
-  throw GraphicsSetupError{};
+  throw GraphicsSetupError{error == GL_CONTEXT_LOST};
 }
 
 void CheckTarget(const char *operation) {
@@ -609,7 +609,8 @@ public:
     effects_on_ = options.effects;
     mix_ = options.mix;
   }
-  bool Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int width, int height);
+  bool Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int width, int height,
+            const Hd2dScene *diagnostic = nullptr);
   void Toggle() { enabled_ = !enabled_; ShowNotice(enabled_); }
   void ToggleFilters() { filters_ = !filters_; if (!getenv("CLEAN")) ShowFilterNotice(filters_); }
   void ToggleEffects() { effects_on_ = !effects_on_; ShowEffectNotice(effects_on_); }
@@ -2040,13 +2041,14 @@ GLuint Renderer::PostEffects(int rw, int rh, float aspect, float link_z) {
   return src;
 }
 
-bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int width, int height) {
+bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int width, int height,
+                    const Hd2dScene *diagnostic) {
   auto now = std::chrono::steady_clock::now();
   if (g_hd2d_dev_tick >= 0) now = start_ + std::chrono::microseconds((long long)g_hd2d_dev_tick * 1000000 / 60);  // a film: every picture is 1/60 s
   float dt = std::min(std::chrono::duration<float>(now - last_).count(), 0.1f);
-  const Hd2dStage &stage = *Hd2dStage_Capture();
-  const bool on_stage = enabled_ && stage.kind != kHd2dStage_None && width >= 16 && height >= 16;
-  if (on_stage && !in_land_) {
+  const Hd2dStage *captured_stage = diagnostic ? nullptr : Hd2dStage_Capture();
+  if (enabled_ && captured_stage && captured_stage->kind != kHd2dStage_None && width >= 16 && height >= 16 && !in_land_) {
+    const Hd2dStage &stage = *captured_stage;
     if (!ready_) Init();
     const float clock = std::chrono::duration<float>(now - start_).count();
     const bool title = stage.kind == kHd2dStage_Title || stage.kind == kHd2dStage_Menu;
@@ -2066,8 +2068,11 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
     mix_ = 1;
     return stage_view_.Draw(stage, target, width, height, clock, dt, filters_);
   }
-  if (in_land_) land_->brightness = stage.brightness * land_shown_ * (stage.names ? 0.55f : stage.kind == kHd2dStage_Menu ? 0.62f : 1.0f);
-  const Hd2dScene &s = in_land_ ? *land_ : *Hd2dScene_Capture();
+  if (in_land_) {
+    const Hd2dStage &stage = *captured_stage;
+    land_->brightness = stage.brightness * land_shown_ * (stage.names ? 0.55f : stage.kind == kHd2dStage_Menu ? 0.62f : 1.0f);
+  }
+  const Hd2dScene &s = diagnostic ? *diagnostic : in_land_ ? *land_ : *Hd2dScene_Capture();
   last_ = now;
   bool on = enabled_ && s.valid;
   if (instant_) mix_ = on ? 1.0f : 0.0f;
@@ -2644,9 +2649,12 @@ void MakeSolid(GLuint tex) {
 }
 
 bool g_setup_failed;
+bool g_context_lost;
 
-void FallBackTo2d(GLuint target) {
-  Hd2d_ReleaseGraphics(true);
+void FallBackTo2d(GLuint target, bool context_lost = false) {
+  Hd2d_ReleaseGraphics(!context_lost);
+  g_context_lost = context_lost;
+  if (context_lost) return;
   g_setup_failed = true;
   g_renderer->SetEnabled(false, true);
   Hd2dScene_SetView(nullptr);
@@ -2672,8 +2680,11 @@ extern "C" void Hd2d_ReleaseGraphics(bool current) {
   g_renderer->RestoreOptions(options);
   g_finish.emplace();
   g_setup_failed = false;
+  g_context_lost = false;
   Hd2dScene_SetView(nullptr);
 }
+
+extern "C" bool Hd2d_GraphicsContextLost(void) { return hd2d::g_context_lost; }
 
 extern "C" bool Hd2d_Draw(unsigned flat_tex, int flat_w, int flat_h, unsigned target, int width, int height) try {
   using namespace hd2d;
@@ -2692,14 +2703,28 @@ extern "C" bool Hd2d_Draw(unsigned flat_tex, int flat_w, int flat_h, unsigned ta
   if (tube) { g_finish->Tube(target, whole, height, (whole - width) / 2, 0, width, height, std::floor((height - 224 * dot) / 2), dot); return true; }
   g_finish->Tv(target, width, height, std::floor((width - 256 * dot) / 2), std::floor((height - 224 * dot) / 2), dot);
   return true;
-} catch (const hd2d::GraphicsSetupError &) {
-  hd2d::FallBackTo2d(target);
+} catch (const hd2d::GraphicsSetupError &error) {
+  hd2d::FallBackTo2d(target, error.context_lost);
   return false;
 } catch (const std::bad_alloc &) {
   fprintf(stderr, "HD-2D could not allocate frame staging memory.\n");
   hd2d::FallBackTo2d(target);
   return false;
 }
+#ifdef __ANDROID__
+extern "C" bool Hd2d_DrawDiagnosticScene(const Hd2dScene *scene, unsigned flat_tex, int flat_w, int flat_h,
+                                         int width, int height) try {
+  using namespace hd2d;
+  return !g_setup_failed && g_renderer->Draw(flat_tex, flat_w, flat_h, 0, width, height, scene);
+} catch (const hd2d::GraphicsSetupError &error) {
+  hd2d::FallBackTo2d(0, error.context_lost);
+  return false;
+} catch (const std::bad_alloc &) {
+  hd2d::FallBackTo2d(0);
+  return false;
+}
+#endif
+
 extern "C" bool Hd2d_DrawFlat(unsigned flat_tex, int flat_h, unsigned target, int width, int height, int x, int y, int w, int h) try {
   using namespace hd2d;
   if (g_setup_failed) return false;
@@ -2715,8 +2740,8 @@ extern "C" bool Hd2d_DrawFlat(unsigned flat_tex, int flat_h, unsigned target, in
   g_finish->Flat(flat_tex, to, x, y, w, h);
   if (Finish::Wanted()) g_finish->Tv(target, width, height, (float)x, (float)(height - y - h), (float)h / (flat_h >= 448 ? flat_h / 4 : flat_h));
   return true;
-} catch (const hd2d::GraphicsSetupError &) {
-  hd2d::FallBackTo2d(target);
+} catch (const hd2d::GraphicsSetupError &error) {
+  hd2d::FallBackTo2d(target, error.context_lost);
   return false;
 } catch (const std::bad_alloc &) {
   fprintf(stderr, "HD-2D could not allocate 2D effects staging memory.\n");

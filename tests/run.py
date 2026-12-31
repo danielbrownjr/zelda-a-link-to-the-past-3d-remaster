@@ -224,6 +224,8 @@ def main():
             es = gl | {"MESA_GLES_VERSION_OVERRIDE": "3.0"}
             run([harness, "gles-error-attribution"], work, es, diagnostic="OpenGL frame draw failed")
             run([harness, "gles-recreate"], work, es, diagnostic="PASS software GLES recreate")
+            run([harness, "gles-recover-lost-context"], work, es,
+                diagnostic="PASS software GLES recover-lost-context")
             run([harness, "gles-shader", shader], work, es, diagnostic="PASS software GLES shader")
             run([harness, "gles-post-effects"], work, es, diagnostic="PASS software GLES post-effects")
             test_frame_parity(harness, work, gl)
