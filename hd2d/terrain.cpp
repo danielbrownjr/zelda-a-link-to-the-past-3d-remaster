@@ -574,6 +574,48 @@ void Terrain::Classify(const Hd2dScene &s) {
 // The ground consists of level plains. Heights change only where the map shows it: at
 // cliffs and stairs, across banks drawn from the side or from behind, and on a short
 // ramp where the end of a cliff leaves an open way between two plains.
+// Dents corrected by hand, in the inner corners of pits where the wall that faces us meets those at the sides. Each
+// corner of the light world is given by the column of its side wall and its upper row, in cells of the world map. All
+// have the tiles of the pit between the two stairs at the Eastern Palace, where the correction was made first; only
+// those are listed where it was looked at and helps. Every point is as high as the higher of the two walls, so that
+// they meet in one straight edge. The cells there are an even grid: none is cut along the drawn edge, the diagonals of
+// the side walls run as they do further down, and those in the corners along the edge.
+void Terrain::CorrectByHand(const Hd2dScene &s) {
+  struct Corner { char side; int x, y; };
+  static const Corner corners[] = {
+    { 'L', 487, 235 }, { 'R', 494, 235 },  // the first pit
+    { 'L', 489, 267 }, { 'R', 496, 267 },  // the pit with grass south east of it
+    { 'L', 389, 255 }, { 'L', 397, 203 }, { 'L', 405, 215 }, { 'L', 431, 261 }, { 'L', 463, 251 },
+    { 'R', 428, 215 }, { 'R', 436, 203 }, { 'R', 438, 261 }, { 'R', 454, 221 }, { 'R', 454, 241 }, { 'R', 466, 217 }, { 'R', 474, 251 },
+  };
+  hand_.assign(w_ * h_, 0);
+  if (s.dark_world || s.indoors) return;
+  for (const Corner &r : corners) {
+    const bool right = r.side == 'R';
+    const int x0 = right ? r.x - 1 : r.x, y0 = r.y - 1, wide = 2, rows = 9;
+    int at = -1;
+    for (int i = 0; i < w_ * h_ && at < 0; i++)
+      if (from_[i] == y0 * 512 + x0) at = i;
+    if (at < 0) continue;
+    const int ax = at % w_, ay = at / w_, mx = right ? ax - 2 : ax + 4, by = ay + 7;
+    if (ax < 4 || ax + 5 > w_ || ay + rows >= h_) continue;
+    for (int y = ay; y <= ay + rows; y++)
+      for (int x = ax; x <= ax + wide; x++) ground_[V(x, y)] = std::max(ground_[V(mx, y)], ground_[V(x, by)]);
+    for (int y = ay; y < ay + rows; y++)
+      for (int x = ax - 1; x <= ax + wide; x++) {
+        const float nw = ground_[V(x, y)], ne = ground_[V(x + 1, y)], sw = ground_[V(x, y + 1)], se = ground_[V(x + 1, y + 1)];
+        auto level = [](float a, float b) { return std::fabs(a - b) < 0.1f; };
+        const bool side = level(nw, sw) && level(ne, se) && !level(nw, ne), corner = !side && (!level(nw, ne) || !level(sw, se));
+        hand_[I(x, y)] = (side ? ne < nw : corner && right) ? 2 : 1;
+      }
+  }
+  // Between the corners of these two pits their facing walls are part of the even grid as well.
+  static const struct { int x0, x1, y0, y1; } walls[] = { { 490, 492, 234, 243 }, { 492, 493, 266, 275 } };
+  for (int i = 0; i < w_ * h_; i++)
+    for (const auto &r : walls)
+      if (from_[i] >= 0 && from_[i] % 512 >= r.x0 && from_[i] % 512 <= r.x1 && from_[i] / 512 >= r.y0 && from_[i] / 512 < r.y1) hand_[i] = 1;
+}
+
 void Terrain::SolveGround(const Hd2dScene &s) {
   const bool dark_world = s.dark_world;
   const int n = w_ * h_, kOpen = 12;  // ways of less than 2 * kOpen cells separate two plains
@@ -4609,10 +4651,12 @@ bool Terrain::Bent(int x, int y, const Vertex *q) {
     const bool in = inner_[at[k]] != 0, in2 = inner_[at[o]] != 0;
     (in ? level : rock).push_back(q[k]);
     if (in == in2) continue;
+    const int nx = x + (k == 0 ? -1 : k == 2 ? 1 : 0), ny = y + (k == 1 ? 1 : k == 3 ? -1 : 0);
+    const bool straight = nx >= 0 && ny >= 0 && nx < w_ && ny < h_ && slant_[I(nx, ny)];
     // The part of this side that is ground, as both cells beside it see it.
     const float t = k == 0 ? cross_[1][at[0]] : k == 1 ? cross_[0][at[1]] : k == 2 ? cross_[1][at[3]] : cross_[0][at[0]];
     const Vertex &a = in ? q[k] : q[o], &b = in ? q[o] : q[k];
-    if (t == 1) {
+    if (t == 1 || straight) {
       level.push_back(b);
       if (in) rock.push_back(b);
       continue;
@@ -4857,6 +4901,24 @@ void Terrain::EmitBank(int x, int y, const Vertex *q) {
       Quad(p[0], p[1], p[2], p[3]);
     }
   }
+}
+
+// On a slope that runs at 45 degrees the diagonal of a cell lies along it, or the edges draw stars. Such a cell is
+// never bent at a lip, and its neighbours leave the side they share with it straight, so no gap opens.
+void Terrain::FindSlants(const Hd2dScene &s) {
+  slant_.assign(w_ * h_, 0);
+  if (s.indoors) return;
+  for (int y = 1; y + 2 <= h_; y++)
+    for (int x = 1; x + 2 <= w_; x++) {
+      const int i = I(x, y);
+      if (hand_[i] || deck_[i] >= 0) continue;
+      float gx = 0, gy = 0;
+      for (int k = -1; k <= 2; k++) gx += ground_[V(x + 2, y + k)] - ground_[V(x - 1, y + k)], gy += ground_[V(x + k, y + 2)] - ground_[V(x + k, y - 1)];
+      // A steep cell is a real lip, bent along the drawing. Only gentle ones draw the stars.
+      const float c0 = ground_[V(x, y)], c1 = ground_[V(x, y + 1)], c2 = ground_[V(x + 1, y + 1)], c3 = ground_[V(x + 1, y)];
+      if (std::max({ c0, c1, c2, c3 }) - std::min({ c0, c1, c2, c3 }) > 10) continue;
+      if (std::min(std::fabs(gx), std::fabs(gy)) > std::max(3.0f, 0.3f * std::max(std::fabs(gx), std::fabs(gy)))) slant_[i] = gx * gy > 0 ? 2 : 1;
+    }
 }
 
 void Terrain::EmitGround(const Hd2dScene &s) {
@@ -5132,9 +5194,9 @@ void Terrain::EmitGround(const Hd2dScene &s) {
         }
         continue;
       }
-      if (below || plains_[i] >= 0 || !Bent(x, y, q)) {
+      if (below || plains_[i] >= 0 || hand_[i] || slant_[i] || !Bent(x, y, q)) {
         // Fold it along the drawn groove, not across.
-        const int turn = std::fabs(q[0].y - q[2].y) > std::fabs(q[1].y - q[3].y);
+        const int turn = slant_[i] ? slant_[i] - 1 : hand_[i] ? hand_[i] - 1 : std::fabs(q[0].y - q[2].y) > std::fabs(q[1].y - q[3].y) + (s.indoors ? 0.01f : 2.5f);
         if (!below && !dark && stage < 0) floor_first_[i] = (int)verts_.size();
         for (int k = 0; k < 2; k++) {
           Vertex c[3] = { q[turn], q[turn + 1 + k], q[(turn + 2 + k) & 3] };
@@ -5679,6 +5741,7 @@ void Terrain::Build(const Hd2dScene &s) {
   StraightenStairs();
   FixCorners(s);
   RaiseRims(s);
+  CorrectByHand(s);
   BuildCanopyDomes();
   MeasurePatches();
   corner_.assign(n, Corners{ 0, 0, 0, 0 });
@@ -5713,6 +5776,7 @@ void Terrain::Build(const Hd2dScene &s) {
       raised_[c] = 1, stone_[c] = kStonePart, plain_[c] = -1;
       corner_[c] = { g + 8, ruin_[c] == 1 ? g + 8 : g, ruin_[c] == 1 ? g + 8 : g, g + 8 };
     }
+  FindSlants(s);
   EmitGround(s);
   FindSideWalls(s);
   s_words_ = s.words;

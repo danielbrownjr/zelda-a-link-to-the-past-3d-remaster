@@ -504,7 +504,7 @@ public:
     ahead_.Wait();  // Terrain::Build must not run twice at a time
     if (builder_.joinable()) builder_.join();
     built_ = false, asked_for_ = 0, take_ = 0, loaded_ = 0;
-    next_terrain_.SetLeafPitch((41.0f + g_hd2d_prefs.angle) * 3.14159f / 180);
+    next_terrain_.SetLeafPitch((41.0f + (s.indoors ? g_hd2d_prefs.angle : g_hd2d_prefs.out_angle)) * 3.14159f / 180);
     builder_ = std::thread([this, &s] {
       next_terrain_.Build(s);
       next_.map.Paint(s, next_terrain_.spare(), next_terrain_.painted());
@@ -2385,11 +2385,12 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   }
   if (!s.valid) mix_ = 0, have_ground_ = have_window_ = false;
   // The menus and the story are arranged for the usual camera.
-  const bool steep = Hd2dHeightMap() && s.indoors && !terrain_.open_sky();
-  g_stretch = steep ? kStretch * std::tan((kHd2dWall_Most - g_hd2d_prefs.wall_less) * 3.14159f / 180) : kStretch;
-  const float longer = steep && !s.staged ? 1 + 0.5f * g_hd2d_prefs.room_lens : 1;
+  const bool steep = Hd2dHeightMap() && !in_land_ && !(s.indoors && terrain_.open_sky());  // rooms and the open world
+  const int wall_less = s.indoors ? g_hd2d_prefs.wall_less : g_hd2d_prefs.out_wall_less, far_steps = s.indoors ? g_hd2d_prefs.room_lens : g_hd2d_prefs.out_lens;
+  g_stretch = steep ? kStretch * std::tan((kHd2dWall_Most - wall_less) * 3.14159f / 180) : kStretch;
+  const float longer = steep && !s.staged ? 1 + 0.5f * far_steps : 1;
   g_tan_half = kTanHalfFov / longer, g_distance = kDistance * longer;
-  const float pitch = in_land_ || s.staged ? kUsualPitch : (41.0f + g_hd2d_prefs.angle) * 3.14159f / 180;
+  const float pitch = in_land_ || s.staged ? kUsualPitch : (41.0f + (s.indoors ? g_hd2d_prefs.angle : g_hd2d_prefs.out_angle)) * 3.14159f / 180;
   if (in_land_ || instant_ || !have_ground_ || std::fabs(pitch - g_pitch) < 0.002f) g_pitch = pitch;
   else g_pitch += (pitch - g_pitch) * (1 - std::exp(-dt / 0.07f));
   if (mix_ <= 0 || width < 16 || height < 16) {

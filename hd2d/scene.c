@@ -117,6 +117,9 @@ static bool OnMountain(int s) {
   return s == 3 || s == 5 || s == 7;
 }
 
+// No way leads down from the side of the mountain: its rock goes on there instead of the woods far below.
+static bool Unshown(int here, int other) { return OnMountain(here) && !OnMountain(HeadOf(other)); }
+
 // Which tiles and colours screen s needs: 0 for those that are loaded, else a number in g_looks + 1.
 // The game's own routines make them; whatever they change is put back at once.
 static Hd2dLook g_looks[kHd2dMaxLooks];
@@ -281,7 +284,8 @@ static void CaptureMap(Hd2dScene *s) {
       } else if (x >= 0 && y >= 0 && x < n16 && y < n16) {
         t16 = dung_bg2[y * 64 + x];
         if (mouth_opens && s->turtle < 0.5f && x >= 15 && x < 19 && y >= 19 && y < 23) t16 = mouth[(y - 19) * 4 + x - 15];
-      } else if (!special && wx >= 0 && wy >= 0 && wx < 256 && wy < 256) {
+      } else if (!special && wx >= 0 && wy >= 0 && wx < 256 && wy < 256 &&
+                 !(open && (x < 0 || x >= n16) && Unshown(overworld_screen_index, (wy >> 5) << 3 | wx >> 5))) {
         int s2 = (wy >> 5) << 3 | wx >> 5;
         if (looks[s2] < 0) looks[s2] = LookOf(half | s2, false);
         looks_like = looks[s2];
@@ -2192,6 +2196,7 @@ static void CaptureNeighbours(Hd2dScene *s) {
   for (int a = 0; a < 64; a++) {
     const int size = kOverworldMapIsSmall[a] ? 512 : 1024, x0 = (a & 7) * 512, y0 = (a >> 3) * 512;
     if (a == here || HeadOf(a) != a || g_seen.x1 + 32 < x0 || g_seen.y1 + 48 < y0 || g_seen.x0 - 48 > x0 + size || g_seen.y0 - 48 > y0 + size) continue;
+    if (Unshown(here, a)) continue;  // its figures would float over the rock
     if (!any) memcpy(ram, g_ram, kRam), memcpy(left, g_left, sizeof(left)), memcpy(g_owner_copy, g_owner, sizeof(g_owner));
     any = true;
     const uint8 *dead = Seamless_Loaded(a);

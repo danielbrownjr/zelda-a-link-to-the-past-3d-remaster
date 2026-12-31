@@ -1370,7 +1370,7 @@ int Hd2dDev_Main(int argc, char **argv) {
   if (getenv("TV")) g_hd2d_prefs.tv = atoi(getenv("TV"));
   if (getenv("SCAN")) g_hd2d_prefs.scan = atoi(getenv("SCAN"));
   if (getenv("TUBE")) g_hd2d_prefs.tube = atoi(getenv("TUBE"));
-  if (getenv("PITCH")) g_hd2d_prefs.angle = atoi(getenv("PITCH")) - kHd2dAngle_Usual;
+  if (getenv("PITCH")) g_hd2d_prefs.angle = g_hd2d_prefs.out_angle = atoi(getenv("PITCH")) - kHd2dAngle_Usual;
   if (getenv("SHARP")) g_hd2d_prefs.sharp = atoi(getenv("SHARP"));
   if (getenv("FINE")) g_hd2d_prefs.tube_fine = 1;
   if (getenv("OLD")) g_hd2d_prefs.tube_old = 1;

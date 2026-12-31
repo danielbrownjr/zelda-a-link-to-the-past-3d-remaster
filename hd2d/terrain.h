@@ -255,6 +255,8 @@ private:
   std::vector<uint8_t> room_door_;           // 1: cells of doors, which lead through a wall, 3: of walls, 2: nothing one sees, 0: the room
 
   void Classify(const Hd2dScene &s);
+  void CorrectByHand(const Hd2dScene &s);
+  std::vector<uint8_t> hand_;  // cells corrected by hand: 1, or 2 with the other diagonal
   void SolveGround(const Hd2dScene &s);
   void Paint(const Hd2dScene &s);
   void FindCrests(std::vector<uint8_t> &known);
@@ -367,6 +369,8 @@ private:
   void EmitStone(int x, int y, int size);
   void PlaceObject(int x, int bottom, int faces, int top, bool card = false);
   void EmitGround(const Hd2dScene &s);
+  void FindSlants(const Hd2dScene &s);
+  std::vector<uint8_t> slant_;  // cells on a slope at 45 degrees: 1, or 2 with the other diagonal
   std::map<int, int> side_walls_;  // corner of a front (its lowest cell) -> where the plain wall for its side lies in the texture
   const uint16_t *s_words_ = nullptr;  // only while it is built
   void FindSideWalls(const Hd2dScene &s);

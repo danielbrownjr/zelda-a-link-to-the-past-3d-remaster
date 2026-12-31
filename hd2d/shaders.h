@@ -578,6 +578,7 @@ void main() {
     if (inside <= 0.0 || spot.y > uArea.w - 0.01) discard;
     if (spot.y < min(uArea.y, uFarSky.w)) discard;  // behind the pyramid is only the sky, no neighbour
   }
+  if (spot.y < uFarSky.w - 320.0) discard;  // north of the pyramid's own area lies only the sky, in the seamless world too
   // So far away that it stands still, see kFarSkyFs.
   if (spot.y < uFarSky.w && (mat < 0.5 || mat > 2.5) && texelFetch(uMap, ivec2(floor(uv)), 0).a < 0.5) discard;
   vec3 wet = vec3(0);

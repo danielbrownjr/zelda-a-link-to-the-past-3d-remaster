@@ -45,6 +45,7 @@ typedef struct Hd2dPrefs {
   int rules_set, rules_on;  // switches of [Features] chosen in the menu, and their state; the others are as zelda3.ini has them
   int wall_steep;   // in rooms: the walls close in upwards, in steps of 5 % of the size at their top; less than 0: they open
   int room_lens;    // in rooms: the camera is further away with a longer lens, 0 as outside, each step half as far again
+  int out_angle, out_wall_less, out_lens;  // the camera outside; angle, wall_less and room_lens then only count indoors
 } Hd2dPrefs;
 enum { kHd2dAngle_Usual = 41, kHd2dAngle_Least = 40, kHd2dAngle_Most = 55 };
 enum { kHd2dWall_Least = 45, kHd2dWall_Most = 60 };  // the wall height, as the degrees their drawn 45 are raised to
