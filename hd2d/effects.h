@@ -156,7 +156,7 @@ public:
     terrain_ = &terrain, time_ = time, at_ = at, glow_ = filters ? 2.4f : 1.0f;
     link_ = { s.focus_x, 0, s.focus_y + terrain.GroundAt(s.focus_x, s.focus_y) }, link_y_ = s.focus_y;
     for (int k = 0; k < 4; k++) rect_[k] = area[k];
-    glEnable(GL_BLEND), glDepthMask(GL_FALSE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glEnablei(GL_BLEND, 0), glDepthMask(GL_FALSE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     if ((strength_ = Mountain(s.focus_x, s.focus_y) ? 0 : picture * season.spring) > 0.02f) {
       const float all = strength_;
       if ((strength_ *= Dry()) > 0.02f) Seeds(), Pollen(), Butterflies(12);

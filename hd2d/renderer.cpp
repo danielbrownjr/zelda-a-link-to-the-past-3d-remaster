@@ -637,6 +637,20 @@ public:
   void ToggleEffects() { effects_on_ = !effects_on_; ShowEffectNotice(effects_on_); }
   bool Rung(float x, float y) const { return terrain_.Rung(x, y); }
   ~Renderer() { CancelPrepare(); }
+  // C capture temporarily borrows gameplay state. Let it finish restoring the
+  // state before the normal drawing error handler releases the renderer.
+  template<class F> bool DuringCapture(F work) {
+    if (crossing_error_) return false;
+    try {
+      return work();
+    } catch (const GraphicsSetupError &error) {
+      crossing_error_ = error;
+    } catch (const std::exception &error) {
+      fprintf(stderr, "HD-2D crossing preparation failed: %s\n", error.what());
+      crossing_error_ = GraphicsSetupError{};
+    }
+    return false;
+  }
   void CancelPrepare() {
     if (builder_.joinable()) builder_.join();
     built_ = false;
@@ -757,6 +771,7 @@ private:
   std::thread builder_;
   std::atomic<bool> built_{ false };
   bool pending_ = false, build_failed_ = false;
+  std::optional<GraphicsSetupError> crossing_error_;
   size_t loaded_ = 0;         // so many bytes of it are on the graphics card
   int asked_for_ = 0;         // how often somebody has asked if it is ready
   uint32_t take_ = 0;         // the version of the map it was made for, 0: nothing to take
@@ -2571,6 +2586,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
     land_->brightness = stage.brightness * land_shown_ * (stage.names ? 0.55f : stage.kind == kHd2dStage_Menu ? 0.62f : 1.0f);
   }
   const Hd2dScene &s = diagnostic ? *diagnostic : in_land_ ? *land_ : *Hd2dScene_Capture();
+  if (crossing_error_) throw *crossing_error_;
   last_ = now;
   bool on = enabled_ && s.valid;
   if (instant_) mix_ = on ? 1.0f : 0.0f;
@@ -3315,9 +3331,15 @@ extern "C" bool Hd2d_DrawFlat(unsigned flat_tex, int flat_h, unsigned target, in
   return false;
 }
 extern "C" void Hd2d_CancelPrepare(void) { hd2d::g_renderer->CancelPrepare(); }
-extern "C" void Hd2d_Prepare(const Hd2dScene *next) { hd2d::g_renderer->Prepare(*next); }
-extern "C" bool Hd2d_Prepared(void) { return hd2d::g_renderer->Prepared(); }
-extern "C" void Hd2d_TakePrepared(uint32_t version, bool) { hd2d::g_renderer->TakePrepared(version); }
+extern "C" void Hd2d_Prepare(const Hd2dScene *next) {
+  hd2d::g_renderer->DuringCapture([&] { hd2d::g_renderer->Prepare(*next); return true; });
+}
+extern "C" bool Hd2d_Prepared(void) {
+  return hd2d::g_renderer->DuringCapture([] { return hd2d::g_renderer->Prepared(); });
+}
+extern "C" void Hd2d_TakePrepared(uint32_t version, bool) {
+  hd2d::g_renderer->DuringCapture([&] { hd2d::g_renderer->TakePrepared(version); return true; });
+}
 extern "C" void Hd2d_Toggle(void) { hd2d::g_renderer->Toggle(); }
 extern "C" void Hd2d_ToggleFilters(void) { hd2d::g_renderer->ToggleFilters(); }
 extern "C" void Hd2d_SetEnabled(bool on, bool immediately) { hd2d::g_renderer->SetEnabled(on, immediately); }

@@ -97,6 +97,10 @@ static void SwapWindow(void) {
 #endif
 }
 
+bool OpenGLRenderer_BeforePreview(void) {
+  return OpenGLRenderer_ContextLost() || ReportGraphicsErrors("frame draw failed before preview");
+}
+
 bool OpenGLRenderer_PreviewError(void) {
   return OpenGLRenderer_ContextLost() || ReportGraphicsErrors("save state preview failed");
 }

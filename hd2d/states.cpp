@@ -8,6 +8,7 @@
 #include <vector>
 extern "C" {
 #include "src/opengl.h"
+#include "src/qualification.h"
 }
 #include "hd2d/settings.h"
 #include "hd2d/states.h"
@@ -171,7 +172,12 @@ extern "C" bool Hd2dStates_Place(int slot, unsigned *pixels, int width, int x, i
 }
 extern "C" void Hd2dStates_Frame(int window_h, int px, int py, int pw, int ph, float mx, float my, float sx, float sy) {
   if (g_capture >= 0) {
-    if (Hd2dSettings_Open() || OpenGLRenderer_PreviewError()) {
+#ifdef POCKET_MEASURE
+    // Readback and file publication belong to the save, even if the
+    // presentation loop skipped draws between the command and this frame.
+    Qual_Boundary(kQualLoading);
+#endif
+    if (Hd2dSettings_Open() || OpenGLRenderer_BeforePreview()) {
       g_capture = -1;
       return;
     }
@@ -183,15 +189,19 @@ extern "C" void Hd2dStates_Frame(int window_h, int px, int py, int pw, int ph, f
     return;
   }
   // The bent glass of the old television bends the menu as well, nothing straight may lie on it.
-  if (!g_place_count || !Hd2dSettings_Open() || g_hd2d_prefs.tube || OpenGLRenderer_PreviewError()) return;
+  if (!g_place_count || !Hd2dSettings_Open() || g_hd2d_prefs.tube || OpenGLRenderer_BeforePreview()) return;
   glDisable(GL_SCISSOR_TEST);
   for (int i = 0; i < g_place_count; ++i) {
     const Place &at = g_places[i];
     Picture &p = g_pictures[at.slot];
     if (!p.looked || !p.w) continue;
     if (!p.tex) glGenTextures(1, &p.tex);
-    if (!p.fbo) glGenFramebuffers(1, &p.fbo);
-    if (!p.tex || !p.fbo) break;
+    if (p.tex && !p.fbo) glGenFramebuffers(1, &p.fbo);
+    if (!p.tex || !p.fbo) {
+      OpenGLRenderer_PreviewError();
+      if (OpenGLRenderer_ContextLost()) return;
+      break;
+    }
     if (!p.uploaded) {
       glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, p.tex), glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
       glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, p.w, p.h, 0, GL_RGB, GL_UNSIGNED_BYTE, p.rgb.data());
