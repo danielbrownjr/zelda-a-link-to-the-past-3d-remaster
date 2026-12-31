@@ -92,7 +92,7 @@ typedef struct GlslShader {
 } GlslShader;
 
 GlslShader *GlslShader_CreateFromFile(const char *filename, bool opengl_es);
-void GlslShader_Destroy(GlslShader *gs);
+void GlslShader_Destroy(GlslShader *gs, bool current);
 void GlslShader_Render(GlslShader *gs, GlTextureWithSize *tex, int viewport_x, int viewport_y, int viewport_width, int viewport_height);
 
 

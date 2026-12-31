@@ -181,6 +181,7 @@ def main():
             for case in ("viewport", "shader", "effect"):
                 run([harness, case, shader], work, gl)
             run([harness, "shader-init"], work, gl, diagnostic="HD-2D")
+            run([harness, "recreate"], work, gl, diagnostic="PASS software GL recreate")
             run([harness, "unsupported"], work, gl | {"MESA_GL_VERSION_OVERRIDE": "3.1"},
                 diagnostic="Could not create the OpenGL 3.3 context")
             run([harness, "lower-version"], work, gl | {"MESA_GL_VERSION_OVERRIDE": "3.1"},

@@ -14,6 +14,9 @@ struct RendererFuncs {
 };
 
 
+// Recreate the renderer-owned context on its existing SDL window.
+bool OpenGLRenderer_RecreateContext(void);
+
 typedef struct ByteArray {
   uint8 *data;
   size_t size, capacity;

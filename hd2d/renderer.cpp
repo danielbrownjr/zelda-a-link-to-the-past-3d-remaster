@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -114,6 +115,7 @@ public:
     }
   }
   void Use() const { glUseProgram(id_); }
+  void Release(bool current) { if (current) glDeleteProgram(id_); }
   void Set(const char *n, int v) const { glUniform1i(Loc(n), v); }
   void Set(const char *n, float v) const { glUniform1f(Loc(n), v); }
   void Set(const char *n, float x, float y) const { glUniform2f(Loc(n), x, y); }
@@ -141,6 +143,14 @@ private:
   GLuint id_;
 };
 
+void ReleaseShaders(std::initializer_list<Shader *> shaders, bool current) {
+  for (Shader *shader : shaders) {
+    if (!shader) continue;
+    shader->Release(current);
+    delete shader;
+  }
+}
+
 GLuint MakeTexture(int filter) {
   GLuint t;
   glGenTextures(1, &t);
@@ -155,6 +165,7 @@ GLuint MakeTexture(int filter) {
 struct Target {
   GLuint fbo = 0, tex = 0;
   int w = 0, h = 0;
+  void Release() { glDeleteFramebuffers(1, &fbo); glDeleteTextures(1, &tex); }
   void Resize(int nw, int nh, GLint format) {
     if (nw == w && nh == h) return;
     w = nw, h = nh;
@@ -362,6 +373,7 @@ public:
     upload();
   }
   GLuint tex() const { return tex_; }
+  void Release() { glDeleteTextures(1, &tex_); }
   uint32_t CellColour(int cell) const { return pixels_[(cell / w_ * 8 + 1) * w_ * 8 + cell % w_ * 8 + 1]; }
 private:
   void DrawCell(int cx, int cy, uint16_t t, const uint16_t *chars, const uint16_t *colours) {
@@ -399,6 +411,11 @@ struct Ground {
   MapTexture map;
   GLuint vao = 0, vbo = 0;
   size_t sent = 0;      // so many vertices are on the graphics card
+  void Release() {
+    map.Release();
+    glDeleteBuffers(1, &vbo);
+    glDeleteVertexArrays(1, &vao);
+  }
   bool Sent() const { return sent >= terrain.vertices().size(); }
   void Send(size_t most = SIZE_MAX) {  // from there on. A dense wood takes 180 MB, too much for one picture
     const auto &v = terrain.vertices();
@@ -472,6 +489,7 @@ public:
     return nullptr;
   }
   void Wait() { if (thread_.joinable()) thread_.join(); }  // Terrain::Build must not run twice at a time
+  void Release() { for (Slot &slot : slots_) slot.ground.Release(); }
   void Init(void (*mesh)(GLuint, GLuint)) {
     for (Slot &slot : slots_) glGenVertexArrays(1, &slot.ground.vao), glGenBuffers(1, &slot.ground.vbo), mesh(slot.ground.vao, slot.ground.vbo);
   }
@@ -488,6 +506,12 @@ private:
 // ---------------------------------------------------------------- renderer --
 class Renderer {
 public:
+  void Release(bool current);
+  void RestoreOptions(bool enabled, bool filters, bool effects) {
+    SetEnabled(enabled, true);
+    filters_ = filters;
+    effects_on_ = effects;
+  }
   bool Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int width, int height);
   void Toggle() { enabled_ = !enabled_; ShowNotice(enabled_); }
   void ToggleFilters() { filters_ = !filters_; if (!getenv("CLEAN")) ShowFilterNotice(filters_); }
@@ -528,7 +552,9 @@ private:
   Hd2dScene *land_ = nullptr;  // behind the title
   bool in_land_ = false;
   float land_shown_ = 0;
-  Shader *shadow_sh_, *scene_sh_, *ao_sh_, *blur_sh_, *bright_sh_, *dof_sh_, *final_sh_, *mote_sh_, *rain_sh_, *sky_sh_, *warp_sh_;
+  Shader *shadow_sh_ = nullptr, *scene_sh_ = nullptr, *ao_sh_ = nullptr, *blur_sh_ = nullptr;
+  Shader *bright_sh_ = nullptr, *dof_sh_ = nullptr, *final_sh_ = nullptr, *mote_sh_ = nullptr;
+  Shader *rain_sh_ = nullptr, *sky_sh_ = nullptr, *warp_sh_ = nullptr;
   Ground ground_;
   Terrain &terrain_ = ground_.terrain;
   Ahead ahead_;
@@ -537,9 +563,9 @@ private:
   float cover_share_ = 0, rain_share_ = 0;  // the drawing over everything and the rain come and go slowly on the open overworld
   struct { float mix, x, y, fixed[3]; bool figures; } cover_ = {};
   uint32_t terrain_version_ = 0;
-  GLuint empty_vao_, spr_vao_, spr_vbo_, mote_vao_, mote_vbo_, rain_vao_, rain_vbo_;
+  GLuint empty_vao_ = 0, spr_vao_ = 0, spr_vbo_ = 0, mote_vao_ = 0, mote_vbo_ = 0, rain_vao_ = 0, rain_vbo_ = 0;
   int spr_count_ = 0, ghosts_ = 0, cloak_count_ = 0, crown_first_ = 0, crown_count_ = 0;  // the last ones are ghosts, and after them Link below the cape
-  Shader *cloak_sh_;
+  Shader *cloak_sh_ = nullptr;
   GLuint behind_ = 0;            // a copy of the picture without him
   float cloak_ = 0, cloak_from_[2] = {}, cloak_moves_ = 0, cloak_x_ = 0, cloak_y_ = 0;  // how far it has taken effect, his picture in the texture, how much he moves
   float cloak_time_ = 0;
@@ -601,9 +627,9 @@ private:
   float view_top_ = 0, view_bottom_ = 0;
   GLuint cover_tex_ = 0;
   std::vector<uint16_t> cover_from_;  // what cover_tex_ was made of
-  GLuint sprite_tex_, hud_tex_, shadow_fbo_, shadow_tex_;
-  GLuint scene_fbo_ = 0, scene_color_, scene_aux_, scene_depth_;
-  GLuint warp_fbo_ = 0, warp_color_, warp_aux_;
+  GLuint sprite_tex_ = 0, hud_tex_ = 0, shadow_fbo_ = 0, shadow_tex_ = 0;
+  GLuint scene_fbo_ = 0, scene_color_ = 0, scene_aux_ = 0, scene_depth_ = 0;
+  GLuint warp_fbo_ = 0, warp_color_ = 0, warp_aux_ = 0;
   int warp_w_ = 0, warp_h_ = 0;
   bool warp_ = false, nowhere_ = false;
   int scene_w_ = 0, scene_h_ = 0;
@@ -622,6 +648,32 @@ private:
   bool have_limit_ = false;
   std::chrono::steady_clock::time_point start_, last_;
 };
+
+void Renderer::Release(bool current) {
+  ahead_.Wait();
+  stage_view_.Release(current);
+  ReleaseShaders({shadow_sh_, scene_sh_, ao_sh_, blur_sh_, bright_sh_, dof_sh_, final_sh_,
+                  mote_sh_, rain_sh_, sky_sh_, warp_sh_, cloak_sh_, mirror_sh_, mirror_soft_sh_,
+                  mirror_mix_sh_, smoke_sh_, copy_sh_, shade_sh_}, current);
+  if (!current) return;
+
+  ground_.Release();
+  ahead_.Release();
+  for (Target *target : {&ao_, &ao2_, &dof_, &fin_, &mirror_, &mirror_soft_, &smoke_})
+    target->Release();
+  for (auto &level : bloom_)
+    for (Target &target : level) target.Release();
+  const GLuint textures[] = {behind_, lamp_tex_, key_tex_, cover_tex_, sprite_tex_, hud_tex_,
+                             shadow_tex_, scene_color_, scene_aux_, scene_depth_, warp_color_, warp_aux_};
+  const GLuint fbos[] = {shadow_fbo_, scene_fbo_, warp_fbo_, mirror_fbo_, key_fbo_};
+  const GLuint vaos[] = {empty_vao_, spr_vao_, mote_vao_, rain_vao_};
+  const GLuint buffers[] = {spr_vbo_, mote_vbo_, rain_vbo_};
+  glDeleteTextures(sizeof(textures) / sizeof(*textures), textures);
+  glDeleteFramebuffers(sizeof(fbos) / sizeof(*fbos), fbos);
+  glDeleteVertexArrays(sizeof(vaos) / sizeof(*vaos), vaos);
+  glDeleteBuffers(sizeof(buffers) / sizeof(*buffers), buffers);
+  glDeleteQueries(2, seen_);
+}
 
 void Renderer::SetupMesh(GLuint vao, GLuint vbo) {
   glBindVertexArray(vao);
@@ -2400,11 +2452,18 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   return true;
 }
 
-Renderer g_renderer;
+std::optional<Renderer> g_renderer(std::in_place);
 
 // What comes after the picture, and the original picture itself, see filters.h.
 class Finish {
  public:
+  void Release(bool current) {
+    ReleaseShaders({tv_, flat_, tube_, spread_, beam_}, current);
+    if (!current) return;
+    for (Target *target : {&whole_, &signal_, &shown_, &light_[0], &light_[1], &lines_})
+      target->Release();
+    glDeleteVertexArrays(1, &vao_);
+  }
   static bool Wanted() { return g_hd2d_prefs.tv || g_hd2d_prefs.scan || g_hd2d_prefs.grey || g_hd2d_prefs.tube; }
   // Whoever draws, draws into this instead of the window.
   GLuint Begin(int w, int h) {
@@ -2474,7 +2533,7 @@ class Finish {
   Target whole_, signal_, shown_, light_[2], lines_;
   GLuint vao_ = 0;
 };
-Finish g_finish;
+std::optional<Finish> g_finish(std::in_place);
 
 #ifndef GL_TEXTURE_SWIZZLE_A
 #define GL_TEXTURE_SWIZZLE_A 0x8E45
@@ -2488,7 +2547,7 @@ bool g_setup_failed;
 
 void FallBackTo2d(GLuint target) {
   g_setup_failed = true;
-  g_renderer.SetEnabled(false, true);
+  g_renderer->SetEnabled(false, true);
   Hd2dScene_SetView(nullptr);
   glBindFramebuffer(GL_FRAMEBUFFER, target);
   glDisable(GL_BLEND), glDisable(GL_DEPTH_TEST), glDisable(GL_CULL_FACE), glDisable(GL_SCISSOR_TEST);
@@ -2501,22 +2560,36 @@ void FallBackTo2d(GLuint target) {
 }  // namespace
 }  // namespace hd2d
 
+extern "C" void Hd2d_ReleaseGraphics(bool current) {
+  using namespace hd2d;
+  const bool enabled = g_renderer->IsOn(0);
+  const bool filters = g_renderer->IsOn(1);
+  const bool effects = g_renderer->IsOn(2);
+  g_renderer->Release(current);
+  g_finish->Release(current);
+  g_renderer.emplace();
+  g_renderer->RestoreOptions(enabled, filters, effects);
+  g_finish.emplace();
+  g_setup_failed = false;
+  Hd2dScene_SetView(nullptr);
+}
+
 extern "C" bool Hd2d_Draw(unsigned flat_tex, int flat_w, int flat_h, unsigned target, int width, int height) try {
   using namespace hd2d;
   if (g_setup_failed) return false;
   MakeSolid(flat_tex);
-  if (!Finish::Wanted() || width < 16 || height < 16) return g_renderer.Draw(flat_tex, flat_w, flat_h, target, width, height);
+  if (!Finish::Wanted() || width < 16 || height < 16) return g_renderer->Draw(flat_tex, flat_w, flat_h, target, width, height);
   const bool tube = g_hd2d_prefs.tube != 0;
   const int whole = width;
   if (tube && g_hd2d_prefs.tube_old) width = std::min(width, height * 4 / 3);
-  if (!g_renderer.Draw(flat_tex, flat_w, flat_h, g_finish.Begin(width, height), width, height)) {
+  if (!g_renderer->Draw(flat_tex, flat_w, flat_h, g_finish->Begin(width, height), width, height)) {
     glBindFramebuffer(GL_FRAMEBUFFER, target);
     return false;
   }
   // The lines are as high as the dots of the counters and texts and lie on them.
   const float dot = std::max(std::floor(height / 224.0f), 1.0f);
-  if (tube) { g_finish.Tube(target, whole, height, (whole - width) / 2, 0, width, height, std::floor((height - 224 * dot) / 2), dot); return true; }
-  g_finish.Tv(target, width, height, std::floor((width - 256 * dot) / 2), std::floor((height - 224 * dot) / 2), dot);
+  if (tube) { g_finish->Tube(target, whole, height, (whole - width) / 2, 0, width, height, std::floor((height - 224 * dot) / 2), dot); return true; }
+  g_finish->Tv(target, width, height, std::floor((width - 256 * dot) / 2), std::floor((height - 224 * dot) / 2), dot);
   return true;
 } catch (const hd2d::GraphicsSetupError &) {
   hd2d::FallBackTo2d(target);
@@ -2528,31 +2601,31 @@ extern "C" bool Hd2d_DrawFlat(unsigned flat_tex, int flat_h, unsigned target, in
   if ((!Finish::Wanted() && !g_hd2d_prefs.refine) || w < 16 || h < 16) return false;
   MakeSolid(flat_tex);
   if (g_hd2d_prefs.tube) {  // the tube is as large as the picture
-    g_finish.Flat(flat_tex, g_finish.Begin(w, h), 0, 0, w, h);
-    g_finish.Tube(target, width, height, x, height - y - h, w, h, 0, (float)h / (flat_h >= 448 ? flat_h / 4 : flat_h));
+    g_finish->Flat(flat_tex, g_finish->Begin(w, h), 0, 0, w, h);
+    g_finish->Tube(target, width, height, x, height - y - h, w, h, 0, (float)h / (flat_h >= 448 ? flat_h / 4 : flat_h));
     return true;
   }
-  const GLuint to = Finish::Wanted() ? g_finish.Begin(width, height) : target;
+  const GLuint to = Finish::Wanted() ? g_finish->Begin(width, height) : target;
   glBindFramebuffer(GL_FRAMEBUFFER, to), glDisable(GL_SCISSOR_TEST), glClearColor(0, 0, 0, 1), glClear(GL_COLOR_BUFFER_BIT);
-  g_finish.Flat(flat_tex, to, x, y, w, h);
-  if (Finish::Wanted()) g_finish.Tv(target, width, height, (float)x, (float)(height - y - h), (float)h / (flat_h >= 448 ? flat_h / 4 : flat_h));
+  g_finish->Flat(flat_tex, to, x, y, w, h);
+  if (Finish::Wanted()) g_finish->Tv(target, width, height, (float)x, (float)(height - y - h), (float)h / (flat_h >= 448 ? flat_h / 4 : flat_h));
   return true;
 } catch (const hd2d::GraphicsSetupError &) {
   hd2d::FallBackTo2d(target);
   return false;
 }
-extern "C" void Hd2d_Toggle(void) { hd2d::g_renderer.Toggle(); }
-extern "C" void Hd2d_ToggleFilters(void) { hd2d::g_renderer.ToggleFilters(); }
-extern "C" void Hd2d_SetEnabled(bool on, bool immediately) { hd2d::g_renderer.SetEnabled(on, immediately); }
+extern "C" void Hd2d_Toggle(void) { hd2d::g_renderer->Toggle(); }
+extern "C" void Hd2d_ToggleFilters(void) { hd2d::g_renderer->ToggleFilters(); }
+extern "C" void Hd2d_SetEnabled(bool on, bool immediately) { hd2d::g_renderer->SetEnabled(on, immediately); }
 extern "C" void Hd2d_DumpGround(const Hd2dScene *s, const char *path) {
   static hd2d::Terrain terrain;
   terrain.Build(*s);
   terrain.Dump(path);
   if (FILE *f = fopen(path, "ab")) fwrite(s->words, sizeof(s->words[0]), s->w * s->h, f), fclose(f);
 }
-extern "C" void Hd2d_ToggleEffects(void) { hd2d::g_renderer.ToggleEffects(); }
-extern "C" bool Hd2d_IsOn(int what) { return what == 3 ? Hd2d_FpsOn() : hd2d::g_renderer.IsOn(what); }
-extern "C" bool Hd2d_Shows(int fx) { return hd2d::g_renderer.IsOn(2) && !(g_hd2d_prefs.effects_off >> fx & 1); }
+extern "C" void Hd2d_ToggleEffects(void) { hd2d::g_renderer->ToggleEffects(); }
+extern "C" bool Hd2d_IsOn(int what) { return what == 3 ? Hd2d_FpsOn() : hd2d::g_renderer->IsOn(what); }
+extern "C" bool Hd2d_Shows(int fx) { return hd2d::g_renderer->IsOn(2) && !(g_hd2d_prefs.effects_off >> fx & 1); }
 extern "C" void Hd2d_Switch(int what) {
   if (what == 0) Hd2d_Toggle(); else if (what == 1) Hd2d_ToggleFilters(); else if (what == 2) Hd2d_ToggleEffects(); else Hd2d_ToggleFps();
 }

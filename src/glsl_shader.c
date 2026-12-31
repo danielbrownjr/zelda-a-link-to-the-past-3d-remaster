@@ -463,26 +463,26 @@ GlslShader *GlslShader_CreateFromFile(const char *filename, bool opengl_es) {
   success = true;
 FAIL:
   if (!success) {
-    GlslShader_Destroy(gs);
+    GlslShader_Destroy(gs, true);
     gs = NULL;
   }
   ByteArray_Destroy(&shader_code);
   return gs;
 }
 
-void GlslShader_Destroy(GlslShader *gs) {
+void GlslShader_Destroy(GlslShader *gs, bool current) {
   for (int i = 1; i <= gs->n_pass; i++) {
     GlslPass *p = &gs->pass[i];
-    glDeleteProgram(p->gl_program);
-    glDeleteTextures(1, &p->gl_texture);
-    glDeleteFramebuffers(1, &p->gl_fbo);
+    if (current) glDeleteProgram(p->gl_program);
+    if (current) glDeleteTextures(1, &p->gl_texture);
+    if (current) glDeleteFramebuffers(1, &p->gl_fbo);
     free(p->filename);
   }
   free(gs->pass);
   GlslTexture *t;
   while ((t = gs->first_texture) != NULL) {
     gs->first_texture = t->next;
-    glDeleteTextures(1, &t->gl_texture);
+    if (current) glDeleteTextures(1, &t->gl_texture);
     free(t->id);
     free(t->filename);
     free(t);
@@ -494,8 +494,8 @@ void GlslShader_Destroy(GlslShader *gs) {
     free(pp);
   }
   for (int i = 0; i < 8; i++)
-    glDeleteTextures(1, &gs->prev_frame[i].gl_texture);
-  glDeleteBuffers(1, &gs->gl_vbo);
+    if (current) glDeleteTextures(1, &gs->prev_frame[i].gl_texture);
+  if (current) glDeleteBuffers(1, &gs->gl_vbo);
   free(gs);
 }
 

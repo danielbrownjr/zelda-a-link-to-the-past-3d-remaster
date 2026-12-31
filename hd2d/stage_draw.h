@@ -89,6 +89,19 @@ in vec4 c; out vec4 o; void main() { o = vec4(c.rgb * c.a, 1); }
 
 class StageView {
  public:
+  void Release(bool current) {
+    ReleaseShaders({relief_sh_, gold_sh_, layer_sh_, spark_sh_}, current);
+    if (!current) return;
+    const GLuint textures[] = {clouds_, notice_, color_};
+    const GLuint vaos[] = {empty_, map_vao_, loose_vao_};
+    const GLuint buffers[] = {map_vbo_, loose_vbo_};
+    glDeleteTextures(kHd2dLayers, tex_);
+    glDeleteTextures(sizeof(textures) / sizeof(*textures), textures);
+    glDeleteVertexArrays(sizeof(vaos) / sizeof(*vaos), vaos);
+    glDeleteBuffers(sizeof(buffers) / sizeof(*buffers), buffers);
+    glDeleteFramebuffers(1, &fbo_);
+    glDeleteRenderbuffers(1, &depth_);
+  }
   bool Draw(const Hd2dStage &s, GLuint target, int w, int h, float time, float dt, bool filters) {
     if (!relief_sh_) Init();
     glDisable(GL_CULL_FACE), glDisable(GL_SCISSOR_TEST), glDisable(GL_BLEND);

@@ -178,6 +178,7 @@ static void GL_APIENTRY FailShaderCompile(GLuint shader) {
 }
 
 static bool report_requested_version;
+static uint64_t GameplayDigest();
 extern "C" int SDLCALL __real_SDL_GL_GetAttribute(SDL_GLattr attr, int *value);
 extern "C" int SDLCALL __wrap_SDL_GL_GetAttribute(SDL_GLattr attr, int *value) {
   // Simulate SDL reporting the original request despite a lower context.
@@ -220,6 +221,24 @@ static void TestGraphics(const char *mode, const char *shader_path) {
     if (std::strcmp(mode, "viewport") == 0) {
       Hd2d_SetEnabled(false, true);
       DrawColorFrame(funcs, false, true);
+    } else if (std::strcmp(mode, "recreate") == 0) {
+      SetOverworld(2, false);
+      const uint64_t before = GameplayDigest();
+      Hd2d_SetEnabled(true, true);
+      for (int i = 0; i < 3; ++i) {
+        DrawColorFrame(funcs, false, false);
+        Require(Hd2d_IsOn(0), "HD-2D draw succeeds in each context");
+        Require(OpenGLRenderer_RecreateContext(), "recreate context on the same SDL window");
+        Require(SDL_GL_GetCurrentWindow() == window && Hd2d_IsOn(0), "window and rendering option survive");
+        Require(GameplayDigest() == before, "context replacement preserves gameplay and persistence");
+      }
+      DrawColorFrame(funcs, false, false);
+      Hd2d_SetEnabled(false, true);
+      DrawColorFrame(funcs, true, false);
+      funcs.Destroy();
+      Require(!SDL_GL_GetCurrentContext(), "destroy releases the renderer context");
+      Require(funcs.Initialize(window), "initialize again after destruction");
+      DrawColorFrame(funcs, true, false);
     } else if (std::strcmp(mode, "shader-init") == 0) {
       SetOverworld(2, false);
       Hd2d_SetEnabled(false, true);
@@ -253,6 +272,7 @@ static void TestGraphics(const char *mode, const char *shader_path) {
       }
       DrawColorFrame(funcs, true, false);
     }
+    funcs.Destroy();
     funcs.Destroy();
   }
   SDL_DestroyWindow(window);

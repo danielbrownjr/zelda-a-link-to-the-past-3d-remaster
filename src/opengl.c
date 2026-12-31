@@ -21,6 +21,8 @@ static unsigned int g_program, g_VAO;
 static GlTextureWithSize g_texture;
 static GlslShader *g_glsl_shader;
 static bool g_opengl_es;
+static int g_swap_interval = -1;
+static bool g_was_3d;
 
 static void GL_APIENTRY MessageCallback(GLenum source,
                 GLenum type,
@@ -42,14 +44,14 @@ static void GL_APIENTRY MessageCallback(GLenum source,
 // Waiting for the screen keeps pictures whole. The main loop still keeps the time: a picture that comes late
 // is followed by one left out, and on a faster screen the game is not faster.
 static void SwapWindow(void) {
-  static int interval = -1;
   const int wanted = g_config.disable_frame_delay || g_hd2d_prefs.vsync;
-  if (wanted != interval)
-    SDL_GL_SetSwapInterval(interval = wanted);
+  if (wanted != g_swap_interval)
+    SDL_GL_SetSwapInterval(g_swap_interval = wanted);
   SDL_GL_SwapWindow(g_window);
 }
 
 static bool OpenGLRenderer_Init(SDL_Window *window) {
+  if (g_context) return false;
   g_window = window;
   g_context = SDL_GL_CreateContext(window);
   if (!g_context) {
@@ -214,21 +216,38 @@ CONTEXT_FAIL:
   return false;
 }
 
-static void OpenGLRenderer_Destroy() {
+static void OpenGLRenderer_Destroy(void) {
   if (!g_context) return;
-  if (g_glsl_shader) GlslShader_Destroy(g_glsl_shader);
+  const bool current = SDL_GL_GetCurrentContext() == g_context ||
+                       SDL_GL_MakeCurrent(g_window, g_context) == 0;
+  Hd2d_ReleaseGraphics(current);
+  if (g_glsl_shader) GlslShader_Destroy(g_glsl_shader, current);
   g_glsl_shader = NULL;
-  glDeleteProgram(g_program);
-  glDeleteTextures(1, &g_texture.gl_texture);
-  glDeleteBuffers(1, &g_vbo);
-  glDeleteVertexArrays(1, &g_VAO);
+  if (current) {
+    glUseProgram(0);
+    glDeleteProgram(g_program);
+    glDeleteTextures(1, &g_texture.gl_texture);
+    glDeleteBuffers(1, &g_vbo);
+    glDeleteVertexArrays(1, &g_VAO);
+  }
   SDL_GL_DeleteContext(g_context);
   g_context = NULL;
+  g_window = NULL;
   g_program = g_vbo = g_VAO = 0;
   g_texture = (GlTextureWithSize){0};
   free(g_screen_buffer);
   g_screen_buffer = NULL;
   g_screen_buffer_size = 0;
+  g_draw_width = g_draw_height = 0;
+  g_swap_interval = -1;
+  g_was_3d = false;
+}
+
+bool OpenGLRenderer_RecreateContext(void) {
+  if (!g_context) return false;
+  SDL_Window *window = g_window;
+  OpenGLRenderer_Destroy();
+  return OpenGLRenderer_Init(window);
 }
 
 static void OpenGLRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pitch) {
@@ -270,8 +289,7 @@ static void OpenGLRenderer_EndDraw() {
 
   Hd2d_CountPicture();
   Hd2d_DrawNotice((unsigned *)g_screen_buffer, g_draw_width, g_draw_height, 16);
-  static bool was_3d;  // the 3D view shows the frame rate itself
-  if (!was_3d && g_draw_height > 40)
+  if (!g_was_3d && g_draw_height > 40)
     Hd2d_DrawFps((unsigned *)g_screen_buffer, g_draw_width, 4, g_draw_height - 19, 16);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, g_texture.gl_texture);
@@ -293,8 +311,8 @@ static void OpenGLRenderer_EndDraw() {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
 
-  was_3d = !g_opengl_es && Hd2d_Draw(g_texture.gl_texture, g_draw_width, g_draw_height, 0, drawable_width, drawable_height);
-  if (was_3d) {
+  g_was_3d = !g_opengl_es && Hd2d_Draw(g_texture.gl_texture, g_draw_width, g_draw_height, 0, drawable_width, drawable_height);
+  if (g_was_3d) {
     SwapWindow();
     return;
   }
