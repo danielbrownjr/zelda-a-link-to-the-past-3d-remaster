@@ -1,0 +1,160 @@
+package com.danielbrownjr.pockethyrule;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.net.Uri;
+import android.view.Display;
+import android.view.WindowManager;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 30)
+public final class DiagnosticStoreTest {
+    private Context context;
+    private Path root, recordings, latest;
+
+    @Before public void isolatedStorage() throws IOException {
+        Context app = RuntimeEnvironment.getApplication();
+        root = Files.createTempDirectory(app.getCacheDir().toPath(), "private-test-");
+        recordings = root.resolve("diagnostics");
+        latest = recordings.resolve("recording-0.jsonl");
+        context = new ContextWrapper(app) {
+            @Override public File getFilesDir() { return root.toFile(); }
+        };
+    }
+
+    @Test public void keepsOnlyExplicitDiagnosticFieldsAndSealedWindows() throws Exception {
+        Display display = context.getSystemService(WindowManager.class).getDefaultDisplay();
+        assertFalse(DiagnosticStore.available(context));
+        assertFalse(Files.exists(recordings));
+        DiagnosticStore store = DiagnosticStore.start(context, display, 100);
+        assertTrue(store.isRecording());
+        store.display(display, 110);
+        JSONObject gpu = new JSONObject().put("vendor", "Synthetic GPU")
+                .put("renderer", "Private /forbidden/path").put("gles", "OpenGL ES 3.2 V@forbidden")
+                .put("audio", "open").put("float", true).put("indexed", true)
+                .put("targets", 2).put("buffers", 2).put("texture", 8192)
+                .put("swap_interval", -1).put("manual_limit", true).put("identifier", "forbidden");
+        JSONObject window = new JSONObject().put("steps", 300).put("p95_ms", 18.5)
+                .put("t_ms", 5100).put("save", "forbidden").put("max_ms", "forbidden");
+        JSONObject poll = new JSONObject().put("t_ms", 5200).put("gpu", gpu)
+                .put("events", new JSONArray().put(new JSONObject().put("name", "play").put("t_ms", 120)))
+                .put("windows", new JSONArray().put(window)).put("dropped", 2)
+                .put("live", new JSONObject().put("steps", 999));
+        store.ingest(poll);
+        store.ingest(new JSONObject().put("t_ms", 5500).put("gpu", gpu));
+        store.event("content://forbidden", 5600);
+        store.event("forbidden_identifier", 5650);
+        store.event("activity_pause", 5700);
+        store.close(6000);
+        store.event("post_close", 6200);
+        assertFalse(store.isRecording());
+        List<String> lines = Files.readAllLines(latest);
+        assertEquals(8, lines.size());
+        for (String line : lines) {
+            assertEquals(1, new JSONObject(line).getInt("v"));
+            assertFalse(line.contains("forbidden"));
+        }
+        JSONObject start = new JSONObject(lines.get(0));
+        assertEquals("recording_start", start.getString("kind"));
+        assertEquals(100, start.getLong("t_ms"));
+        assertEquals(BuildConfig.QUALIFICATION_BUILD, start.getString("build"));
+        assertEquals(BuildConfig.VERSION_CODE, start.getInt("version_code"));
+        assertTrue(start.getJSONObject("display").getInt("width") > 0);
+        assertTrue(start.getJSONObject("display").has("mode_hz"));
+        JSONObject origin = new JSONObject(lines.get(1));
+        assertEquals("session_start", origin.getString("name"));
+        assertEquals(0, origin.getLong("t_ms"));
+        JSONObject savedGpu = new JSONObject(lines.get(2)).getJSONObject("gpu");
+        assertEquals("OpenGL ES 3.2", savedGpu.getString("gles"));
+        assertEquals("open", savedGpu.getString("audio"));
+        assertEquals(-1, savedGpu.getInt("swap_interval"));
+        assertEquals("play", new JSONObject(lines.get(3)).getString("name"));
+        JSONObject saved = new JSONObject(lines.get(4));
+        assertEquals("window", saved.getString("kind"));
+        assertEquals(300, saved.getInt("steps"));
+        assertEquals(18.5, saved.getDouble("p95_ms"), 0);
+        assertEquals(2, new JSONObject(lines.get(5)).getInt("count"));
+        assertEquals("activity_pause", new JSONObject(lines.get(6)).getString("name"));
+        assertEquals("stopped", new JSONObject(lines.get(7)).getString("reason"));
+    }
+
+    @Test public void stopsAtByteLimitAndRotatesOnlyTheThreePrivateRecordings() throws Exception {
+        DiagnosticStore full = DiagnosticStore.start(context, null, 0);
+        JSONObject window = new JSONObject();
+        for (String field : List.of("steps", "presented", "intervals", "duration_ms", "steps_per_sec",
+                "presented_per_sec", "mean_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms", "sim_ms",
+                "render_ms", "swap_ms")) window.put(field, 12345);
+        JSONArray batch = new JSONArray();
+        for (int i = 0; i < 100; ++i) batch.put(window);
+        JSONObject poll = new JSONObject().put("windows", batch);
+        for (int i = 0; i < 250 && full.isRecording(); ++i) full.ingest(poll);
+        assertFalse(full.isRecording());
+        assertTrue(full.status().contains("limit"));
+        assertTrue(Files.size(latest) <= 4L * 1024 * 1024);
+        assertTrue(Files.size(latest) > 4L * 1024 * 1024 - 1024);
+        List<String> rows = Files.readAllLines(latest);
+        assertEquals("limit", new JSONObject(rows.get(rows.size() - 1)).getString("reason"));
+
+        for (int i = 1; i <= 4; i++) {
+            DiagnosticStore next = DiagnosticStore.start(context, null, i);
+            next.interrupt(i + 1);
+            try (var entries = Files.list(recordings)) { assertTrue(entries.count() <= 3); }
+            long total = 0;
+            for (File file : recordings.toFile().listFiles()) total += file.length();
+            assertTrue(total <= 12L * 1024 * 1024);
+        }
+        for (int i = 0; i < 3; i++) {
+            rows = Files.readAllLines(recordings.resolve("recording-" + i + ".jsonl"));
+            assertEquals(4 - i, new JSONObject(rows.get(0)).getLong("t_ms"));
+            assertEquals("interrupted", new JSONObject(rows.get(2)).getString("reason"));
+        }
+    }
+
+    @Test public void interruptedWriteExportsOnlyCompleteLinesOfNewestRecording() throws Exception {
+        DiagnosticStore.start(context, null, 0).close(20);
+        DiagnosticStore.start(context, null, 100).interrupt(160);
+        byte[] complete = Files.readAllBytes(latest);
+        Files.write(latest, "{\"v\":".getBytes(StandardCharsets.UTF_8), StandardOpenOption.APPEND);
+        Uri uri = Uri.parse("content://test/selected");
+        ByteArrayOutputStream target = new ByteArrayOutputStream();
+        shadowOf(context.getContentResolver()).registerOutputStreamSupplier(uri, () -> target);
+        DiagnosticStore.exportLatest(context, uri);
+        assertArrayEquals(complete, target.toByteArray());
+        assertTrue(Files.size(latest) > complete.length);
+    }
+
+    @Test public void storageFailureCannotRedirectRecordingsIntoSaveData() throws Exception {
+        Path saves = Files.createDirectories(root.resolve("adventures/vanilla/saves"));
+        Path sram = Files.write(saves.resolve("sram.dat"), "save".getBytes(StandardCharsets.UTF_8));
+        Path settings = Files.write(saves.resolve("hd2d_settings.txt"), "settings".getBytes(StandardCharsets.UTF_8));
+        Files.createSymbolicLink(recordings, saves);
+        DiagnosticStore failed = DiagnosticStore.start(context, null, 0);
+        assertFalse(failed.isRecording());
+        assertTrue(failed.status().contains("storage"));
+        failed.event("activity_resume", 50);
+        failed.close(100);
+        assertThrows(IOException.class, () -> DiagnosticStore.available(context));
+        assertFalse(Files.exists(latest));
+        assertArrayEquals("save".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(sram));
+        assertArrayEquals("settings".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(settings));
+    }
+}

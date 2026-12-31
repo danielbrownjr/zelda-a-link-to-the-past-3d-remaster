@@ -2,6 +2,7 @@ package com.danielbrownjr.pockethyrule;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
@@ -19,20 +20,25 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class LauncherActivity extends Activity {
-    private static final int PICK = 1, SESSION = 2;
+    private static final int PICK = 1, SESSION = 2, CREATE_REPORT = 3;
     private static final int PLAY = View.generateViewId(), IMPORT = View.generateViewId();
     private static final int SETTINGS = View.generateViewId(), AUDIO = View.generateViewId();
     private static final int GRAPHICS = View.generateViewId(), BACK = View.generateViewId();
+    private static final int EXPORT = View.generateViewId();
     private static final String MUTE = "mute";
+    private final ExecutorService transfers = Executors.newSingleThreadExecutor();
     private final ArrayList<Button> actions = new ArrayList<>();
     private LauncherWork work;
     private SharedPreferences settings;
     private LinearLayout content;
-    private boolean preferences, launching, picking, returned;
-    private String notice;
+    private boolean preferences, launching, picking, returned, exporting, resumed;
+    private String notice, exportMessage;
     private int nextFocus = View.NO_ID;
 
     @Override
@@ -85,8 +91,14 @@ public final class LauncherActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         if (!launching && !picking) work.check();
         render();
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -100,6 +112,7 @@ public final class LauncherActivity extends Activity {
     @Override public Object onRetainNonConfigurationInstance() { return work; }
 
     @Override protected void onDestroy() {
+        transfers.shutdown();
         work.render = null;
         if (!isChangingConfigurations()) work.close();
         super.onDestroy();
@@ -121,6 +134,62 @@ public final class LauncherActivity extends Activity {
         }
     }
 
+    private void exportRecording() {
+        if (picking || launching || exporting || work.stage != null) return;
+        exporting = true;
+        Context app = getApplicationContext();
+        transfers.execute(() -> {
+            try {
+                boolean available = DiagnosticStore.available(app);
+                runOnUiThread(() -> {
+                    exporting = false;
+                    if (!resumed || isFinishing() || !preferences || launching || picking) return;
+                    if (!available) {
+                        exportNotice("No recording yet. Start recording from the in-game menu.");
+                        return;
+                    }
+                    Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("application/x-ndjson")
+                            .putExtra(Intent.EXTRA_TITLE, "PocketHyrule-diagnostics.jsonl")
+                            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    picking = true;
+                    try {
+                        startActivityForResult(create, CREATE_REPORT);
+                    } catch (ActivityNotFoundException | SecurityException error) {
+                        picking = false;
+                        exportNotice("Android’s file picker is unavailable. Enable Files and try again.");
+                    }
+                });
+            } catch (IOException | RuntimeException error) {
+                runOnUiThread(() -> exportNotice("Could not read the latest recording. Check app storage."));
+            }
+        });
+    }
+
+    private void exportNotice(String message) {
+        exporting = false;
+        exportMessage = message;
+        if (isDestroyed() || isFinishing() || !preferences || launching) return;
+        nextFocus = EXPORT;
+        render();
+    }
+
+    private void writeRecording(Uri destination) {
+        exporting = true;
+        exportMessage = "Exporting the latest recording…";
+        Context app = getApplicationContext();
+        transfers.execute(() -> {
+            try {
+                DiagnosticStore.exportLatest(app, destination);
+                runOnUiThread(() -> exportNotice("Latest recording exported."));
+            } catch (IOException | RuntimeException error) {
+                runOnUiThread(() -> exportNotice(
+                        "Export failed. The destination may be incomplete. Your private recording is unchanged."));
+            }
+        });
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request == PICK) {
@@ -132,6 +201,12 @@ public final class LauncherActivity extends Activity {
             } else {
                 work.install(selection);
             }
+        } else if (request == CREATE_REPORT) {
+            picking = false;
+            nextFocus = EXPORT;
+            Uri destination = result == RESULT_OK && data != null ? data.getData() : null;
+            if (destination == null) exportMessage = "Export cancelled. Your private recording is unchanged.";
+            else writeRecording(destination);
         } else if (request == SESSION) {
             launching = false;
             returned = true;
@@ -189,8 +264,12 @@ public final class LauncherActivity extends Activity {
                 render();
             });
             action(GRAPHICS, "Run graphics check", () -> startEngine(true));
+            action(EXPORT, "Export latest recording", this::exportRecording);
             action(BACK, "Back", () -> showSettings(false));
+            if (exportMessage != null) text(exportMessage, 14, R.color.hyrule_focus);
             if (notice != null) text(notice, 14, R.color.hyrule_focus);
+            text("Recordings stay private until you export. Choose a local folder to keep the copy on this device.",
+                    14, R.color.hyrule_muted);
             text("Last graphics check", 16, R.color.hyrule_focus);
             text(work.graphics, 14, R.color.hyrule_muted);
             text("Last native session", 16, R.color.hyrule_focus);
