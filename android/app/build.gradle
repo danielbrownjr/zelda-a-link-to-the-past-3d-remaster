@@ -68,3 +68,31 @@ chaquopy {
                 'palette_usage.bin', '3x5_font.png'
     }
 }
+
+// Pillow bundles its optional TrueType binding even without the FreeType wheel.
+// Remove only that extension from Chaquopy's generated staging tree before packaging.
+tasks.configureEach { task ->
+    if (task.name ==~ /install.+PythonRequirements/) {
+        task.doLast {
+            task.outputs.files.asFileTree.matching { include '**/PIL/_imagingft.so' }.each { binding ->
+                if (!binding.toPath().startsWith(layout.buildDirectory.get().asFile.toPath())) {
+                    throw new GradleException("Unexpected Python staging path")
+                }
+                java.nio.file.Files.delete(binding.toPath())
+            }
+        }
+    }
+}
+
+android.testOptions.unitTests {
+    includeAndroidResources = true
+    all {
+        systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+        systemProperty 'user.home', layout.buildDirectory.dir('test-home').get().asFile.absolutePath
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.16.1'
+}

@@ -460,12 +460,12 @@ static void Startup_InitializeMemory() {  // 8087c0
   main_palette_buffer[0] = 0;
   srm_var1 = 0;
   uint8 *sram = g_zenv.sram;
-  if (WORD(sram[0x3e5]) != 0x55aa)
-    WORD(sram[0x3e5]) = 0;
-  if (WORD(sram[0x8e5]) != 0x55aa)
-    WORD(sram[0x8e5]) = 0;
-  if (WORD(sram[0xde5]) != 0x55aa)
-    WORD(sram[0xde5]) = 0;
+  if (PACKED_WORD(sram[0x3e5]) != 0x55aa)
+    PACKED_WORD(sram[0x3e5]) = 0;
+  if (PACKED_WORD(sram[0x8e5]) != 0x55aa)
+    PACKED_WORD(sram[0x8e5]) = 0;
+  if (PACKED_WORD(sram[0xde5]) != 0x55aa)
+    PACKED_WORD(sram[0xde5]) = 0;
   INIDISP_copy = 0x80;
   flag_update_cgram_in_nmi++;
 }

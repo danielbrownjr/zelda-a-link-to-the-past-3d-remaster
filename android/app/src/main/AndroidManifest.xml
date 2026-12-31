@@ -11,7 +11,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".EngineActivity" android:exported="false"
+        <activity android:name=".EngineActivity" android:exported="false" android:launchMode="singleTop"
             android:process=":engine" android:screenOrientation="sensorLandscape"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode" />
     </application>
