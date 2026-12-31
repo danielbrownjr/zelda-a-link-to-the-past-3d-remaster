@@ -8,10 +8,11 @@ extern "C" {
 // Draws the current game state into framebuffer `target`. `flat_tex` holds the
 // original 2D picture; it is used for scenes without a 3D view and for the
 // short cross-fade between both. Returns false if the caller has to draw the
-// 2D picture itself. Needs a current OpenGL 3.3 context.
+// 2D picture itself. Needs a supported current desktop GL or GLES context.
 bool Hd2d_Draw(unsigned flat_tex, int flat_w, int flat_h, unsigned target, int width, int height);
 // The original picture with the filters of the settings, into x, y, w, h of the window (y from below). False if none is on.
 bool Hd2d_DrawFlat(unsigned flat_tex, int flat_h, unsigned target, int width, int height, int x, int y, int w, int h);
+void Hd2d_SetGraphicsProfile(bool gles);
 // Release with the owning context current, or abandon its handles when it is gone.
 void Hd2d_ReleaseGraphics(bool current);
 void Hd2d_Toggle(void);

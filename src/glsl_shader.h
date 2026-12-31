@@ -88,12 +88,13 @@ typedef struct GlslShader {
   uint gl_vbo;
   uint frame_count;
   int max_prev_frame;
+  bool opengl_es;
   GlTextureWithSize prev_frame[8];
 } GlslShader;
 
 GlslShader *GlslShader_CreateFromFile(const char *filename, bool opengl_es);
 void GlslShader_Destroy(GlslShader *gs, bool current);
-void GlslShader_Render(GlslShader *gs, GlTextureWithSize *tex, int viewport_x, int viewport_y, int viewport_width, int viewport_height);
+bool GlslShader_Render(GlslShader *gs, GlTextureWithSize *tex, int viewport_x, int viewport_y, int viewport_width, int viewport_height);
 
 
 #endif  // ZELDA3_GLSL_SHADER_H_

@@ -254,7 +254,7 @@ static bool GlslPass_Compile(GlslPass *p, uint type, const uint8 *data, size_t s
   static const char kVertexPrefix[] =   "#define VERTEX\n#define PARAMETER_UNIFORM\n";
   static const char kFragmentPrefixCore[] = "#define FRAGMENT\n#define PARAMETER_UNIFORM\n";
   static const char kFragmentPrefixEs[] = "#define FRAGMENT\n#define PARAMETER_UNIFORM\n" \
-					"precision mediump float;";
+					"precision highp float;\n";
   const GLchar *strings[3];
   GLint lengths[3];
   char buffer[256];
@@ -287,6 +287,7 @@ static bool GlslPass_Compile(GlslPass *p, uint type, const uint8 *data, size_t s
   strings[2] = (GLchar *)data + skip;
   lengths[2] = (int)(size - skip);
   uint shader = glCreateShader(type);
+  if (!shader) return false;
   glShaderSource(shader, 3, strings, lengths);
   glCompileShader(shader);
   glGetShaderiv(shader, GL_COMPILE_STATUS, &compile_status);
@@ -383,8 +384,11 @@ GlslShader *GlslShader_CreateFromFile(const char *filename, bool opengl_es) {
       goto FAIL;
     }
   }
+  gs->opengl_es = opengl_es;
   for (int i = 1; i <= gs->n_pass; i++) {
     GlslPass *p = gs->pass + i;
+    if (opengl_es && (p->wrap_mode == GL_CLAMP_TO_BORDER || p->wrap_mode == GL_CLAMP))
+      p->wrap_mode = GL_CLAMP_TO_EDGE;
     shader_code.size = 0;
 
     if (p->filename == NULL) {
@@ -402,6 +406,7 @@ GlslShader *GlslShader_CreateFromFile(const char *filename, bool opengl_es) {
       goto FAIL;
     }
     p->gl_program = glCreateProgram();
+    if (!p->gl_program) goto FAIL;
     if (!GlslPass_Compile(p, GL_VERTEX_SHADER, shader_code.data, shader_code.size, opengl_es) ||
         !GlslPass_Compile(p, GL_FRAGMENT_SHADER, shader_code.data, shader_code.size, opengl_es)) {
       goto FAIL;
@@ -417,9 +422,13 @@ GlslShader *GlslShader_CreateFromFile(const char *filename, bool opengl_es) {
       goto FAIL;
     glGenFramebuffers(1, &p->gl_fbo);
     glGenTextures(1, &p->gl_texture);
+    if (!p->gl_fbo || !p->gl_texture) goto FAIL;
   }
   for (GlslTexture *t = gs->first_texture; t; t = t->next) {
     glGenTextures(1, &t->gl_texture);
+    if (!t->gl_texture) goto FAIL;
+    if (opengl_es && (t->wrap_mode == GL_CLAMP_TO_BORDER || t->wrap_mode == GL_CLAMP))
+      t->wrap_mode = GL_CLAMP_TO_EDGE;
     glBindTexture(GL_TEXTURE_2D, t->gl_texture);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, t->wrap_mode);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, t->wrap_mode);
@@ -430,12 +439,11 @@ GlslShader *GlslShader_CreateFromFile(const char *filename, bool opengl_es) {
       char *new_filename = ReplaceFilenameWithNewPath(filename, t->filename);
       if (!new_filename) goto FAIL;
       int imw, imh, imn;
-      unsigned char *data = stbi_load(new_filename, &imw, &imh, &imn, 0);
+      unsigned char *data = stbi_load(new_filename, &imw, &imh, &imn, 4);
       if (!data) {
         fprintf(stderr, "Unable to read PNG '%s'\n", new_filename);
       } else {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, imw, imh, 0, 
-                     (imn == 4) ? GL_RGBA : (imn == 3) ? GL_RGB : GL_LUMINANCE, GL_UNSIGNED_BYTE, data);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, imw, imh, 0, GL_RGBA, GL_UNSIGNED_BYTE, data);
       }
       free(data);
       free(new_filename);
@@ -458,6 +466,7 @@ GlslShader *GlslShader_CreateFromFile(const char *filename, bool opengl_es) {
   glGenBuffers(1, &gs->gl_vbo);
   glBindBuffer(GL_ARRAY_BUFFER, gs->gl_vbo);
   glBufferData(GL_ARRAY_BUFFER, sizeof(kTexCoords), kTexCoords, GL_STATIC_DRAW);
+  if (!gs->gl_vbo || glGetError() != GL_NO_ERROR) goto FAIL;
   glBindBuffer(GL_ARRAY_BUFFER, 0);
 
   success = true;
@@ -579,7 +588,7 @@ static void GlslShader_SetShaderVars(GlslShader *gs, RenderCtx *ctx, int pass) {
   glActiveTexture(GL_TEXTURE0);
 }
 
-void GlslShader_Render(GlslShader *gs, GlTextureWithSize *tex, int viewport_x, int viewport_y, int viewport_width, int viewport_height) {
+bool GlslShader_Render(GlslShader *gs, GlTextureWithSize *tex, int viewport_x, int viewport_y, int viewport_width, int viewport_height) {
   gs->pass[0].gl_texture = tex->gl_texture;
   gs->pass[0].width = tex->width;
   gs->pass[0].height = tex->height;
@@ -610,16 +619,27 @@ void GlslShader_Render(GlslShader *gs, GlTextureWithSize *tex, int viewport_x, i
       // output to a texture
       glBindTexture(GL_TEXTURE_2D, p->gl_texture);
       if (p->srgb_framebuffer) {
-        glEnable(GL_FRAMEBUFFER_SRGB);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, p->width, p->height, 0, GL_RGBA, GL_UNSIGNED_INT_8_8_8_8, NULL);
+        if (!gs->opengl_es) glEnable(GL_FRAMEBUFFER_SRGB);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, p->width, p->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
       } else {
-        glTexImage2D(GL_TEXTURE_2D, 0, p->float_framebuffer ? GL_RGBA32F : GL_RGBA,
+        glTexImage2D(GL_TEXTURE_2D, 0, p->float_framebuffer ? GL_RGBA32F : GL_RGBA8,
                      p->width, p->height, 0, GL_RGBA,
-                     p->float_framebuffer ? GL_FLOAT : GL_UNSIGNED_INT_8_8_8_8, NULL);
+                     p->float_framebuffer ? GL_FLOAT : GL_UNSIGNED_BYTE, NULL);
       }
       glViewport(0, 0, p->width, p->height);
       glBindFramebuffer(GL_FRAMEBUFFER, p->gl_fbo);
       glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, p->gl_texture, 0);
+      const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+      const GLenum error = glGetError();
+      if (status != GL_FRAMEBUFFER_COMPLETE || error != GL_NO_ERROR) {
+        fprintf(stderr, "Custom shader pass %d could not allocate its target (GL 0x%x, framebuffer 0x%x).\n",
+                pass, error, status);
+        if (p->srgb_framebuffer && !gs->opengl_es) glDisable(GL_FRAMEBUFFER_SRGB);
+        glBindFramebuffer(GL_FRAMEBUFFER, previous_framebuffer);
+        glUseProgram(0);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        return false;
+      }
     } else {
       // output to screen
       glBindFramebuffer(GL_FRAMEBUFFER, previous_framebuffer);
@@ -645,7 +665,7 @@ void GlslShader_Render(GlslShader *gs, GlTextureWithSize *tex, int viewport_x, i
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     for(int i = 0; i < ctx.num_vaos; i++)
       glDisableVertexAttribArray(ctx.vaos[i]);
-    if (p->srgb_framebuffer)
+    if (p->srgb_framebuffer && !gs->opengl_es)
       glDisable(GL_FRAMEBUFFER_SRGB);
   }
 
@@ -669,5 +689,6 @@ void GlslShader_Render(GlslShader *gs, GlTextureWithSize *tex, int viewport_x, i
   }
 
   gs->frame_count++;
+  return true;
 }
 

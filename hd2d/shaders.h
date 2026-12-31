@@ -137,7 +137,7 @@ uniform sampler2D uCover; uniform vec2 uCoverAt; uniform float uCoverMix, uCover
 vec2 uvX, uvY; vec3 lightX, lightY, worldX, worldY;  // taken before anything is discarded: afterwards they are wrong at the edges of holes
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f * f * (3 - 2 * f);
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
 }
 // Without filters every screen pixel shows exactly one texel, nothing is mixed.
@@ -601,7 +601,7 @@ void main() { vec2 p = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0; uv = p; gl
 // The sky behind the pyramid: always at the same place of the screen, everything else is drawn over it.
 static const char kFarSkyFs[] = R"(#version 330 core
 layout(location=0) out vec4 color;
-uniform sampler2D uCover; uniform vec4 uFarSky; uniform float uTop; uniform vec3 uTint = vec3(1);
+uniform sampler2D uCover; uniform vec4 uFarSky; uniform float uTop; uniform vec3 uTint;
 void main() {
   ivec2 p = ivec2(floor(vec2(gl_FragCoord.x, uTop - gl_FragCoord.y) / uFarSky.z + uFarSky.xy));
   color = vec4(pow(texelFetch(uCover, ivec2(p.x & 511, clamp(p.y, 0, 160)), 0).rgb * uTint, vec3(2.2)), 1);
@@ -615,7 +615,7 @@ uniform sampler2D uAux; uniform mat4 uBack; uniform vec3 uEye, uFwd; uniform flo
 )" HD2D_KEYS_GLSL R"(
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f * f * (3 - 2 * f);
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
 }
 void main() {
@@ -651,7 +651,7 @@ out vec4 o;
 uniform vec2 uSize; uniform float uPx; uniform sampler2D uTex, uAux; uniform mat4 uBack, uViewProj; uniform vec3 uEye, uFwd; uniform float uTime;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f * f * (3 - 2 * f);
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1,0)), f.x), mix(hash(i + vec2(0,1)), hash(i + vec2(1,1)), f.x), f.y);
 }
 vec3 seen(vec3 p) { vec4 c = uViewProj * vec4(p, 1); return vec3(c.xy / c.w * 0.5 + 0.5, c.w); }
@@ -915,7 +915,7 @@ void main() {
 }
 )";
 static const char kRainFs[] = R"(#version 330 core
-in vec4 color; layout(location=0) out vec4 o; uniform vec3 uTint = vec3(1);
+in vec4 color; layout(location=0) out vec4 o; uniform vec3 uTint;
 void main() { o = vec4(color.rgb * uTint, color.a); }
 )";
 static const char kMoteVs[] = R"(#version 330 core

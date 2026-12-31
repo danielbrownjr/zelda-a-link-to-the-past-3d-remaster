@@ -1,4 +1,3 @@
-#version 330 core
 #ifdef VERTEX
 in vec2 TexCoord;
 out vec2 uv;

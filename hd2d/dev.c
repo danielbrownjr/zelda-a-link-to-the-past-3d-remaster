@@ -221,9 +221,16 @@ static int Render(int slot, int first, int frames, int every, int buttons, int w
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
   SDL_Window *win = SDL_CreateWindow("hd2d-dev", 0, 0, 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
-  if (!win || !SDL_GL_CreateContext(win)) { fprintf(stderr, "GL: %s\n", SDL_GetError()); return 1; }
-  ogl_LoadFunctions();
-  GLuint tex[2], fbo;
+  SDL_GLContext context = win ? SDL_GL_CreateContext(win) : NULL;
+  if (!context || ogl_LoadFunctions() == ogl_LOAD_FAILED) {
+    fprintf(stderr, "Could not initialize developer OpenGL context: %s\n", SDL_GetError());
+    if (context) SDL_GL_DeleteContext(context);
+    if (win) SDL_DestroyWindow(win);
+    return 1;
+  }
+  Hd2d_SetGraphicsProfile(false);
+  int result = 1;
+  GLuint tex[2] = {0}, fbo = 0, from = 0;
   glGenTextures(2, tex);
   glBindTexture(GL_TEXTURE_2D, tex[0]);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -233,6 +240,10 @@ static int Render(int slot, int first, int frames, int every, int buttons, int w
   glGenFramebuffers(1, &fbo);
   glBindFramebuffer(GL_FRAMEBUFFER, fbo);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex[1], 0);
+  if (glGetError() != GL_NO_ERROR || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    fprintf(stderr, "Could not allocate the developer rendering target.\n");
+    goto done;
+  }
   Hd2d_SetEnabled(!getenv("FLAT"), true);
   if (!getenv("BOOT")) SaveLoadSlot(slot >= 256 ? kSaveLoad_Replay : kSaveLoad_Load, slot);
   for (int i = 0; i < first; i++) ZeldaRunFrame(0);
@@ -264,7 +275,7 @@ static int Render(int slot, int first, int frames, int every, int buttons, int w
       }
     }
     if (g_toggle_test && (i == 60 || i == 120)) {
-      if (FindCmdForSdlKey(SDLK_h, 0) != kKeys_ToggleHd2d) { printf("H is not mapped\n"); return 1; }
+      if (FindCmdForSdlKey(SDLK_h, 0) != kKeys_ToggleHd2d) { printf("H is not mapped\n"); goto done; }
       Hd2d_Toggle();
     }
     if (g_toggle_test && i % 60 == 59) printf("frame %d: 3D %s\n", i, ok ? "on" : "off");
@@ -459,7 +470,6 @@ static int Render(int slot, int first, int frames, int every, int buttons, int w
     Hd2d_CountPicture();
     ok = Hd2d_Draw(tex[0], 256, 224, fbo, w, h);
     if (!ok && getenv("TOGGLE")) {  // the original picture as it is, without any filter
-      static GLuint from;
       if (!from) glGenFramebuffers(1, &from);
       const int dw = h * 256 / 224;
       glBindFramebuffer(GL_FRAMEBUFFER, fbo), glDisable(GL_SCISSOR_TEST), glClearColor(0, 0, 0, 1), glClear(GL_COLOR_BUFFER_BIT);
@@ -491,7 +501,6 @@ static int Render(int slot, int first, int frames, int every, int buttons, int w
     if (ms > 14) printf("frame %d: %.1f ms\n", first + i, ms);
     if (i > 5) { total += ms; if (ms > worst) worst = ms; }
   }
-  if (g_film) pclose(g_film), fclose(g_film_sound);
   if (!every) SavePicture(out, fbo, w, h);
   if (getenv("KEEP")) SaveLoadSlot(kSaveLoad_Save, atoi(getenv("KEEP")));  // a new saved state of this place
   if (getenv("ITEMS")) printf("bombos=%d ether=%d quake=%d sword=%d magic=%d ", link_item_bombos_medallion, link_item_ether_medallion, link_item_quake_medallion, link_sword_type, link_magic_power);
@@ -506,7 +515,20 @@ static int Render(int slot, int first, int frames, int every, int buttons, int w
     for (int i = 0; i < 4096; i++) at[dung_bg2_attr_table[i]]++, up[dung_bg1_attr_table[i]]++;
     printf("room %x tag %d %d prop %d cover %d dark %d half %d figures %d deep %d/%d shallow %d/%d low %d\n", dungeon_room_index, dung_hdr_tag[0], dung_hdr_tag[1], dung_hdr_bg2_properties, c->cover_on, c->cover_dark, c->cover_half, c->cover_figures, at[8], up[8], at[9], up[9], at[0x1c]);
   }
-  return !ok;
+  result = !ok;
+done:
+  if (g_film) {
+    pclose(g_film);
+    fclose(g_film_sound);
+    g_film = g_film_sound = NULL;
+  }
+  Hd2d_ReleaseGraphics(true);
+  glDeleteFramebuffers(1, &from);
+  glDeleteFramebuffers(1, &fbo);
+  glDeleteTextures(2, tex);
+  SDL_GL_DeleteContext(context);
+  SDL_DestroyWindow(win);
+  return result;
 }
 
 void Hd2dDev_Stats(double draw_ms, bool drawn) {

@@ -13,7 +13,19 @@ ASAN_OPTIONS=halt_on_error=1:quarantine_size_mb=48 \
 
 For native UBSan verification, repeat the clean build with `-fsanitize=undefined` in both flag variables and run the Python command with `UBSAN_OPTIONS=halt_on_error=1` and `--suite native`. The terrain suite builds the 80 canonical overworld configurations in both worlds and separately tests a positioned model clipped at a capture boundary. It supplies synthetic scene buffers. The graphics suite draws a synthetic scene through the production renderer and checks viewport, framebuffer, and fallback behavior.
 
-The native suite also covers SRAM files of 0, 100, 8,192, 8,193 and 32,768 bytes, an injected write failure, and the launcher's preparation protocol with synthetic asset files. The graphics suite distinguishes failure to create a context from rejection of a successfully created context below OpenGL 3.3.
+The native suite also covers SRAM files of 0, 100, 8,192, 8,193 and 32,768 bytes, an injected write failure, the launcher's preparation protocol, and odd-address emulated RAM fields. The graphics suite distinguishes failure to create a context from rejection of a successfully created context below OpenGL 3.3.
+
+## Graphics profiles and resource lifetime
+
+The desktop GL path requests a core 3.3 context. The GLES path requests ES 3.0 and checks the negotiated profile. It requires floating-point color attachments through `GL_EXT_color_buffer_float` and indexed draw-buffer state through core ES 3.2 or `GL_EXT_draw_buffers_indexed` or `GL_OES_draw_buffers_indexed`. These capabilities keep the lighting and depth-data attachments separate. Run the GLES probes on Mesa with `MESA_GLES_VERSION_OVERRIDE=3.0` to exercise the extension path.
+
+The SDL window is owned by the caller. The OpenGL presenter owns its context, input texture, custom shader pipeline, presentation buffer and vertex array. The shared renderer owns its programs, render targets, textures, meshes, queries and the ahead-of-view worker. The renderer stops that worker before releasing its cache. Deletion uses the owning current context. If that context cannot be made current, the renderer abandons its names and releases its CPU state.
+
+`OpenGLRenderer_RecreateContext()` replaces the context on the existing window. The next draw reconstructs graphics caches from the scene and asset data. Display options survive, and simulation, transitions, SRAM and snapshot state stay with the game.
+
+Presentation initialization failure returns an error. A failed frame-staging allocation or input upload drops the affected frame and can retry on the next one. Shared renderer setup failure releases partial graphics resources and selects the 2D path. Context recreation can retry shared renderer setup. A custom shader target failure returns to the built-in presenter.
+
+The graphics probes perform real rendering and context recreation with software OpenGL and GLES, inject one resource failure at a time, and compare synthetic RGB frames. Flat presentation requires byte-exact RGB agreement. For lit terrain and the specialized floor view, the mean absolute channel difference may be at most 3 out of 255, with at most 2% of channels differing by more than 12. The fixtures also check visibility and flat frame orientation.
 
 ## File replacement behavior
 

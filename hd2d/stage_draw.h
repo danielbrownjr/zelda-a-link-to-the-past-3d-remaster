@@ -162,6 +162,7 @@ class StageView {
   static void Upload(GLuint t, int w, int h, const uint32_t *px) {
     glActiveTexture(GL_TEXTURE0), glBindTexture(GL_TEXTURE_2D, t), glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    CheckGraphics("presentation texture upload");
   }
   void Layer(const Hd2dStage &s, int n, int mode, int w, int h, float dot, float sx, float sy, float zoom, float time) {
     layer_sh_->Use(), layer_sh_->Set("uTex", 0), layer_sh_->Set("uSize", (float)w, (float)h), layer_sh_->Set("uShift", sx, sy);
@@ -399,6 +400,7 @@ class StageView {
       glBindTexture(GL_TEXTURE_2D, color_), glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w * 2, h * 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
       glBindRenderbuffer(GL_RENDERBUFFER, depth_), glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w * 2, h * 2);
       glBindFramebuffer(GL_FRAMEBUFFER, fbo_), glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color_, 0), glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth_);
+      CheckTarget("world map target");
     }
     GLint target = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &target);

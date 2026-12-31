@@ -139,6 +139,25 @@ def test_packaging_import():
         raise RuntimeError("the frozen preparation entry point omits ctypes.wintypes")
     print("PASS explicit frozen Windows ctypes.wintypes import", flush=True)
 
+def test_frame_parity(harness, work, gl):
+    run([harness, "parity", work / "gl"], work, gl)
+    run([harness, "gles-parity", work / "gles"], work, gl | {"MESA_GLES_VERSION_OVERRIDE": "3.0"})
+    header = b"P6\n200 200\n255\n"
+    for name in ("flat", "terrain", "stage"):
+        frames = [(work / f"{profile}-{name}.ppm").read_bytes() for profile in ("gl", "gles")]
+        if any(not frame.startswith(header) or len(frame) != len(header) + 200 * 200 * 3 for frame in frames):
+            raise RuntimeError(f"invalid {name} fixture output")
+        desktop, es = (frame[len(header):] for frame in frames)
+        if name != "flat" and any(len(set(frame)) < 5 for frame in (desktop, es)):
+            raise RuntimeError(f"{name} fixture lacks visible detail")
+        deltas = [abs(a - b) for a, b in zip(desktop, es)]
+        mean = sum(deltas) / len(deltas)
+        fraction = sum(delta > 12 for delta in deltas) / len(deltas)
+        print(f"{name} GL/GLES frame difference: mean {mean:.3f}, channels above 12: {fraction:.3%}", flush=True)
+        # Flat presentation is byte exact. Lit and specialized scenes allow small backend rounding differences.
+        if (name == "flat" and mean != 0) or (name != "flat" and (mean > 3 or fraction > 0.02)):
+            raise RuntimeError(f"{name} frame exceeds the comparison tolerance")
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -182,6 +201,13 @@ def main():
                 run([harness, case, shader], work, gl)
             run([harness, "shader-init"], work, gl, diagnostic="HD-2D")
             run([harness, "recreate"], work, gl, diagnostic="PASS software GL recreate")
+            for case in ("staging-failure", "texture-failure", "fbo-failure", "buffer-failure", "link-failure"):
+                run([harness, case], work, gl, diagnostic=f"PASS software GL {case}")
+            es = gl | {"MESA_GLES_VERSION_OVERRIDE": "3.0"}
+            run([harness, "gles-recreate"], work, es, diagnostic="PASS software GLES recreate")
+            run([harness, "gles-shader", shader], work, es, diagnostic="PASS software GLES shader")
+            run([harness, "gles-post-effects"], work, es, diagnostic="PASS software GLES post-effects")
+            test_frame_parity(harness, work, gl)
             run([harness, "unsupported"], work, gl | {"MESA_GL_VERSION_OVERRIDE": "3.1"},
                 diagnostic="Could not create the OpenGL 3.3 context")
             run([harness, "lower-version"], work, gl | {"MESA_GL_VERSION_OVERRIDE": "3.1"},

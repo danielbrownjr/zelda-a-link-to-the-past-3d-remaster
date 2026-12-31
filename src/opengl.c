@@ -2,6 +2,8 @@
 #include <SDL.h>
 #include <stdio.h>
 #include <stdbool.h>
+#include <limits.h>
+#include <string.h>
 #include "types.h"
 #include "util.h"
 #include "glsl_shader.h"
@@ -37,8 +39,6 @@ static void GL_APIENTRY MessageCallback(GLenum source,
   fprintf(stderr, "GL CALLBACK: %s type = 0x%x, severity = 0x%x, message = %s\n",
           (type == GL_DEBUG_TYPE_ERROR ? "** GL ERROR **" : ""),
           type, severity, message);
-  if (type == GL_DEBUG_TYPE_ERROR)
-    Die("OpenGL error!\n");
 }
 
 // Waiting for the screen keeps pictures whole. The main loop still keeps the time: a picture that comes late
@@ -72,13 +72,38 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
             g_opengl_es ? "OpenGL ES 3.0" : "OpenGL 3.3");
     goto CONTEXT_FAIL;
   }
+  const char *version = (const char *)glGetString(GL_VERSION);
+  if (!version || (strncmp(version, "OpenGL ES ", 10) == 0) != g_opengl_es) {
+    fprintf(stderr, "SDL returned a different OpenGL profile than requested.\n");
+    goto CONTEXT_FAIL;
+  }
+  if (g_opengl_es) {
+    if (!SDL_GL_ExtensionSupported("GL_EXT_color_buffer_float")) {
+      fprintf(stderr, "HD-2D GLES needs GL_EXT_color_buffer_float for its lighting and depth data targets.\n");
+      goto CONTEXT_FAIL;
+    }
+    if (major == 3 && minor < 2) {
+      const bool ext = SDL_GL_ExtensionSupported("GL_EXT_draw_buffers_indexed");
+      const bool oes = SDL_GL_ExtensionSupported("GL_OES_draw_buffers_indexed");
+      glColorMaski = (void (GL_APIENTRY *)(GLuint, GLboolean, GLboolean, GLboolean, GLboolean))
+          (ext ? SDL_GL_GetProcAddress("glColorMaskiEXT") : oes ? SDL_GL_GetProcAddress("glColorMaskiOES") : NULL);
+      glEnablei = (void (GL_APIENTRY *)(GLenum, GLuint))
+          (ext ? SDL_GL_GetProcAddress("glEnableiEXT") : oes ? SDL_GL_GetProcAddress("glEnableiOES") : NULL);
+      if (!glColorMaski || !glEnablei) {
+        fprintf(stderr, "HD-2D GLES 3.0 needs indexed draw-buffer state (EXT or OES_draw_buffers_indexed).\n");
+        goto CONTEXT_FAIL;
+      }
+    }
+  }
   if (!glGenVertexArrays || !glBindFramebuffer || !glCreateProgram || !glCreateShader ||
-      !glTexSubImage2D || !glDrawArrays) {
+      !glTexSubImage2D || !glDrawArrays || !glColorMaski || !glEnablei) {
     fprintf(stderr, "Could not load required OpenGL functions.\n");
     goto CONTEXT_FAIL;
   }
 
-  if (kDebugFlag && glDebugMessageCallback) {
+  Hd2d_SetGraphicsProfile(g_opengl_es);
+  fprintf(stderr, "Graphics context: %s | %s\n", version, glGetString(GL_RENDERER));
+  if (kDebugFlag && !g_opengl_es && glDebugMessageCallback) {
     glEnable(GL_DEBUG_OUTPUT);
     glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
     glDebugMessageCallback(MessageCallback, 0);
@@ -99,11 +124,19 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
 
   // vertex array object
   glGenVertexArrays(1, &g_VAO);
+  if (!g_texture.gl_texture || !g_vbo || !g_VAO || glGetError() != GL_NO_ERROR) {
+    fprintf(stderr, "Could not allocate OpenGL presentation objects.\n");
+    goto RESOURCE_FAIL;
+  }
   // 1. bind Vertex Array Object
   glBindVertexArray(g_VAO);
   // 2. copy our vertices array in a buffer for OpenGL to use
   glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
   glBufferData(GL_ARRAY_BUFFER, sizeof(kVertices), kVertices, GL_STATIC_DRAW);
+  if (glGetError() != GL_NO_ERROR) {
+    fprintf(stderr, "Could not allocate the OpenGL presentation buffer.\n");
+    goto RESOURCE_FAIL;
+  }
   // position attribute
   glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)0);
   glEnableVertexAttribArray(0);
@@ -134,6 +167,10 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
 
   const GLchar *vs_code = g_opengl_es ? vs_code_es : vs_code_core;
   unsigned int vs = glCreateShader(GL_VERTEX_SHADER);
+  if (!vs) {
+    fprintf(stderr, "Could not allocate the OpenGL vertex shader.\n");
+    goto RESOURCE_FAIL;
+  }
   glShaderSource(vs, 1, &vs_code, NULL);
   glCompileShader(vs);
 
@@ -172,6 +209,11 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
 
   const GLchar *fs_code = g_opengl_es ? fs_code_es : fs_code_core;
   unsigned int fs = glCreateShader(GL_FRAGMENT_SHADER);
+  if (!fs) {
+    fprintf(stderr, "Could not allocate the OpenGL fragment shader.\n");
+    glDeleteShader(vs);
+    goto RESOURCE_FAIL;
+  }
   glShaderSource(fs, 1, &fs_code, NULL);
   glCompileShader(fs);
 
@@ -185,7 +227,13 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
   }
 
   // create program
-  int program = g_program = glCreateProgram();
+  unsigned int program = g_program = glCreateProgram();
+  if (!program) {
+    fprintf(stderr, "Could not allocate the OpenGL presentation program.\n");
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    goto RESOURCE_FAIL;
+  }
   glAttachShader(program, vs);
   glAttachShader(program, fs);
   glLinkProgram(program);
@@ -213,6 +261,7 @@ RESOURCE_FAIL:
 CONTEXT_FAIL:
   SDL_GL_DeleteContext(g_context);
   g_context = NULL;
+  g_window = NULL;
   return false;
 }
 
@@ -251,9 +300,11 @@ bool OpenGLRenderer_RecreateContext(void) {
 }
 
 static void OpenGLRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pitch) {
-  const size_t size = (size_t)width * height;
   *pixels = NULL;
   *pitch = 0;
+  if (!g_context || width <= 0 || height <= 0 || width > INT_MAX / 4 ||
+      (size_t)height > SIZE_MAX / 4 / (size_t)width) return;
+  const size_t size = (size_t)width * height;
   if (size > g_screen_buffer_size) {
     uint8 *buffer = realloc(g_screen_buffer, size * 4);
     if (!buffer) {
@@ -293,48 +344,62 @@ static void OpenGLRenderer_EndDraw() {
     Hd2d_DrawFps((unsigned *)g_screen_buffer, g_draw_width, 4, g_draw_height - 19, 16);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, g_texture.gl_texture);
+  const GLenum format = g_opengl_es ? GL_RGBA : GL_BGRA;
+  const GLenum type = g_opengl_es ? GL_UNSIGNED_BYTE : GL_UNSIGNED_INT_8_8_8_8_REV;
   if (g_draw_width == g_texture.width && g_draw_height == g_texture.height) {
-    if (!g_opengl_es)
-      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, g_draw_width, g_draw_height, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, g_screen_buffer);
-    else
-      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, g_draw_width, g_draw_height, GL_BGRA, GL_UNSIGNED_BYTE, g_screen_buffer);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, g_draw_width, g_draw_height, format, type, g_screen_buffer);
   } else {
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, g_draw_width, g_draw_height, 0, format, type, g_screen_buffer);
+    if (g_opengl_es) {
+      // The PPU writes BGRA bytes. GLES samples them as RGBA without requiring BGRA uploads.
+      glTexParameteri(GL_TEXTURE_2D, 0x8e42 /* GL_TEXTURE_SWIZZLE_R */, GL_BLUE);
+      glTexParameteri(GL_TEXTURE_2D, 0x8e44 /* GL_TEXTURE_SWIZZLE_B */, GL_RED);
+    }
     g_texture.width = g_draw_width;
     g_texture.height = g_draw_height;
-    if (!g_opengl_es)
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_draw_width, g_draw_height, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, g_screen_buffer);
-    else
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_draw_width, g_draw_height, 0, GL_BGRA, GL_UNSIGNED_BYTE, g_screen_buffer);
   }
 
+  const GLenum upload_error = glGetError();
+  if (upload_error != GL_NO_ERROR) {
+    fprintf(stderr, "OpenGL frame upload failed (GL 0x%x). Skipping this frame.\n", upload_error);
+    g_texture.width = g_texture.height = 0;
+    return;
+  }
   int filter = g_config.linear_filtering ? GL_LINEAR : GL_NEAREST;
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
 
-  g_was_3d = !g_opengl_es && Hd2d_Draw(g_texture.gl_texture, g_draw_width, g_draw_height, 0, drawable_width, drawable_height);
+  g_was_3d = Hd2d_Draw(g_texture.gl_texture, g_draw_width, g_draw_height, 0, drawable_width, drawable_height);
   if (g_was_3d) {
     SwapWindow();
     return;
   }
 
-  if (!g_opengl_es && g_glsl_shader == NULL && Hd2d_DrawFlat(g_texture.gl_texture, g_draw_height, 0, drawable_width, drawable_height, viewport_x, viewport_y, viewport_width, viewport_height)) {
+  if (g_glsl_shader == NULL && Hd2d_DrawFlat(g_texture.gl_texture, g_draw_height, 0, drawable_width, drawable_height, viewport_x, viewport_y, viewport_width, viewport_height)) {
     SwapWindow();
     return;
   }
 
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, g_texture.gl_texture);
   glBindVertexArray(g_VAO);
   glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
 
-  if (g_glsl_shader == NULL) {
-    glViewport(viewport_x, viewport_y, viewport_width, viewport_height);
-    glUseProgram(g_program);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-  } else {
-    GlslShader_Render(g_glsl_shader, &g_texture, viewport_x, viewport_y, viewport_width, viewport_height);
+  if (g_glsl_shader) {
+    if (GlslShader_Render(g_glsl_shader, &g_texture, viewport_x, viewport_y, viewport_width, viewport_height)) {
+      SwapWindow();
+      return;
+    }
+    GlslShader_Destroy(g_glsl_shader, true);
+    g_glsl_shader = NULL;
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, g_texture.gl_texture);
   }
-
+  glViewport(viewport_x, viewport_y, viewport_width, viewport_height);
+  glUseProgram(g_program);
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   SwapWindow();
 }
 

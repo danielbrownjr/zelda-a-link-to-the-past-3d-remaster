@@ -90,15 +90,68 @@ const int kShadowSize = 2048;
 
 // ---------------------------------------------------------------- GL helpers --
 struct GraphicsSetupError {};
+bool g_use_gles;
+constexpr GLenum kAnySamplesPassed = 0x8c2f;
+
+void CheckGraphics(const char *operation) {
+  const GLenum error = glGetError();
+  if (error == GL_NO_ERROR) return;
+  fprintf(stderr, "HD-2D %s failed (GL 0x%x).\n", operation, error);
+  throw GraphicsSetupError{};
+}
+
+void CheckTarget(const char *operation) {
+  CheckGraphics(operation);
+  const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+  if (status == GL_FRAMEBUFFER_COMPLETE) return;
+  fprintf(stderr, "HD-2D %s incomplete (GL 0x%x).\n", operation, status);
+  throw GraphicsSetupError{};
+}
+
+void DrawRanges(GLenum mode, const GLint *first, const GLsizei *count, GLsizei ranges) {
+  if (!g_use_gles) {
+    glMultiDrawArrays(mode, first, count, ranges);
+    return;
+  }
+  for (GLsizei i = 0; i < ranges; ++i)
+    if (count[i]) glDrawArrays(mode, first[i], count[i]);
+}
+
+void DepthOnlyTarget() {
+  const GLenum none = GL_NONE;
+  glDrawBuffers(1, &none);
+  glReadBuffer(GL_NONE);
+}
 
 class Shader {
 public:
   Shader(const char *vs, const char *fs) {
     id_ = glCreateProgram();
+    if (!id_) {
+      fprintf(stderr, "HD-2D could not allocate a shader program.\n");
+      throw GraphicsSetupError{};
+    }
     for (int i = 0; i < 2; i++) {
       GLuint s = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
+      if (!s) {
+        fprintf(stderr, "HD-2D could not allocate a shader.\n");
+        glDeleteProgram(id_);
+        throw GraphicsSetupError{};
+      }
       const char *src = i ? fs : vs;
-      glShaderSource(s, 1, &src, nullptr);
+      if (g_use_gles) {
+        const char *body = std::strchr(src, '\n') + 1;
+        const char *parts[] = {
+            "#version 300 es\n"
+            "precision highp float;\nprecision highp int;\n"
+            "precision highp sampler2D;\nprecision highp sampler2DShadow;\n"
+            "precision highp sampler2DArrayShadow;\n",
+            body,
+        };
+        glShaderSource(s, 2, parts, nullptr);
+      } else {
+        glShaderSource(s, 1, &src, nullptr);
+      }
       glCompileShader(s);
       if (!Check(s, false)) {
         glDeleteShader(s);
@@ -112,6 +165,15 @@ public:
     if (!Check(id_, true)) {
       glDeleteProgram(id_);
       throw GraphicsSetupError{};
+    }
+    // GLSL ES has no uniform initializers. The tint defaults to neutral.
+    const GLint tint = glGetUniformLocation(id_, "uTint");
+    if (tint >= 0) {
+      GLint previous = 0;
+      glGetIntegerv(GL_CURRENT_PROGRAM, &previous);
+      glUseProgram(id_);
+      glUniform3f(tint, 1, 1, 1);
+      glUseProgram((GLuint)previous);
     }
   }
   void Use() const { glUseProgram(id_); }
@@ -152,8 +214,12 @@ void ReleaseShaders(std::initializer_list<Shader *> shaders, bool current) {
 }
 
 GLuint MakeTexture(int filter) {
-  GLuint t;
+  GLuint t = 0;
   glGenTextures(1, &t);
+  if (!t) {
+    fprintf(stderr, "HD-2D could not allocate a texture name.\n");
+    throw GraphicsSetupError{};
+  }
   glBindTexture(GL_TEXTURE_2D, t);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
@@ -171,13 +237,12 @@ struct Target {
     w = nw, h = nh;
     if (!fbo) glGenFramebuffers(1, &fbo), tex = MakeTexture(GL_LINEAR);
     glBindTexture(GL_TEXTURE_2D, tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, GL_RGBA, GL_FLOAT, nullptr);
+    const GLenum channels = format == GL_R8 ? GL_RED : GL_RGBA;
+    const GLenum type = format == GL_RGBA16F ? GL_FLOAT : GL_UNSIGNED_BYTE;
+    glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, channels, type, nullptr);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-      fprintf(stderr, "HD-2D could not allocate a complete effects target.\n");
-      throw GraphicsSetupError{};
-    }
+    CheckTarget("effects target");
   }
   void Bind() const { glBindFramebuffer(GL_FRAMEBUFFER, fbo), glViewport(0, 0, w, h); }
 };
@@ -307,10 +372,11 @@ public:
   }
   void Send() {
     if (!unsent_) return;
-    unsent_ = false;
     if (!tex_) tex_ = MakeTexture(GL_NEAREST);
     glBindTexture(GL_TEXTURE_2D, tex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w_ * 8, rows_ * 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels_.data());
+    CheckGraphics("map texture upload");
+    unsent_ = false;
   }
   // The falling water at Zora's waterfall: strands that run down, in the four colours it is drawn with.
   void Flow(const Hd2dScene &s, float time) {
@@ -423,6 +489,7 @@ struct Ground {
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     if (!sent) glBufferData(GL_ARRAY_BUFFER, v.size() * sizeof(Vertex), n == v.size() ? v.data() : nullptr, GL_DYNAMIC_DRAW);
     if (sent || n < v.size()) glBufferSubData(GL_ARRAY_BUFFER, sent * sizeof(Vertex), n * sizeof(Vertex), v.data() + sent);
+    CheckGraphics("terrain buffer upload");
     sent += n;
   }
 };
@@ -436,7 +503,7 @@ public:
   void Work(const Hd2dScene &s, float pitch, const Ground *in_use) {
     if (thread_.joinable()) {
       if (!done_) return;
-      Wait();
+      FinishWork();
     }
     if (busy_) {
       if (!busy_->ground.Sent()) busy_->ground.Send(100000); else busy_->ground.map.Send(), busy_ = nullptr;
@@ -460,8 +527,12 @@ public:
       Ground *g = &old->ground;
       g->terrain.SetLeafPitch(pitch);
       thread_ = std::thread([this, g] {
-        g->terrain.Build(*scene_), g->sent = 0;
-        g->map.Update(*scene_, g->terrain.spare(), g->terrain.painted(), false);
+        try {
+          g->terrain.Build(*scene_), g->sent = 0;
+          g->map.Update(*scene_, g->terrain.spare(), g->terrain.painted(), false);
+        } catch (...) {
+          failure_ = std::current_exception();
+        }
         done_ = true;
       });
       return;
@@ -470,7 +541,7 @@ public:
   // Exchanges `now` for the one of scene s, if it is here. Small differences are put right. Returns where the old one is, or nullptr.
   Ground *Take(const Hd2dScene &s, Ground &now, float pitch) {
     if (!s.open_world || s.grove || s.falls) return nullptr;
-    if (busy_ && scene_->x0 == s.x0 && scene_->y0 == s.y0 && scene_->w == s.w) Wait();
+    if (busy_ && scene_->x0 == s.x0 && scene_->y0 == s.y0 && scene_->w == s.w) FinishWork();
     for (Slot &slot : slots_) {
       Terrain &t = slot.ground.terrain;
       if ((thread_.joinable() && &slot == busy_) || !t.BuiltFor(s.x0, s.y0, s.w, s.dark_world)) continue;
@@ -489,6 +560,16 @@ public:
     return nullptr;
   }
   void Wait() { if (thread_.joinable()) thread_.join(); }  // Terrain::Build must not run twice at a time
+  void FinishWork() {
+    Wait();
+    if (!failure_) return;
+    try {
+      std::rethrow_exception(failure_);
+    } catch (const std::exception &error) {
+      fprintf(stderr, "HD-2D terrain staging failed: %s\n", error.what());
+    }
+    throw GraphicsSetupError{};
+  }
   void Release() { for (Slot &slot : slots_) slot.ground.Release(); }
   void Init(void (*mesh)(GLuint, GLuint)) {
     for (Slot &slot : slots_) glGenVertexArrays(1, &slot.ground.vao), glGenBuffers(1, &slot.ground.vbo), mesh(slot.ground.vao, slot.ground.vbo);
@@ -500,6 +581,7 @@ private:
   std::unique_ptr<Hd2dScene> scene_;
   std::thread thread_;
   std::atomic<bool> done_{ false };
+  std::exception_ptr failure_;
   unsigned now_ = 0;
 };
 
@@ -689,7 +771,6 @@ void Renderer::SetupMesh(GLuint vao, GLuint vbo) {
 }
 
 void Renderer::Init() {
-  ready_ = true;
   start_ = last_ = std::chrono::steady_clock::now();
   shadow_sh_ = new Shader(kShadowVs, kShadowFs);
   scene_sh_ = new Shader(kSceneVs, kSceneFs);
@@ -714,6 +795,7 @@ void Renderer::Init() {
   glGenVertexArrays(1, &mote_vao_), glGenBuffers(1, &mote_vbo_);
   glBindVertexArray(mote_vao_), glBindBuffer(GL_ARRAY_BUFFER, mote_vbo_);
   glBufferData(GL_ARRAY_BUFFER, sizeof(seeds), seeds, GL_STATIC_DRAW);
+  CheckGraphics("mote buffer allocation");
   glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, nullptr), glEnableVertexAttribArray(0);
 
   glGenVertexArrays(1, &rain_vao_), glGenBuffers(1, &rain_vbo_);
@@ -724,18 +806,20 @@ void Renderer::Init() {
   effects_.Init(rain_sh_, rain_vao_, rain_vbo_);
   sprite_tex_ = MakeTexture(GL_NEAREST), hud_tex_ = MakeTexture(GL_NEAREST);
   shadow_tex_ = MakeTexture(GL_LINEAR);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, kShadowSize, kShadowSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, kShadowSize, kShadowSize, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
   glGenTextures(1, &key_tex_), glBindTexture(GL_TEXTURE_2D_ARRAY, key_tex_);
   for (GLenum side : { GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T }) glTexParameteri(GL_TEXTURE_2D_ARRAY, side, GL_CLAMP_TO_EDGE);
   for (GLenum size : { GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER }) glTexParameteri(GL_TEXTURE_2D_ARRAY, size, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE), glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-  glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, 1, 1, kHd2dKeys, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+  glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, 1, 1, kHd2dKeys, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
   glGenFramebuffers(1, &shadow_fbo_);
   glBindFramebuffer(GL_FRAMEBUFFER, shadow_fbo_);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, shadow_tex_, 0);
-  glDrawBuffer(GL_NONE), glReadBuffer(GL_NONE);
+  DepthOnlyTarget();
+  CheckTarget("shadow target");
+  ready_ = true;
 }
 
 // The drawing of a figure, from `at` on within its half of the tiles.
@@ -1529,9 +1613,9 @@ void Renderer::DrawKeyShadows() {
   if (!key_fbo_) {
     glGenFramebuffers(1, &key_fbo_);
     glActiveTexture(GL_TEXTURE0 + 5), glBindTexture(GL_TEXTURE_2D_ARRAY, key_tex_);
-    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, kKeySize, kKeySize, kHd2dKeys, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, kKeySize, kKeySize, kHd2dKeys, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
   }
-  glBindFramebuffer(GL_FRAMEBUFFER, key_fbo_), glDrawBuffer(GL_NONE), glReadBuffer(GL_NONE), glViewport(0, 0, kKeySize, kKeySize);
+  glBindFramebuffer(GL_FRAMEBUFFER, key_fbo_), DepthOnlyTarget(), glViewport(0, 0, kKeySize, kKeySize);
   shadow_sh_->Use(), shadow_sh_->Set("uDotted", 1.0f);  // the figures have their own shadows, see unshaded()
   for (int i = 0; i < kHd2dKeys; i++) {
     if (!key_[i].live) continue;
@@ -1647,10 +1731,10 @@ void Renderer::DrawGeometry(const Shader &sh) {
       std::vector<GLint> from;
       std::vector<GLsizei> many;
       terrain_.RowsFromFront(2, view_top_, view_bottom_, &from, &many);
-      if (!nowhere_ && !from.empty()) glMultiDrawArrays(GL_TRIANGLES, from.data(), many.data(), (GLsizei)from.size());
+      if (!nowhere_ && !from.empty()) DrawRanges(GL_TRIANGLES, from.data(), many.data(), (GLsizei)from.size());
       count[2] = 0;
     }
-    glMultiDrawArrays(GL_TRIANGLES, first, count, Terrain::kLayers);
+    DrawRanges(GL_TRIANGLES, first, count, Terrain::kLayers);
     if (fades_) DrawFading(sh);
     DrawSprites(&sh == scene_sh_);
     if (&sh == scene_sh_) DrawCloak(sh);
@@ -1663,9 +1747,9 @@ void Renderer::DrawGeometry(const Shader &sh) {
   // In the stencil: 0 nothing but the pattern far below, 2 the room, 3 a figure, 6 a thing.
   glEnable(GL_STENCIL_TEST), glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
   glStencilFunc(GL_ALWAYS, 0, 3), sh.Set("uSouth", 3.0f);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawRanges(GL_TRIANGLES, first, count, 2);
   glStencilFunc(GL_ALWAYS, 2, 3), sh.Set("uSouth", 0.0f), sh.Set("uFront", reveal_ > 0 ? 1.0f : 0.0f);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawRanges(GL_TRIANGLES, first, count, 2);
   glStencilFunc(GL_ALWAYS, 6, 7);
   glDrawArrays(GL_TRIANGLES, first[2], count[2]);
   glStencilFunc(GL_ALWAYS, 3, 7);
@@ -1676,27 +1760,27 @@ void Renderer::DrawGeometry(const Shader &sh) {
   // Around Link they are nearly gone.
   sh.Set("uSouth", 1.0f), sh.Set("uGlass", 1.0f), sh.Set("uWallTop", terrain_.wall_top()), glStencilFunc(GL_EQUAL, 2, 5);
   glEnablei(GL_BLEND, 0), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-  glBindVertexArray(ground_.vao), glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  glBindVertexArray(ground_.vao), DrawRanges(GL_TRIANGLES, first, count, 2);
   sh.Set("uGlass", 0.6f), glStencilFunc(GL_EQUAL, 6, 5);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawRanges(GL_TRIANGLES, first, count, 2);
   // Last the pattern around the room: over them, but one can see through it.
   glStencilFunc(GL_EQUAL, 0, 5), glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
   sh.Set("uSouth", 2.0f), sh.Set("uGlass", 1.0f);
   glEnable(GL_BLEND), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawRanges(GL_TRIANGLES, first, count, 2);
   sh.Set("uGlass", 0.65f), glStencilFunc(GL_EQUAL, 1, 1);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawRanges(GL_TRIANGLES, first, count, 2);
   glStencilFunc(GL_EQUAL, 4, 4);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawRanges(GL_TRIANGLES, first, count, 2);
   // Right behind a southern edge: closed where nothing is below.
   sh.Set("uSouth", 4.0f), sh.Set("uGlass", 1.0f), glStencilFunc(GL_EQUAL, 0, 3);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawRanges(GL_TRIANGLES, first, count, 2);
   sh.Set("uGlass", 0.8f), glStencilFunc(GL_EQUAL, 2, 7);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawRanges(GL_TRIANGLES, first, count, 2);
   sh.Set("uGlass", 0.4f), glStencilFunc(GL_EQUAL, 6, 7);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawRanges(GL_TRIANGLES, first, count, 2);
   sh.Set("uGlass", 0.25f), glStencilFunc(GL_EQUAL, 3, 3);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawRanges(GL_TRIANGLES, first, count, 2);
   glDisable(GL_BLEND), glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   sh.Set("uSouth", 0.0f), glDisable(GL_STENCIL_TEST);
 }
@@ -1707,7 +1791,7 @@ void Renderer::DrawFading(const Shader &sh) {
   GLsizei count[Terrain::kLayers];
   for (int i = 0; i < Terrain::kLayers; i++) fades_->terrain.Rows(i, view_top_, view_bottom_, &first[i], &count[i]);
   sh.Set("uShare", -std::max(new_share_, 0.001f)), sh.Set("uLevel", fades_level_), BindTex(0, fades_->map.tex());
-  glBindVertexArray(fades_->vao), glMultiDrawArrays(GL_TRIANGLES, first, count, Terrain::kLayers);
+  glBindVertexArray(fades_->vao), DrawRanges(GL_TRIANGLES, first, count, Terrain::kLayers);
   sh.Set("uShare", 0.0f), sh.Set("uLevel", 0.0f), BindTex(0, ground_.map.tex());
   glBindVertexArray(ground_.vao);
 }
@@ -1716,7 +1800,7 @@ void Renderer::DrawFading(const Shader &sh) {
 void Renderer::DrawFront(const Shader &sh, const GLint *first, const GLsizei *count) {
   glBindVertexArray(ground_.vao);
   auto draw = [&](float front) {
-    sh.Set("uFront", front), glMultiDrawArrays(GL_TRIANGLES, first, count, Terrain::kLayers);
+    sh.Set("uFront", front), DrawRanges(GL_TRIANGLES, first, count, Terrain::kLayers);
     if (crown_count_) glBindVertexArray(spr_vao_), glDrawArrays(GL_TRIANGLES, crown_first_, crown_count_), glBindVertexArray(ground_.vao);
   };
   glStencilFunc(GL_ALWAYS, 0, 7), glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP), glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
@@ -1733,6 +1817,7 @@ void Renderer::DrawFront(const Shader &sh, const GLint *first, const GLsizei *co
 
 // Counts how much of Link is hidden. The answer comes a picture or two later.
 void Renderer::LookForLink(const Shader &sh) {
+  const GLenum query = g_use_gles ? kAnySamplesPassed : GL_SAMPLES_PASSED;
   if (!seen_[0]) glGenQueries(2, seen_);
   if (asked_) {
     GLuint done = 0, all = 0, below = 0;
@@ -1751,9 +1836,9 @@ void Renderer::LookForLink(const Shader &sh) {
   glDisable(GL_STENCIL_TEST), glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE), glDepthMask(GL_FALSE);
   glBindVertexArray(spr_vao_), sh.Set("uNudge", 0.0012f);  // his own pieces, one behind the other, do not count
   for (int k = 0; k < 2; k++) {
-    glDepthFunc(k ? GL_GREATER : GL_ALWAYS), glBeginQuery(GL_SAMPLES_PASSED, seen_[k]);
-    glMultiDrawArrays(GL_TRIANGLES, link_first_.data(), link_count_.data(), (GLsizei)link_first_.size());
-    glEndQuery(GL_SAMPLES_PASSED);
+    glDepthFunc(k ? GL_GREATER : GL_ALWAYS), glBeginQuery(query, seen_[k]);
+    DrawRanges(GL_TRIANGLES, link_first_.data(), link_count_.data(), (GLsizei)link_first_.size());
+    glEndQuery(query);
   }
   sh.Set("uNudge", 0.0f), glDepthFunc(GL_LEQUAL), glDepthMask(GL_TRUE), glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   if (stencil) glEnable(GL_STENCIL_TEST);
@@ -1870,7 +1955,8 @@ void Renderer::DrawSpray(const Hd2dScene &s, const Mat4 &vp, float time, int rw,
 }
 
 void Renderer::DrawMotes(const Mat4 &vp, const Vec3 &at, float time, int rh) {
-  glEnable(GL_BLEND), glBlendFunc(GL_ONE, GL_ONE), glDepthMask(GL_FALSE), glEnable(0x8642 /* GL_PROGRAM_POINT_SIZE */);
+  glEnable(GL_BLEND), glBlendFunc(GL_ONE, GL_ONE), glDepthMask(GL_FALSE);
+  if (!g_use_gles) glEnable(0x8642 /* GL_PROGRAM_POINT_SIZE */);
   glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
   mote_sh_->Use(), mote_sh_->Set("uViewProj", vp), mote_sh_->Set("uTime", time), mote_sh_->Set("uCenter", at);
   mote_sh_->Set("uSize", rh * 1.6f), mote_sh_->Set("uColor", Vec3{ 0.62f * day_.tint[0], 0.56f * day_.tint[1], 0.32f * day_.tint[2] });
@@ -1891,6 +1977,7 @@ void Renderer::DrawWarp(const Hd2dScene &s, int rw, int rh, const float (&ring)[
   }
   const GLenum bufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
   glDrawBuffers(2, bufs), glViewport(0, 0, rw, rh);
+  CheckTarget("warp target");
   warp_sh_->Use(), warp_sh_->Set("uTex", 0), warp_sh_->Set("uAux", 1);
   glUniform1fv(glGetUniformLocation(warp_sh_->id(), "uWave"), 30, s.wave);
   warp_sh_->Set("uRing", ring);
@@ -2005,7 +2092,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
     // Another area counts its heights from another level. Nobody shall see that.
     float before = terrain_.GroundAt(s.focus_x, s.focus_y, s.below);
     fades_ = turned ? nullptr : ahead_.Take(s, ground_, pitch), new_share_ = 0;
-    if (!fades_) ahead_.Wait(), terrain_.SetLeafPitch(pitch), terrain_.Build(s), ground_.sent = 0, ground_.Send();
+    if (!fades_) ahead_.FinishWork(), terrain_.SetLeafPitch(pitch), terrain_.Build(s), ground_.sent = 0, ground_.Send();
     before = terrain_.GroundAt(s.focus_x, s.focus_y, s.below) - before;
     smooth_ground_ += before, link_h_ += before, fades_level_ = before;
     if (!s.open_world) fades_ = nullptr;
@@ -2306,10 +2393,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, scene_depth_, 0);
     const GLenum bufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
     glDrawBuffers(2, bufs);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-      fprintf(stderr, "HD-2D could not allocate a complete scene target.\n");
-      throw GraphicsSetupError{};
-    }
+    CheckTarget("scene target");
   }
   float iris_at[2] = {};  // Link on the screen
   Vec3 fog = { 0.42f, 0.50f, 0.52f };
@@ -2546,6 +2630,7 @@ void MakeSolid(GLuint tex) {
 bool g_setup_failed;
 
 void FallBackTo2d(GLuint target) {
+  Hd2d_ReleaseGraphics(true);
   g_setup_failed = true;
   g_renderer->SetEnabled(false, true);
   Hd2dScene_SetView(nullptr);
@@ -2559,6 +2644,8 @@ void FallBackTo2d(GLuint target) {
 
 }  // namespace
 }  // namespace hd2d
+
+extern "C" void Hd2d_SetGraphicsProfile(bool gles) { hd2d::g_use_gles = gles; }
 
 extern "C" void Hd2d_ReleaseGraphics(bool current) {
   using namespace hd2d;
@@ -2594,6 +2681,10 @@ extern "C" bool Hd2d_Draw(unsigned flat_tex, int flat_w, int flat_h, unsigned ta
 } catch (const hd2d::GraphicsSetupError &) {
   hd2d::FallBackTo2d(target);
   return false;
+} catch (const std::bad_alloc &) {
+  fprintf(stderr, "HD-2D could not allocate frame staging memory.\n");
+  hd2d::FallBackTo2d(target);
+  return false;
 }
 extern "C" bool Hd2d_DrawFlat(unsigned flat_tex, int flat_h, unsigned target, int width, int height, int x, int y, int w, int h) try {
   using namespace hd2d;
@@ -2611,6 +2702,10 @@ extern "C" bool Hd2d_DrawFlat(unsigned flat_tex, int flat_h, unsigned target, in
   if (Finish::Wanted()) g_finish->Tv(target, width, height, (float)x, (float)(height - y - h), (float)h / (flat_h >= 448 ? flat_h / 4 : flat_h));
   return true;
 } catch (const hd2d::GraphicsSetupError &) {
+  hd2d::FallBackTo2d(target);
+  return false;
+} catch (const std::bad_alloc &) {
+  fprintf(stderr, "HD-2D could not allocate 2D effects staging memory.\n");
   hd2d::FallBackTo2d(target);
   return false;
 }

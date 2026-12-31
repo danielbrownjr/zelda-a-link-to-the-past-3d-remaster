@@ -47,6 +47,7 @@ static uint16_t vram[0x8000];
 static uint16_t colors[256];
 static uint16_t blocks[0x1000 * 4];
 static Hd2dScene scene;
+static Hd2dStage test_stage;
 
 static void SetOverworld(int area, bool big) {
   scene = {};
@@ -107,8 +108,7 @@ static void TestTerrainEdge() {
 
 extern "C" const Hd2dScene *__wrap_Hd2dScene_Capture(void) { return &scene; }
 extern "C" const Hd2dStage *__wrap_Hd2dStage_Capture(void) {
-  static Hd2dStage stage;
-  return &stage;
+  return &test_stage;
 }
 
 static void TestRoom() {
@@ -170,7 +170,109 @@ static void DrawColorFrame(const RendererFuncs &funcs, bool require_pixels, bool
   }
 }
 
+static void SaveFixtureFrame(const RendererFuncs &funcs, const char *prefix, const char *name) {
+  uint8 *pixels = nullptr;
+  int pitch = 0;
+  funcs.BeginDraw(128, 112, &pixels, &pitch);
+  Require(pixels && pitch == 128 * 4, "fixture framebuffer allocated");
+  for (int y = 0; y < 112; ++y)
+    std::fill_n(reinterpret_cast<uint32 *>(pixels + y * pitch), 128, y < 56 ? 0xffcf4525 : 0xff1763d9);
+  funcs.EndDraw();
+  Require(glGetError() == GL_NO_ERROR, "fixture rendered without GL errors");
+  std::vector<uint8> rgba(200 * 200 * 4);
+  glReadPixels(0, 0, 200, 200, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+  Require(glGetError() == GL_NO_ERROR, "fixture readback succeeded");
+  if (std::strcmp(name, "flat") == 0) {
+    const uint8 *low = &rgba[(45 * 200 + 100) * 4], *high = &rgba[(155 * 200 + 100) * 4];
+    Require(low[2] > 200 && low[0] < 40 && high[0] > 200 && high[2] < 50,
+            "flat fixture keeps channel order and vertical orientation");
+  }
+  const std::string path = std::string(prefix) + "-" + name + ".ppm";
+  FILE *file = std::fopen(path.c_str(), "wb");
+  Require(file != nullptr, "open fixture output");
+  std::fprintf(file, "P6\n200 200\n255\n");
+  for (size_t i = 0; i < rgba.size(); i += 4)
+    Require(std::fwrite(&rgba[i], 1, 3, file) == 3, "write fixture pixel");
+  Require(std::fclose(file) == 0, "close fixture output");
+}
+
+static void TestFrameFixtures(const RendererFuncs &funcs, const char *prefix) {
+  Require(prefix != nullptr, "fixture output prefix");
+  ZeldaInitialize();
+  Hd2d_SetEnabled(false, true);
+  SaveFixtureFrame(funcs, prefix, "flat");
+  Hd2d_SetEnabled(true, true);
+  SetOverworld(2, false);
+  std::fill(std::begin(blocks), std::end(blocks), 1);
+  std::fill_n(&vram[scene.bg_tile_addr], 8, 0x00ff);
+  std::fill_n(&vram[0x4000], 8, 0x00ff);
+  colors[1] = 9 | 21 << 5 | 13 << 10;
+  colors[129] = 31 | 8 << 5 | 3 << 10;
+  const int center = kHd2dMargin + 24;
+  scene.words[center * scene.w + center - 3] = 0x188;
+  scene.words[(center + 1) * scene.w + center - 3] = 0x198;
+  scene.num_parts = 1;
+  Hd2dPart &part = scene.parts[0];
+  part.x = scene.focus_x - 4;
+  part.y = scene.focus_y - 8;
+  part.base_y = part.foot_y = scene.focus_y;
+  part.foot_x = scene.focus_x;
+  part.level_x = -1;
+  part.addr = 0x4000;
+  part.figure = kHd2dOwner_Link * 32;
+  part.stone = -1;
+  part.size = 8;
+  scene.num_lights = 1;
+  scene.lights[0] = {scene.focus_x + 10, scene.focus_y, 28, 64, 0.9f, 0.3f, 0.2f};
+  SaveFixtureFrame(funcs, prefix, "terrain");
+  Require(Hd2d_IsOn(0), "terrain fixture retains HD-2D");
+
+  test_stage.kind = kHd2dStage_Floors;
+  test_stage.shown[0] = true;
+  test_stage.brightness = 1;
+  for (int y = 0; y < 224; ++y)
+    for (int x = 0; x < 256; ++x)
+      test_stage.px[0][y * 256 + x] = ((x / 32 + y / 32) & 1) ? 0xff406eb0 : 0xff8aaf24;
+  SaveFixtureFrame(funcs, prefix, "stage");
+  Require(Hd2d_IsOn(0), "stage fixture retains HD-2D");
+}
+
 static decltype(glCompileShader) native_compile;
+static decltype(glCheckFramebufferStatus) native_fbo_status;
+static decltype(glBufferData) native_buffer_data;
+static decltype(glLinkProgram) native_link;
+static decltype(glTexImage2D) native_tex_image;
+static size_t fail_realloc_size;
+
+extern "C" void *__real_realloc(void *, size_t);
+extern "C" void *__wrap_realloc(void *data, size_t size) {
+  if (fail_realloc_size && size == fail_realloc_size) {
+    fail_realloc_size = 0;
+    return nullptr;
+  }
+  return __real_realloc(data, size);
+}
+
+static GLenum GL_APIENTRY FailFramebuffer(GLenum target) {
+  glCheckFramebufferStatus = native_fbo_status;
+  return GL_FRAMEBUFFER_UNSUPPORTED;
+}
+
+static void GL_APIENTRY FailBuffer(GLenum target, GLsizeiptr size, const void *data, GLenum usage) {
+  glBufferData = native_buffer_data;
+  native_buffer_data(target, -1, data, usage);
+}
+
+static void GL_APIENTRY FailLink(GLuint program) {
+  glLinkProgram = native_link;
+}
+
+static void GL_APIENTRY FailTexture(GLenum target, GLint level, GLint format,
+                                    GLsizei width, GLsizei height, GLint border,
+                                    GLenum source, GLenum type, const void *pixels) {
+  glTexImage2D = native_tex_image;
+  native_tex_image(target, level, format, -1, height, border, source, type, pixels);
+}
 static void GL_APIENTRY FailShaderCompile(GLuint shader) {
   const char *source = "#version 330 core\n#error synthetic renderer initialization failure\n";
   glShaderSource(shader, 1, &source, nullptr);
@@ -192,12 +294,14 @@ extern "C" int SDLCALL __wrap_SDL_GL_GetAttribute(SDL_GLattr attr, int *value) {
 
 static void TestGraphics(const char *mode, const char *shader_path) {
   Require(SDL_Init(SDL_INIT_VIDEO) == 0, SDL_GetError());
+  const bool gles = std::strncmp(mode, "gles-", 5) == 0;
+  if (gles) mode += 5;
   RendererFuncs funcs{};
   const bool lower_version = std::strcmp(mode, "lower-version") == 0;
   const bool unsupported = lower_version || std::strcmp(mode, "unsupported") == 0;
   const bool custom = std::strcmp(mode, "shader") == 0 || std::strcmp(mode, "effect") == 0;
   g_config.shader = custom ? shader_path : nullptr;
-  OpenGLRenderer_Create(&funcs, false);
+  OpenGLRenderer_Create(&funcs, gles);
   if (lower_version) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, 0);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
@@ -218,10 +322,58 @@ static void TestGraphics(const char *mode, const char *shader_path) {
   } else {
     Require(initialized, "desktop context initializes");
     std::printf("GL %s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+    const char *version = reinterpret_cast<const char *>(glGetString(GL_VERSION));
+    Require((std::strncmp(version, "OpenGL ES ", 10) == 0) == gles, "the negotiated GL profile matches the request");
     if (std::strcmp(mode, "viewport") == 0) {
       Hd2d_SetEnabled(false, true);
       DrawColorFrame(funcs, false, true);
+    } else if (std::strcmp(mode, "parity") == 0) {
+      TestFrameFixtures(funcs, shader_path);
+    } else if (std::strcmp(mode, "post-effects") == 0) {
+      SetOverworld(2, false);
+      Hd2d_SetEnabled(true, true);
+      Hd2d_ToggleFilters();
+      g_hd2d_prefs.grey = 1;
+      DrawColorFrame(funcs, false, false);
+      Require(Hd2d_IsOn(0), "lit scene and post effects remain active");
+      Hd2d_SetEnabled(false, true);
+      DrawColorFrame(funcs, false, false);
+      g_hd2d_prefs.grey = 0;
+    } else if (std::strcmp(mode, "staging-failure") == 0) {
+      Hd2d_SetEnabled(false, true);
+      fail_realloc_size = 113 * 73 * 4;
+      uint8 *pixels = nullptr;
+      int pitch = -1;
+      funcs.BeginDraw(113, 73, &pixels, &pitch);
+      Require(!fail_realloc_size && !pixels && pitch == 0, "staging failure skips the frame");
+      DrawColorFrame(funcs, true, false);
+    } else if (std::strcmp(mode, "fbo-failure") == 0 || std::strcmp(mode, "buffer-failure") == 0 ||
+               std::strcmp(mode, "link-failure") == 0 || std::strcmp(mode, "texture-failure") == 0) {
+      SetOverworld(2, false);
+      Hd2d_SetEnabled(false, true);
+      DrawColorFrame(funcs, true, false);
+      Hd2d_SetEnabled(true, true);
+      if (std::strcmp(mode, "fbo-failure") == 0) {
+        native_fbo_status = glCheckFramebufferStatus;
+        glCheckFramebufferStatus = FailFramebuffer;
+      } else if (std::strcmp(mode, "buffer-failure") == 0) {
+        native_buffer_data = glBufferData;
+        glBufferData = FailBuffer;
+      } else if (std::strcmp(mode, "texture-failure") == 0) {
+        native_tex_image = glTexImage2D;
+        glTexImage2D = FailTexture;
+      } else {
+        native_link = glLinkProgram;
+        glLinkProgram = FailLink;
+      }
+      DrawColorFrame(funcs, true, false);
+      Require(!Hd2d_IsOn(0), "failed HD-2D setup releases partial resources and falls back");
+      Require(OpenGLRenderer_RecreateContext(), "failed graphics initialization permits context recreation");
+      Hd2d_SetEnabled(true, true);
+      DrawColorFrame(funcs, false, false);
+      Require(Hd2d_IsOn(0), "HD-2D initializes after the injected failure");
     } else if (std::strcmp(mode, "recreate") == 0) {
+      ZeldaInitialize();
       SetOverworld(2, false);
       const uint64_t before = GameplayDigest();
       Hd2d_SetEnabled(true, true);
@@ -277,7 +429,7 @@ static void TestGraphics(const char *mode, const char *shader_path) {
   }
   SDL_DestroyWindow(window);
   SDL_Quit();
-  std::printf("PASS software GL %s\n", mode);
+  std::printf("PASS software %s %s\n", gles ? "GLES" : "GL", mode);
 }
 
 #ifndef BASELINE_HARNESS

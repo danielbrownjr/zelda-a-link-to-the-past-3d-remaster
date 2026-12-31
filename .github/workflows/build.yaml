@@ -6,6 +6,7 @@ on:
     - master
     - fix/hyrule-00b1-stabilization
     - fix/hyrule-00b2-simulation
+    - feat/hyrule-00b3-graphics-portability
   pull_request:
   workflow_dispatch:
 
@@ -35,7 +36,7 @@ jobs:
       if: ${{ matrix.name == 'Linux' }}
       run: |
         sudo apt update
-        sudo apt install -y libsdl2-dev libegl1 libgl1-mesa-dri
+        sudo apt install -y libsdl2-dev libegl1 libgles2 libgl1-mesa-dri
     - name: Install dependencies for Mac
       if: ${{ matrix.name == 'Mac' }}
       run: |
