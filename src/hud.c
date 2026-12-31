@@ -1361,6 +1361,45 @@ static void Hud_UpdateItemBox() {  // 8dfafd
     Hud_DrawItem(&hud_tile_indices_buffer[HUDXY(5, 1)], Hud_GetIconForItem(hud_cur_item));
 }
 
+// The classic bottle row represents four distinct choices. Use 21..24
+// only in the selector and keep the original HUD and save representation.
+bool Hud_CanEquipQuick(uint8 slot) {
+  static const uint8 max_variant[] = { 0, 4, 2, 1, 255, 2, 1, 1, 1, 1, 1, 1, 1, 3, 1, 1, 0, 1, 1, 1, 3 };
+  if (!slot || slot > kHudItem_Bottle4 || !Hud_DoWeHaveThisItem(slot)) return false;
+  if (slot >= kHudItem_Bottle1)
+    return link_bottle_info[slot - kHudItem_Bottle1] < countof(kHudItemBottles);
+  return (&link_item_bow)[slot - 1] <= max_variant[slot];
+}
+
+uint8 Hud_QuickItem(void) {
+  uint8 slot = hud_cur_item;
+  if (slot > kHudItemCount) return 0;
+  if (slot == kHudItem_BottleOld) {
+    if (!link_item_bottle_index || link_item_bottle_index > 4) return 0;
+    slot = kHudItem_Bottle1 + link_item_bottle_index - 1;
+  }
+  return Hud_CanEquipQuick(slot) ? slot : 0;
+}
+
+void Hud_EquipQuick(uint8 slot, void (*record)(uint8 *, int)) {
+  if (!Hud_CanEquipQuick(slot) || slot == Hud_QuickItem()) return;
+  if (slot >= kHudItem_Bottle1) {
+    link_item_bottle_index = slot - kHudItem_Bottle1 + 1;
+    record(&link_item_bottle_index, 1);
+    slot = kHudItem_BottleOld;
+  }
+  hud_cur_item = slot;
+  Hud_UpdateEquippedItem();
+  Hud_UpdateItemBox();
+  ++flag_update_hud_in_nmi;
+  record(&hud_cur_item, 1);
+  record(&current_item_y, 1);
+  record(&flag_update_hud_in_nmi, 1);
+  uint16 *box = &hud_tile_indices_buffer[HUDXY(5, 1)];
+  record((uint8 *)box, 4);
+  record((uint8 *)(box + 32), 4);
+}
+
 static void Hud_UpdateHearts_Inner(uint16 *dst, const uint16 *src, int n) {  // 8dfdab
   int x = 0;
   while (n > 0) {

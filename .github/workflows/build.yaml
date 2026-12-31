@@ -11,6 +11,7 @@ on:
     - feat/hyrule-02-standalone-gameplay
     - feat/hyrule-03-device-qualification
     - feat/hyrule-04b-v15-integration
+    - feat/hyrule-05-quick-draw
   pull_request:
   workflow_dispatch:
 
@@ -75,7 +76,8 @@ jobs:
       github.ref == 'refs/heads/feat/hyrule-01-android-bootstrap' ||
       github.ref == 'refs/heads/feat/hyrule-02-standalone-gameplay' ||
       github.ref == 'refs/heads/feat/hyrule-03-device-qualification' ||
-      github.ref == 'refs/heads/feat/hyrule-04b-v15-integration'
+      github.ref == 'refs/heads/feat/hyrule-04b-v15-integration' ||
+      github.ref == 'refs/heads/feat/hyrule-05-quick-draw'
     # This hosted image includes the Android SDK and its command-line tools.
     runs-on: ubuntu-24.04
     steps:

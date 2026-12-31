@@ -33,6 +33,7 @@
 #include "hd2d/terrain.h"
 extern "C" {
 #include "src/assets.h"
+#include "src/quick_draw.h"
 #include "src/tile_detect.h"
 }
 
@@ -3126,7 +3127,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
     final_sh_->Set("uIris", Vec3{ iris_at[0], iris_at[1], s.iris < 0 ? -1.0f : s.iris_px ? s.iris_px * 1.35f * std::max(std::round(height / (2 * g_tan_half * g_distance)), 1.0f) : s.iris * std::sqrt(cx * cx + cy * cy) });
   }
   final_sh_->Set("uWhite", s.warp ? s.white : -1.0f), final_sh_->Set("uGlow", glow);
-  final_sh_->Set("uAspect", aspect), final_sh_->Set("uHudOn", s.hud_on || Hd2dSettings_Open() ? 1.0f : 0.0f), final_sh_->Set("uHudTop", Hd2dSettings_Open() ? 1000.0f : -1.0f - (float)(int16_t)(s.hud_y & 0x1ff ^ 0x100) + 256.0f);
+  final_sh_->Set("uAspect", aspect), final_sh_->Set("uHudOn", s.hud_on || QuickDraw_View() || Hd2dSettings_Open() ? 1.0f : 0.0f), final_sh_->Set("uHudTop", Hd2dSettings_Open() ? 1000.0f : -1.0f - (float)(int16_t)(s.hud_y & 0x1ff ^ 0x100) + 256.0f);
   final_sh_->Set("uClockOn", clock_on_ ? 1.0f : 0.0f);
   final_sh_->Set("uSize", (float)width, (float)height);
   final_sh_->Set("uFlatAspect", (float)flat_w / flat_h);

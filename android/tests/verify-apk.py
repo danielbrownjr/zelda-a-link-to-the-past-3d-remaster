@@ -147,6 +147,8 @@ def inspect_elf(name, data):
     if name.endswith("/libpocket_hyrule.so"):
         symbols = tool(LLVM / "llvm-nm", "--dynamic", "--defined-only", "-", data=data)
         required = {"SDL_main", "ZeldaRunFrame", "Hd2d_Draw",
+                    "QuickDraw_Step", "QuickDraw_Button", "Hud_EquipQuick",
+                    "Java_com_danielbrownjr_pockethyrule_EngineActivity_interruptQuickDraw",
                     "Java_com_danielbrownjr_pockethyrule_AppStorage_validateAssets",
                     "Java_com_danielbrownjr_pockethyrule_EngineActivity_requestGameSettings",
                     "Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_enable",
@@ -227,16 +229,16 @@ def payload(archive):
 
 
 def main(apk, reference=None):
-    badging, signer = signature(apk, 5, "0.1.0-alpha.4.1")
+    badging, signer = signature(apk, 6, "0.1.0-alpha.5")
     print("PASS v2 Android Debug signature, certificate SHA-256", signer)
     if reference:
         reference_sha = sha256(reference.read_bytes()).hexdigest()
-        require(reference_sha == "25470cb3adc7e6593ad1e4b9a665a5c5815233bfcca2b4278edfae3cb45b4c9e",
-                "expected the reference alpha.4 APK")
-        require(signature(reference, 4, "0.1.0-alpha.4")[1] == signer ==
+        require(reference_sha == "cc875bd112c18d2e83d171ab2765b338bd7d12bbc960646ed3545cd90d8eb886",
+                "expected the reference alpha.4.1 APK")
+        require(signature(reference, 5, "0.1.0-alpha.4.1")[1] == signer ==
                 "8ac3abd6d440bc72e1e959de48bcf90669ab6f957625cd6fa8c5b39ab57f6201",
-                "alpha.4 signer mismatch")
-        print("PASS signer matches reference alpha.4 APK, APK SHA-256", reference_sha)
+                "alpha.4.1 signer mismatch")
+        print("PASS signer matches reference alpha.4.1 APK, APK SHA-256", reference_sha)
     else:
         print("No reference APK supplied. Local signing continuity unchecked.")
     xml = manifest(apk, badging)

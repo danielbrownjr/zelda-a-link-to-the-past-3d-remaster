@@ -97,6 +97,21 @@ def test_transitions(harness, work, env):
         run([harness, "background-handoff", transition], work, env)
 
 
+def test_quick_draw(harness, work, env, graphics):
+    baseline = None
+    for mode in (("quick-draw", "quick-draw-gl", "gles-quick-draw-gl") if graphics else ("quick-draw",)):
+        profile = work / mode
+        (profile / "saves").mkdir(parents=True)
+        output = run([harness, mode], profile, env | {"MESA_GLES_VERSION_OVERRIDE": "3.0"},
+                     diagnostic="PASS Quick Draw")
+        trace = [line for line in output.splitlines() if line.startswith("TRACE ")]
+        if len(trace) != 8 or (baseline is not None and trace != baseline):
+            raise RuntimeError(f"incomplete or divergent Quick Draw trace for {mode}")
+        baseline = trace
+    if graphics:
+        print("PASS Quick Draw trace matches without draws and with classic and HD frames on GL and GLES")
+
+
 def test_view_policy(harness, work, env, graphics):
     baseline = None
     for mode in (("view-policy", "view-policy-skip") if graphics else ("view-policy",)):
@@ -237,6 +252,7 @@ def main():
             test_reference_snapshots(harness, work, env)
             run([harness, "capture-state"], work, env)
             simulation_env = env | {"SDL_VIDEODRIVER": "offscreen"}
+            test_quick_draw(harness, work, simulation_env, args.suite == "all")
             test_view_policy(harness, work, simulation_env, args.suite == "all")
             test_simulation(harness, work, simulation_env, args.suite == "all")
         if args.suite != "native":

@@ -6,6 +6,18 @@
 // UI requests do not call game code or touch its context. Consume once,
 // after SDL regains focus and its current surface.
 static SDL_atomic_t settings_requested;
+static SDL_atomic_t interrupt_quick_draw;
+
+JNIEXPORT void JNICALL
+Java_com_danielbrownjr_pockethyrule_EngineActivity_interruptQuickDraw(JNIEnv *env, jclass type) {
+  (void)env;
+  (void)type;
+  SDL_AtomicSet(&interrupt_quick_draw, 1);
+}
+
+bool PocketLifecycle_TakeQuickDrawInterrupt(void) {
+  return SDL_AtomicGet(&interrupt_quick_draw) && SDL_AtomicSet(&interrupt_quick_draw, 0);
+}
 
 JNIEXPORT void JNICALL
 Java_com_danielbrownjr_pockethyrule_EngineActivity_requestGameSettings(JNIEnv *env, jclass type) {

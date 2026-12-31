@@ -10,6 +10,7 @@ cat > "$work/explicit.ini" <<'EOF'
 [GamepadMap]
 Controls = DpadRight, DpadLeft, DpadDown, DpadUp, Start, Back, X, Y, A, B, Rb, Lb
 Settings = L3+R3
+Reset = R2+L2
 EOF
 printf '[GamepadMap]\nControls = X\n' > "$work/partial.ini"
 

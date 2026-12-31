@@ -32,6 +32,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
     private OnBackInvokedCallback backCallback;
     private final ThumbButtons thumbs = new ThumbButtons();
     private static native void requestGameSettings();
+    private static native void interruptQuickDraw();
 
     @Override
     protected void onCreate(Bundle savedState) {
@@ -180,6 +181,8 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
             finish();
             return;
         }
+        // A release may reach SDL before the dialog takes window focus.
+        interruptQuickDraw();
         // A separate dialog window takes focus, so SDL suspends gameplay and audio.
         thumbs.clear();
         returnDialog = new GameMenu(this, gameplay, EngineActivity::requestGameSettings, () -> {

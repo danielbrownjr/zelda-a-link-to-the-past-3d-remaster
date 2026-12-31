@@ -10,6 +10,9 @@
 JNIEXPORT void JNICALL
 Java_com_danielbrownjr_pockethyrule_EngineActivity_requestGameSettings(JNIEnv *, jclass);
 
+JNIEXPORT void JNICALL
+Java_com_danielbrownjr_pockethyrule_EngineActivity_interruptQuickDraw(JNIEnv *, jclass);
+
 static Uint32 flags = SDL_WINDOW_INPUT_FOCUS;
 static int width = 480, recoveries, errors, boundaries, activations;
 static bool current = true, lost, adopting, fail;
@@ -47,6 +50,10 @@ static void dispatch(PocketLifecycle *s, Uint32 type, Uint8 detail, PocketFrameS
 
 int main(void) {
   PocketLifecycle state = PocketLifecycle_Start(NULL);
+  assert(!PocketLifecycle_TakeQuickDrawInterrupt());
+  Java_com_danielbrownjr_pockethyrule_EngineActivity_interruptQuickDraw(NULL, NULL);
+  assert(PocketLifecycle_TakeQuickDrawInterrupt());
+  assert(!PocketLifecycle_TakeQuickDrawInterrupt());
   assert(PocketLifecycle_Frame(&state, NULL) == kPocketFrameReady);
   assert(!PocketLifecycle_TakeSettings());
   dispatch(&state, SDL_WINDOWEVENT, SDL_WINDOWEVENT_FOCUS_LOST, kPocketFrameSuspended);

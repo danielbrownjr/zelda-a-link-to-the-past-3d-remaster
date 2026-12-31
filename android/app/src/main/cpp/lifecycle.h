@@ -18,6 +18,7 @@ typedef enum PocketFrameState {
 } PocketFrameState;
 
 bool PocketLifecycle_TakeSettings(void);
+bool PocketLifecycle_TakeQuickDrawInterrupt(void);
 PocketLifecycle PocketLifecycle_Start(SDL_Window *window);
 void PocketLifecycle_Event(PocketLifecycle *state, const SDL_Event *event);
 PocketFrameState PocketLifecycle_Frame(PocketLifecycle *state, SDL_Window *window);

@@ -49,6 +49,12 @@ int main(int argc, char **argv) {
   }
 
   ParseConfigFile(argv[2]);
+  if (GamepadButtonAvailable(kGamepadBtn_R2) != (map != remapped) ||
+      GamepadButtonAvailable(kGamepadBtn_L2) != (map != remapped) ||
+      GamepadButtonAvailable(kGamepadBtn_R1) != (map == partial)) return 1;
+  if (map == remapped &&
+      FindCmdForGamepadButton(kGamepadBtn_L2, (1u << kGamepadBtn_R2) | (1u << kGamepadBtn_L2)) != kKeys_Reset)
+    return 1;
   int expected[kGamepadBtn_Count] = {0};
   for (int i = 0; i < count; i++)
     expected[map[i]] = kKeys_Controls + i;

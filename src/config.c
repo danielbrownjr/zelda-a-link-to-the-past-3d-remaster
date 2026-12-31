@@ -270,6 +270,17 @@ bool SetControlButton(int control, int button) {
   return true;
 }
 
+// Reserve both ends of a chord, even if neither has a standalone command.
+bool GamepadButtonAvailable(int button) {
+  if (button < 0 || button >= kGamepadBtn_Count || FindCmdForGamepadButton(button, 1u << button))
+    return false;
+  for (int e = joymap_first[button]; e; e = joymap_ents[e - 1].next)
+    if (joymap_ents[e - 1].modifiers) return false;
+  for (int i = 0; i < joymap_size; ++i)
+    if (joymap_ents[i].modifiers & (1u << button)) return false;
+  return true;
+}
+
 // The settings go before zelda3.ini, but a combination of buttons written there keeps working.
 int FindCmdForGamepadButton(int button, uint32 modifiers) {
   const int cmd = FindGamepadCmdInFile(button, modifiers), control = cmd ? PadControl(cmd) : -1;

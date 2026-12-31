@@ -111,6 +111,7 @@ extern Config g_config;
 
 void ParseConfigFile(const char *filename);
 int FindCmdForSdlKey(SDL_Keycode code, SDL_Keymod mod);
+bool GamepadButtonAvailable(int button);
 int FindCmdForGamepadButton(int button, uint32 modifiers);
 // The keys of the twelve buttons, chosen in the settings (0 = up, ... 11 = R).
 SDL_Keycode GetControlKey(int control);

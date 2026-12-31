@@ -8,6 +8,7 @@
 #include "hd2d/scene.h"
 #include "hd2d/settings.h"
 #include "hd2d/texts.h"
+#include "src/quick_draw.h"
 
 namespace hd2d {
 int TextWidth(const char *text);
@@ -225,9 +226,72 @@ extern "C" void Hd2d_DrawFps(unsigned *pixels, int width, int x, int y, int red_
   Box(pixels, width, x, y, text, colour(0xd8, 0xa8, 0x30), g_fps >= 57 ? colour(0x80, 0xf0, 0x80) : g_fps >= 45 ? colour(0xf8, 0xe0, 0x60) : colour(0xf8, 0x70, 0x60));
 }
 
+// Share the notice plane between the flat framebuffer and the HD HUD.
+// Keep the top 72 rows free for the counters moved by the HD shader.
+static void DrawWheel(unsigned *pixels, int width, int height, int shift, const QuickWheel &wheel) {
+  if (width < 240 || height < 208) return;
+  const int cx = width / 2, cy = height / 2 + 34;
+  auto ink = [shift](unsigned r, unsigned g, unsigned b) {
+    return 0xff000000u | (r << shift) | (g << 8) | (b << (16 - shift));
+  };
+  const unsigned forest = ink(9, 36, 31), green = ink(21, 70, 65), cream = ink(246, 238, 213);
+  const unsigned gold = ink(231, 194, 115), mint = ink(88, 222, 202), shadow = ink(5, 20, 19);
+  auto panel = [&](int x, int y, int w, int h, unsigned edge, unsigned fill) {
+    for (int v = -h; v <= h; ++v) {
+      int dx = w - std::max(0, std::abs(v) - h + 4);
+      unsigned *row = pixels + (y + v) * width + x;
+      std::fill(row - dx, row + dx + 1, std::abs(v) == h ? edge : fill);
+      row[-dx] = row[dx] = edge;
+    }
+  };
+  auto label = [&](int x, int y, const char *s, unsigned color) {
+    hd2d::Text(pixels, width, x - hd2d::TextWidth(s) / 2, y - 3, s, color);
+  };
+  // A narrow elliptical track leaves the playfield visible between labels.
+  for (int y = -58; y <= 58; ++y) for (int x = -84; x <= 84; ++x) {
+    const int r = 4 * x * x + 9 * y * y;
+    if (r >= 158 * 158 && r <= 166 * 166)
+      pixels[(cy + y) * width + cx + x] = r >= 161 * 161 && r < 164 * 164 ? gold : shadow;
+  }
+  const int xs[8] = { 0, 57, 81, 57, 0, -57, -81, -57 };
+  const int ys[8] = { -54, -38, 0, 38, 54, 38, 0, -38 };
+  const char *selected = nullptr;
+  int bottle = 0;
+  for (int i = 0; i < kQuickPageSize; ++i) {
+    int slot = wheel.items[wheel.page * kQuickPageSize + i];
+    const char *name = QuickDraw_Name(slot);
+    int x = cx + xs[i], y = cy + ys[i];
+    if (!*name) {
+      panel(x, y, 5, 4, forest, green);
+      continue;
+    }
+    bool focus = i == wheel.hot;
+    if (focus) {
+      selected = name;
+      if (slot >= 21) bottle = slot - 20;
+    }
+    int w = std::max(16, hd2d::TextWidth(name) / 2 + 6);
+    panel(x, y + 2, w, 9, shadow, shadow);
+    panel(x, y, w, 9, focus ? cream : mint, focus ? gold : forest);
+    label(x, y, name, focus ? forest : cream);
+  }
+  panel(cx, cy, 38, 22, gold, forest);
+  char title[16] = "QUICK DRAW", page[32] = {};
+  if (bottle) snprintf(title, sizeof(title), "BOTTLE %d", bottle);
+  int pages = (wheel.count + 7) / 8;
+  if (pages > 1) snprintf(page, sizeof(page), "D-PAD %d/%d", wheel.page + 1, pages);
+  label(cx, cy - 12, title, gold);
+  label(cx, cy, selected ? selected : wheel.count ? "AIM STICK" : "NO ITEMS", cream);
+  label(cx, cy + 12, pages > 1 ? page : selected ? "RELEASE" : "CANCEL", mint);
+}
+
 extern "C" void Hd2d_DrawNotice(unsigned *pixels, int width, int height, int red_shift) {
   using namespace hd2d;
   if (Hd2dSettings_Open()) { Hd2dSettings_Draw(pixels, width, height, red_shift); return; }
+  if (const QuickWheel *wheel = QuickDraw_View()) {
+    DrawWheel(pixels, width, height, red_shift, *wheel);
+    return;
+  }
   if (std::chrono::steady_clock::now() >= g_until || height < 40 || width < 160) return;
   const unsigned gold = 0xff000000u | 0xd8u << red_shift | 0xa8u << 8 | 0x30u << (16 - red_shift);
   const char *text = g_text[0] ? g_text : g_hint ? Hd2d_T("ESC: EINSTELLUNGEN", "ESC: SETTINGS") : g_effects ? g_on ? Hd2d_T("EFFEKTE: AN", "EFFECTS: ON") : Hd2d_T("EFFEKTE: AUS", "EFFECTS: OFF") :

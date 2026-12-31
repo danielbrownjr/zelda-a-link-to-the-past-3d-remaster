@@ -16,6 +16,7 @@
 #include "hd2d/texts.h"
 extern "C" {
 #include "src/config.h"
+#include "src/quick_draw.h"
 #include "src/util.h"
 #include "src/features.h"
 #include "src/zelda_rtl.h"
@@ -58,7 +59,7 @@ enum Item {
   kSeason, kYear, kClock,
   kSkyOn, kSkyOften, kSkyRain, kSkyDark, kSkyWind, kSkyLightning, kSkyThunder, kSkySound, kSkyPuddles, kSkyNow,
   kLawn, kSand, kTracks, kFigure, kSeeLink,
-  kToRules, kRule, kItemCount = kRule + 13  // the switches of [Features] in zelda3.ini, from kRule on
+  kToRules, kRule, kQuickDraw = kRule + 13, kItemCount  // the switches of [Features] in zelda3.ini, from kRule on
 };
 // [ \ ] stand for the three letters with dots. The second pair says in one line of at most 37 letters what it does.
 struct Entry { const char *name[2], *help[2]; };
@@ -130,6 +131,7 @@ const Entry kEntries[kItemCount] = {
   { { "VOGELFLUG ABBRECHEN", "CANCEL BIRD TRAVEL" }, { "MIT DER TASTE X", "WITH THE BUTTON X" } },
   { { "FEHLER BEHEBEN", "BUG FIXES" }, { "KLEINE FEHLER DES ORIGINALS", "SMALL GLITCHES OF THE ORIGINAL" } },
   { { "FEHLER MIT SPIELFOLGEN", "GAMEPLAY BUG FIXES" }, { "DAS SPIEL VERH[LT SICH DANN ANDERS", "THESE CHANGE HOW THE GAME PLAYS" } },
+  { { "SCHNELLWAHL", "QUICK DRAW" }, { "TIPP WECHSELT, HALTEN ZEIGT RAD", "TAP TO SWAP, HOLD FOR ITEM WHEEL" } },
 };
 // The bits of those switches, in the order of the menu. The bit of the beep turns it off.
 const uint32 kRuleBit[13] = { kFeatures0_TurnWhileDashing, kFeatures0_CollectItemsWithSword, kFeatures0_BreakPotsWithSword, kFeatures0_MirrorToDarkworld, kFeatures0_SwitchLRLimit,
@@ -158,7 +160,7 @@ const PageOf kPage[kPages] = {
   { { "R\\HRE (CRT)", "TUBE (CRT)" }, kFiltersPage, true, 4, { kTube, kTubeShape, kTubeFine, kBack } },
   { { "TV-SIGNAL", "TV SIGNAL" }, kFiltersPage, true, 7, { kTv, kTune, kTune + 1, kTune + 2, kTune + 3, kTune + 4, kBack } },
   { { "TON", "SOUND" }, kMain, false, 4, { kVolume, kPlaces, kMusic, kBack } },
-  { { "STEUERUNG", "CONTROLS" }, kMain, false, 5, { kToKeys, kToPad, kItems, kRumble, kBack } },
+  { { "STEUERUNG", "CONTROLS" }, kMain, false, 6, { kToKeys, kToPad, kItems, kQuickDraw, kRumble, kBack } },
   { { "SPRACHE", "LANGUAGE" }, kMain, false, 3, { kGame, kLanguage, kBack } },
   { { "TASTEN", "KEYS" }, kControlPage, false, 13, {} },
   { { "CONTROLLER", "CONTROLLER" }, kControlPage, false, kPadControls + 1, {} },
@@ -335,6 +337,7 @@ void Change(int item, int by) {  // by 0: the main button
   case kPlaces: flip(p.place_sound); break;
   case kMusic: if (MusicFiles()) flip(p.own_music), SwitchMusic(); break;
   case kRumble: flip(p.rumble); break;
+  case kQuickDraw: p.quick_draw = (p.quick_draw + (by < 0 ? 4 : 1)) % 5; break;
   case kItems: flip(p.item_switch), ApplyRules(); break;
   case kGame: Hd2dLanguage_Step(by); return;
   case kLanguage: step(p.menu_language, kMenu_Count); break;
@@ -446,6 +449,12 @@ void ValueOf(int item, char *to, size_t size) {
   case kPlaces: text = p.place_sound ? on : off; break;
   case kMusic: text = !MusicFiles() ? T("KEINE DATEIEN", "NO FILES") : p.own_music ? on : off; break;
   case kRumble: text = p.rumble ? on : off; break;
+  case kQuickDraw: {
+    static const char *const names[] = { "RT", "LT", "RB", "LB" };
+    if (p.quick_draw == 4) { text = off; break; }
+    snprintf(to, size, "%s%s", names[p.quick_draw], QuickDraw_Binding() < 0 ? T(" BELEGT", " BUSY") : "");
+    return;
+  }
   case kItems: text = p.item_switch ? on : off; break;
   case kGame: text = Hd2dLanguage_Name(Hd2dLanguage_Now()); break;
   case kLanguage: text = Hd2dMenu_Name(p.menu_language); break;
@@ -464,6 +473,7 @@ void ButtonText(int control, char *to, size_t size) {  // in the order of kGamep
 extern "C" void Hd2dSettings_Load(void) {
   Hd2dPrefs &p = g_hd2d_prefs;
   g_ini_features = g_config.features0;
+  p.quick_draw = 0;
   p.item_switch = (g_config.features0 & kFeatures0_SwitchLR) != 0;
   p.fullscreen = g_config.fullscreen != 0;
   SDL_Locale *l = SDL_GetPreferredLocales();
@@ -483,6 +493,7 @@ extern "C" void Hd2dSettings_Load(void) {
       for (int i = 0; i < 7; i++) if (!strcmp(name, names[i])) *at[i] = v != 0;
       if (!strcmp(name, "german")) p.menu_language = v ? kMenu_De : kMenu_En;  // from when there were two
       if (!strcmp(name, "menu_language")) p.menu_language = std::min(std::max(v, 0), kMenu_Count - 1);
+      if (!strcmp(name, "quick_draw")) p.quick_draw = v >= 0 && v <= 4 ? v : 4;
       if (!strcmp(name, "fullscreen")) p.fullscreen = std::min(std::max(v, 0), kScreens - 1);
       if (!strcmp(name, "rules_set")) p.rules_set = v;
       if (!strcmp(name, "rules_on")) p.rules_on = v;
@@ -556,6 +567,7 @@ extern "C" int Hd2dSettings_Tracks(void) {
 static bool WriteSettings(FILE *f, void *) {
   const Hd2dPrefs &p = g_hd2d_prefs;
   fprintf(f, "view %d\nfilters %d\neffects %d\nfps %d\n", Hd2d_IsOn(0), Hd2d_IsOn(1), Hd2d_IsOn(2), Hd2d_IsOn(3));
+  fprintf(f, "quick_draw %d\n", p.quick_draw);
   fprintf(f, "camera %d\nsoft %d\nrumble %d\nplaces %d\nmusic %d\nitems %d\nfullscreen %d\nmenu_language %d\nvolume %d\nsharp %d\n", p.camera, p.soft, p.rumble, p.place_sound, p.own_music, p.item_switch, p.fullscreen, p.menu_language, p.volume, p.sharp);
   fprintf(f, "window %d\n", p.window_h);
   if (p.rules_set) fprintf(f, "rules_set %d\nrules_on %d\n", p.rules_set, p.rules_on);
@@ -587,7 +599,10 @@ extern "C" void Hd2dSettings_CancelPending(void) {
   g_taken = 0;
 }
 
+extern "C" bool Hd2dSettings_Busy(void) { return g_open || g_ask; }
+
 extern "C" void Hd2dSettings_Ask(void) {
+  QuickDraw_Cancel();
   if (g_open) g_open = false; else g_ask = true;
 }
 

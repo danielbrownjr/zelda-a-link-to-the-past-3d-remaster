@@ -45,6 +45,7 @@ typedef struct Hd2dPrefs {
   int rules_set, rules_on;  // switches of [Features] chosen in the menu, and their state; the others are as zelda3.ini has them
   int wall_steep;   // in rooms: the walls close in upwards, in steps of 5 % of the size at their top; less than 0: they open
   int room_lens;    // in rooms: the camera is further away with a longer lens, 0 as outside, each step half as far again
+  int quick_draw;  // RT, LT, RB, LB or off. Existing mappings take priority.
 } Hd2dPrefs;
 enum { kHd2dAngle_Usual = 41, kHd2dAngle_Least = 40, kHd2dAngle_Most = 55 };
 enum { kHd2dWall_Least = 45, kHd2dWall_Most = 60 };  // the wall height, as the degrees their drawn 45 are raised to
@@ -59,6 +60,7 @@ int Hd2dSettings_Tracks(void);   // how many tracks of own music there are
 void Hd2dSettings_MusicAgain(void);  // before the sound starts: other music may be there now
 void Hd2dSettings_CancelPending(void);  // focus loss cancels pending overwrite and rebinding
 void Hd2dSettings_Ask(void);     // opens as soon as the picture is not black, or closes
+bool Hd2dSettings_Busy(void);    // open or requested, without advancing the menu
 bool Hd2dSettings_Open(void);    // the game stands still
 // `key`: the SDL key, 0 for a controller. `cmd`: what it does in the game.
 void Hd2dSettings_Key(int key, int cmd);

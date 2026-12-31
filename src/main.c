@@ -22,6 +22,7 @@
 #include "zelda_cpu_infra.h"
 
 #include "config.h"
+#include "quick_draw.h"
 #include "input_state.h"
 #include "assets.h"
 #include "load_gfx.h"
@@ -54,9 +55,10 @@ static void RenderNumber(uint8 *dst, size_t pitch, int n, bool big);
 static void HandleInput(int keyCode, int modCode, bool pressed);
 static void HandleCommand(uint32 j, bool pressed);
 static int RemapSdlButton(int button);
-static void HandleGamepadInput(int button, bool pressed);
-static void HandleGamepadAxisInput(int gamepad_id, int axis, int value);
+static void HandleGamepadInput(int device, int button, bool pressed, Uint32 ticks);
+static void HandleGamepadAxisInput(int gamepad_id, int axis, int value, Uint32 ticks);
 static void OpenOneGamepad(int i);
+void ZeldaHandleControllerEvent(const SDL_Event *event);
 static void HandleVolumeAdjustment(int volume_adjustment);
 static void SwitchDirectory();
 
@@ -92,6 +94,7 @@ static uint16 g_gamepad_last_cmd[kGamepadBtn_Count];
 // Preserve one logical tap when a user explicitly binds one to a game button.
 static int g_thumb_taps;
 static void ClearHeldInput(void) {
+  QuickDraw_Cancel();
   Hd2dSettings_CancelPending();
   g_thumb_taps = 0;
   g_input1_state = g_gamepad_modifiers = 0;
@@ -279,6 +282,8 @@ static void DrawPpuFrameWithPerf() {
   }
   if (g_display_perf && g_config.output_method != kOutputMethod_OpenGL && g_config.output_method != kOutputMethod_OpenGL_ES)  // there Hd2d_DrawNotice shows it
     RenderNumber(pixel_buffer + pitch * render_scale, pitch, g_curr_fps, render_scale == 4);
+  if (QuickDraw_View() && g_config.output_method != kOutputMethod_OpenGL && g_config.output_method != kOutputMethod_OpenGL_ES)
+    Hd2d_DrawNotice((unsigned *)pixel_buffer, pitch / 4, g_snes_height * render_scale, 16);
   g_renderer_funcs.EndDraw();
 }
 
@@ -682,6 +687,13 @@ int main(int argc, char** argv) {
         Qual_Event("input_released");
       }
       if (!lifecycle.foreground || !lifecycle.focused) {
+        // Drain only captured ups here. Never dispatch gameplay when suspended.
+        if (event.type == SDL_CONTROLLERBUTTONUP)
+          QuickDraw_Button(event.cbutton.which, RemapSdlButton(event.cbutton.button), false, 0, false);
+        if (event.type == SDL_CONTROLLERAXISMOTION && event.caxis.value < 12000 &&
+            (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT))
+          QuickDraw_Button(event.caxis.which, event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ?
+                           kGamepadBtn_L2 : kGamepadBtn_R2, false, 0, false);
         if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP ||
             event.type == SDL_CONTROLLERBUTTONDOWN || event.type == SDL_CONTROLLERBUTTONUP ||
             event.type == SDL_CONTROLLERAXISMOTION)
@@ -689,22 +701,28 @@ int main(int argc, char** argv) {
       }
 #endif
       switch(event.type) {
+      case SDL_WINDOWEVENT:
+        if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
+            event.window.event == SDL_WINDOWEVENT_MINIMIZED || event.window.event == SDL_WINDOWEVENT_HIDDEN)
+          QuickDraw_Cancel();
+        break;
+      case SDL_RENDER_DEVICE_RESET:
+      case SDL_CONTROLLERDEVICEREMAPPED:
+        QuickDraw_Cancel();
+        break;
       case SDL_CONTROLLERDEVICEREMOVED:
+        QuickDraw_Disconnect(event.cdevice.which);
         if (g_gamepad && SDL_GameControllerFromInstanceID(event.cdevice.which) == g_gamepad) SDL_GameControllerClose(g_gamepad), g_gamepad = NULL;
         break;
       case SDL_CONTROLLERDEVICEADDED:
+        QuickDraw_Cancel();
         OpenOneGamepad(event.cdevice.which);
         break;
       case SDL_CONTROLLERAXISMOTION:
-        HandleGamepadAxisInput(event.caxis.which, event.caxis.axis, event.caxis.value);
-        break;
       case SDL_CONTROLLERBUTTONDOWN:
-      case SDL_CONTROLLERBUTTONUP: {
-        int b = RemapSdlButton(event.cbutton.button);
-        if (b >= 0)
-          HandleGamepadInput(b, event.type == SDL_CONTROLLERBUTTONDOWN);
+      case SDL_CONTROLLERBUTTONUP:
+        ZeldaHandleControllerEvent(&event);
         break;
-      }
       case SDL_MOUSEWHEEL:
         if (SDL_GetModState() & KMOD_CTRL && event.wheel.y != 0)
           ChangeWindowScale(event.wheel.y > 0 ? 1 : -1);
@@ -749,6 +767,10 @@ int main(int argc, char** argv) {
     }
     const bool suspended = frame != kPocketFrameReady;
     if (suspended) ClearHeldInput();
+    if (lifecycle.redraw) {
+      QuickDraw_Cancel();
+      lifecycle.redraw = false;
+    }
 #else
     Hd2dLanguage_Frame();
     const bool suspended = false;
@@ -771,6 +793,7 @@ int main(int argc, char** argv) {
     }
 
     if (pause) {
+      QuickDraw_Cancel();
 #ifdef __ANDROID__
       Qual_Boundary(suspended ? kQualSuspended : kQualPause);
       lastTick = SDL_GetTicks();
@@ -804,6 +827,7 @@ int main(int argc, char** argv) {
       continue;
     }
 
+    QuickDraw_Tick(SDL_GetTicks());
     // Clear gamepad inputs when joypad directional inputs to avoid wonkiness
     int inputs = g_input1_state;
     if (g_input1_state & 0xf0)
@@ -817,6 +841,7 @@ int main(int argc, char** argv) {
 #endif
     SDL_LockMutex(g_audio_mutex);
 #ifdef __ANDROID__
+    if (PocketLifecycle_TakeQuickDrawInterrupt()) QuickDraw_Cancel();
     if (measure) Qual_BeginStep(Qual_Classify(main_module_index, submodule_index));
 #endif
     bool is_replay = ZeldaRunFrame(inputs);
@@ -968,6 +993,7 @@ static void RenderNumber(uint8 *dst, size_t pitch, int n, bool big) {
 static void HandleCommand_Locked(uint32 j, bool pressed);
 
 static void HandleCommand(uint32 j, bool pressed) {
+  if (pressed && j >= kKeys_Controls + 4) QuickDraw_Cancel();
   if (j <= kKeys_Controls_Last) {
     static const uint8 kKbdRemap[] = { 0, 4, 5, 6, 7, 2, 3, 8, 0, 9, 1, 10, 11 };
     if (pressed)
@@ -1127,7 +1153,23 @@ static int RemapSdlButton(int button) {
   }
 }
 
-static void HandleGamepadInput(int button, bool pressed) {
+// SDL events carry a monotonic timestamp even when several arrive in one step.
+void ZeldaHandleControllerEvent(const SDL_Event *event) {
+  if (event->type == SDL_CONTROLLERAXISMOTION) {
+    HandleGamepadAxisInput(event->caxis.which, event->caxis.axis, event->caxis.value, event->caxis.timestamp);
+  } else if (event->type == SDL_CONTROLLERBUTTONDOWN || event->type == SDL_CONTROLLERBUTTONUP) {
+    int b = RemapSdlButton(event->cbutton.button);
+    if (b >= 0)
+      HandleGamepadInput(event->cbutton.which, b, event->type == SDL_CONTROLLERBUTTONDOWN, event->cbutton.timestamp);
+  }
+}
+
+static void HandleGamepadInput(int device, int button, bool pressed, Uint32 ticks) {
+  // A held ordinary command keeps its release even if remapped in settings.
+  if (pressed && (g_gamepad_modifiers & (1 << button))) return;
+  QuickDraw_Tick(ticks);
+  if (QuickDraw_Button(device, button, pressed, ticks, !g_paused && !Hd2dSettings_Busy() &&
+                       !(g_input1_state & ~0xf0))) return;
   if (!!(g_gamepad_modifiers & (1 << button)) == pressed)
     return;
   g_gamepad_modifiers ^= 1 << button;
@@ -1173,12 +1215,14 @@ static void HandleVolumeAdjustment(int volume_adjustment) {
 #endif
 }
 
-static void HandleGamepadAxisInput(int gamepad_id, int axis, int value) {
+static void HandleGamepadAxisInput(int gamepad_id, int axis, int value, Uint32 ticks) {
   if (axis == SDL_CONTROLLER_AXIS_LEFTX || axis == SDL_CONTROLLER_AXIS_LEFTY) {
     GamepadStick_Move(&g_stick, gamepad_id, axis == SDL_CONTROLLER_AXIS_LEFTX, value);
+  } else if (axis == SDL_CONTROLLER_AXIS_RIGHTX || axis == SDL_CONTROLLER_AXIS_RIGHTY) {
+    QuickDraw_Axis(gamepad_id, axis == SDL_CONTROLLER_AXIS_RIGHTX, value);
   } else if ((axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) {
     if (value < 12000 || value >= 16000)  // hysteresis
-      HandleGamepadInput(axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? kGamepadBtn_L2 : kGamepadBtn_R2, value >= 12000);
+      HandleGamepadInput(gamepad_id, axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? kGamepadBtn_L2 : kGamepadBtn_R2, value >= 12000, ticks);
   }
 }
 

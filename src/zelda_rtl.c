@@ -6,6 +6,7 @@
 #include "hd2d/hd2d.h"
 #include "zelda_rtl.h"
 #include "variables.h"
+#include "quick_draw.h"
 #include "misc.h"
 #include "nmi.h"
 #include "overworld.h"
@@ -396,6 +397,7 @@ static void ZeldaRunGameLoop() {
 }
 
 void ZeldaInitialize() {
+  QuickDraw_Reset();
   g_zenv.dma = dma_init(NULL);
   g_zenv.ppu = ppu_init();
   g_zenv.ram = g_ram;
@@ -510,6 +512,7 @@ static void InternalSaveLoad(SaveLoadFunc *func, void *ctx) {
 }
 
 void ZeldaReset(bool preserve_sram) {
+  QuickDraw_Reset();
   frame_ctr_dbg = 0;
   g_display_irq = 0;
   Seamless_Forget();
@@ -924,6 +927,11 @@ int InputStateReadFromFile() {
 }
 #endif
 
+static void RecordEquipment(uint8 *bytes, int size) {
+  EmuSyncMemoryRegion(bytes, size);
+  StateRecorder_RecordPatchByte(&state_recorder, (uint32)(bytes - g_ram), bytes, size);
+}
+
 bool ZeldaRunFrame(int inputs) {
 
   // Avoid up/down and left/right from being pressed at the same time
@@ -937,6 +945,7 @@ bool ZeldaRunFrame(int inputs) {
 
   // Either copy state or apply state
   if (is_replay) {
+    QuickDraw_Reset();
     inputs = StateRecorder_ReadNextReplayState(&state_recorder);
   } else {
     //    input_state = InputStateReadFromFile();
@@ -977,6 +986,7 @@ bool ZeldaRunFrame(int inputs) {
         StateRecorder_RecordPatchByte(&state_recorder, kRam_Features0, (uint8 *)&enhanced_features0, 4);
       }
     }
+    QuickDraw_Step(inputs, RecordEquipment);
     // Input and automatic feature/APU patches take effect on this same step.
     state_recorder.frames_since_last++;
     state_recorder.total_frames++;
@@ -1059,6 +1069,7 @@ static const char *const kReferenceSaves[] = {
 };
 
 bool SaveLoadSlot(int cmd, int which) {
+  QuickDraw_Cancel();
   if (Seamless_IsPreview() || which < 0 || cmd < kSaveLoad_Save || cmd > kSaveLoad_Replay) return false;
   char name[128];
   if (which & 256) {
@@ -1082,6 +1093,7 @@ bool SaveLoadSlot(int cmd, int which) {
     return false;
   }
   bool ok = StateRecorder_Load(&state_recorder, (MemBlk){file, length}, cmd == kSaveLoad_Replay);
+  if (ok) QuickDraw_Reset();
   if (ok) {
     Hd2dStates_CancelCapture();
     printf("*** %s slot %d\n", cmd == kSaveLoad_Load ? "Loaded" : "Replaying", which);

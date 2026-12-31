@@ -14,6 +14,10 @@
 extern "C" {
 #include "src/assets.h"
 #include "src/config.h"
+#include "src/quick_draw.h"
+#include "src/hud.h"
+#include "src/player.h"
+void ZeldaHandleControllerEvent(const SDL_Event *event);
 #include "src/features.h"
 #include "src/nmi.h"
 #include "src/opengl.h"
@@ -655,6 +659,7 @@ extern "C" int SDLCALL __wrap_SDL_GL_GetAttribute(SDL_GLattr attr, int *value) {
 #include "states-cases.inc"
 
 static void TestViewPolicy(const RendererFuncs *draw);
+static void TestQuickDraw(const RendererFuncs *draw);
 static void CheckFallbackPolicy();
 
 static void TestGraphics(const char *mode, const char *shader_path) {
@@ -699,6 +704,8 @@ static void TestGraphics(const char *mode, const char *shader_path) {
     } else if (std::strcmp(mode, "v15-graphics") == 0) {
       TestV15Graphics(funcs, gles);
       CheckFallbackPolicy();
+    } else if (std::strcmp(mode, "quick-draw-gl") == 0) {
+      TestQuickDraw(&funcs);
     } else if (std::strcmp(mode, "view-policy-skip") == 0) {
       TestViewPolicy(&funcs);
     } else if (std::strcmp(mode, "post-effects") == 0) {
@@ -968,7 +975,9 @@ static void TestPreferences() {
   hd2d::ClockSet(2);
   const auto clock = ReadBytes("saves/hd2d_time.txt");
   Require(std::string(clock.begin(), clock.end()).find("11.750 2 ") == 0, "real-time mode and year persisted");
+  Require(p.quick_draw == 0 && QuickDraw_Binding() == kGamepadBtn_R2, "old preferences default to free RT");
   auto &live = g_hd2d_prefs;
+  live.quick_draw = 1;
   live.wall_less = 15;
   live.wall_steep = -3;
   live.room_lens = 4;
@@ -977,9 +986,11 @@ static void TestPreferences() {
   live.weather_often = 4;
   Require(SetControlButton(12, kGamepadBtn_R3), "assign a free button to quick save");
   Hd2dSettings_Save();
+  live.quick_draw = 4;
   live.wall_less = live.wall_steep = live.room_lens = live.season = live.year = live.weather_often = 0;
   ResetControlButtons();
   Hd2dSettings_Load();
+  Require(QuickDraw_Binding() == kGamepadBtn_L2, "persist Quick Draw separately");
   Require(p.angle == 0 && p.wall_less == 15 && p.wall_steep == -3 && p.room_lens == 4 &&
           p.year == 3 && p.season == hd2d::kSeason_Winter && p.weather_often == 4 &&
           GetControlButton(12) == kGamepadBtn_R3 && p.volume == 57, "round trip camera, sky and shortcuts");
@@ -1237,8 +1248,10 @@ extern "C" void __wrap_Sprite_OverworldReloadAll_justLoad_Seamless(int area) {
   Hd2dFar_EnterArea(area);
 }
 
+static bool exercise_items;
 extern "C" void __wrap_Module_MainRouting() {
   if (!simulation_fixture) return __real_Module_MainRouting();
+  if (exercise_items) Link_HandleYItem();
   if (record_forest_route) {
     if (submodule_index == 0) OverworldHandleTransitions();
     else if (submodule_index == 13) Overworld_StartMosaicTransition();
@@ -2504,6 +2517,8 @@ static void TestPackedWords() {
   std::puts("PASS packed emulated words and tile detection reset");
 }
 
+#include "quick-draw.inc"
+
 int main(int argc, char **argv) {
   Require(argc >= 2, "choose a test");
   if (std::strcmp(argv[1], "terrain") == 0)
@@ -2518,6 +2533,8 @@ int main(int argc, char **argv) {
     TestForest();
   else if (std::strcmp(argv[1], "season-replay") == 0)
     TestSeasonReplay();
+  else if (std::strcmp(argv[1], "quick-draw") == 0)
+    TestQuickDraw(nullptr);
   else if (std::strcmp(argv[1], "view-policy") == 0)
     TestViewPolicy(nullptr);
   else if (std::strcmp(argv[1], "boundaries") == 0)
