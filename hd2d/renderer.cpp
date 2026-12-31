@@ -996,7 +996,7 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
     for (int k = i; k < s.num_parts; k++) {
       const Hd2dPart &q = s.parts[k];
       if (q.figure != p.figure || q.stone >= 0 || q.y + q.size <= low) continue;
-      for (int y = q.size - 1; y >= q.hidden && q.y + y + 1 > low; y--) {
+      for (int y = q.size - q.sunk - 1; y >= q.hidden && q.y + y + 1 > low; y--) {
         const int sy = q.flip_y ? q.size - 1 - y : y;
         for (int sx = 0; sx < q.size; sx += 8) {
           const uint16_t *a = PartTiles(s, q, (((q.tile >> 4) + (sy >> 3)) & 15) << 8 | ((q.tile + (sx >> 3)) & 15) << 4 | (sy & 7));
@@ -1029,7 +1029,7 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
     for (int i = 0; i < s.num_parts; i++) {
       const Hd2dPart &p = s.parts[i];
       const int kind = p.figure < 0 ? 0 : p.figure / 32 % 8;
-      if (between_rooms(p) || kind == 0 || p.stone >= 0 || p.flat || p.glows || p.spark || p.lies || p.ghost || p.whirl > 0 || p.in_air || kind == kHd2dOwner_Garnish || under_cape(p) || (s.deep_in && kind == kHd2dOwner_Link)) continue;
+      if (between_rooms(p) || kind == 0 || p.sunk || p.stone >= 0 || p.flat || p.glows || p.spark || p.lies || p.ghost || p.whirl > 0 || p.in_air || kind == kHd2dOwner_Garnish || under_cape(p) || (s.deep_in && kind == kHd2dOwner_Link)) continue;
       int k = 0;
       while (k < num_dots_ && dot_figure[k] != p.figure) k++;
       if (k == 24) continue;
@@ -1076,7 +1076,7 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
       ox = p.stone % 8 * 32 + p.stone_x, oy = (p.stone == kHd2dCrown ? crown_top : stones_y + p.stone / 8 * 32) + p.stone_y;
     }
     const uint16_t *pal = p.sheet ? s.sheets[p.sheet - 1].colours + (p.palette - 8) * 16 : (p.old ? s.old_colours : s.cgram) + p.palette * 16;
-    for (int y = p.hidden; y < p.size; y++) {
+    for (int y = p.hidden; y < p.size - p.sunk; y++) {
       int sy = p.flip_y ? p.size - 1 - y : y;
       for (int x = 0; x < p.size; x++) {
         int sx = p.flip_x ? p.size - 1 - x : x;
@@ -1209,6 +1209,16 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
     if (in_log && owner == kHd2dOwner_Link) in_log_ = true;
     const bool in_door = in_log || (walks && terrain_.LintelAt(s, p.foot_x, p.base_y, &lintel, &wall));
     if (in_door && wall > 0) front = std::max(front, wall);
+    // Out through a door in a southern wall: one is seen down to its lintel, the wall before that does not swallow him.
+    Spot sill{};
+    float sill_edge = 0;
+    bool at_sill = false;
+    // Also a little before the door, and behind it as long as one is still in this room: some doorways go on below the lintel.
+    for (int back = -16; walks && back <= 64 && !at_sill; back += 8) {
+      float e = 0;
+      if (terrain_.DoorAt(p.foot_x, p.base_y - back, &e) == Terrain::kSouth && (int)p.base_y >> 9 == (int)e >> 9) sill_edge = e, at_sill = terrain_.SillAt(s, p.foot_x, e, &sill);
+    }
+    if (at_sill) front = std::max(front, sill.z + 4);
     if (p.glows) {  // on the face of a cliff it burns before the rock
       const float at = front;
       for (int up = 0; up <= 64; up += 4)
@@ -1251,6 +1261,7 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
       const Terrain::Way his = terrain_.DoorAt(s.focus_x, s.focus_y, &edge);
       if ((his == Terrain::kNorth && p.base_y < s.focus_y) || (his == Terrain::kSouth && p.base_y > s.focus_y)) way = his;
     }
+    if (way == Terrain::kNoDoor && at_sill && p.base_y > sill_edge) way = Terrain::kSouth, edge = sill_edge;
     const bool below = in_door && (way == Terrain::kNoDoor || way == Terrain::kNorth);
     if (below) way = Terrain::kNorth;
     if (way != Terrain::kNoDoor && (below || way != Terrain::kNorth || p.base_y < edge - 3)) {
@@ -1275,6 +1286,7 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
       } else {
         const float g = terrain_.GroundAt(p.foot_x, edge - 4);
         from = seen(p.foot_x, g * g_stretch, edge + kSouthDoor + g);
+        if (at_sill) from = seen(p.foot_x, sill.y * kStretch, sill.z);
       }
       auto within = [&](const Vertex &q) {  // how far it is on the side of the room
         if (!across) return way == Terrain::kNorth ? from.second - q.ny : q.ny - from.second;

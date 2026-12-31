@@ -55,6 +55,7 @@ typedef struct Hd2dPart {
   int order;        // lower is drawn in front
   int figure;       // the same number for all parts of a figure, -1: belongs to none
   int hidden;       // this many rows at the top are covered by something
+  int sunk;         // and this many at the bottom
   int stone;        // >= 0: not a figure, but a piece of the drawing of this stone
   int stone_x, stone_y;  // where in that drawing
   bool ring;        // one half of the ring of water around the feet, which is drawn round
@@ -184,7 +185,7 @@ typedef struct Hd2dScene {
   bool grove;                 // the clearing of the Master Sword: 256 x 512 pixels, around it only woods
   uint8_t mood;               // what is in the air there, see effects.h
   bool indoors;               // a room of 64 x 64 cells in the middle of the map, see rooms.cpp
-  Hd2dRoom rooms[3];  // the one Link is in, and the one before it or the neighbours behind open ways
+  Hd2dRoom rooms[4];  // the one Link is in, and the one before it or the neighbours behind open ways
   int num_rooms;
   uint16_t words[kHd2dMaxCells * kHd2dMaxCells];  // tilemap words
   uint8_t attr[kHd2dMaxCells * kHd2dMaxCells];    // collision type of each cell

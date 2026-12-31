@@ -729,14 +729,14 @@ void Terrain::SolveGround(const Hd2dScene &s) {
   }
   const int slope_plain = plains;
   const std::vector<uint8_t> &set = HeightMap(dark_world);
-  const bool castle = !dark_world && corner == 192 * 512 + 192;
+  const bool castle = !dark_world && (s.open_world || corner == 192 * 512 + 192);
   auto given = [&](int i) {
     if (from_[i] < 0) return (uint8_t)kHeightNone;
     const uint8_t g = set[from_[i]];
     // Around Hyrule Castle the lawn is as high as in its courtyard, the walls between them have the same
     // height on both sides. Nobody sees the step this makes at the western border of the area.
     const int x = from_[i] % 512, y = from_[i] / 512;
-    if (!castle || g == kHeightNone || g == kHeightRock || y >= (x < 256 ? 250 : 272)) return g;
+    if (!castle || (s.open_world && (x < 192 || x >= 320 || y < 192)) || g == kHeightNone || g == kHeightRock || y >= (x < 256 ? 250 : 272)) return g;
     if (y >= 192 && x >= 214 && x < 298) return g > 70 || g == kHeightSlope ? (uint8_t)70 : g;
     if (g == kHeightSlope || g == 70) return (uint8_t)(kind_[i] == kWater ? 60 : 70);
     return g > 70 ? (uint8_t)(g - 10) : g;
@@ -5861,6 +5861,35 @@ bool Terrain::LintelAt(const Hd2dScene &s, float wx, float wy, Spot *at, float *
       for (int side = -8; side <= 8; side += 8) z = std::max(z, r + GroundAt(wx + side, r));
     *front = rock && at->y != kNothing ? std::max(at->z, z) + 4 : at->z > z + 2 && at->y != kNothing ? at->z + 4 : 0;
   }
+  return at->y != kNothing;
+}
+
+bool Terrain::SillAt(const Hd2dScene &s, float wx, float edge, Spot *at) {
+  if (!room_ || ground_.empty() || s.w != w_ || s.h != h_) return false;
+  const int a = (int)std::floor((wx - 4 - x0_) / kCell), b = (int)std::floor((wx + 3 - x0_) / kCell);
+  int y = (int)std::floor((edge - y0_) / kCell);
+  if (a < 0 || b >= w_ || y < 0 || y + 6 >= h_) return false;
+  const int last = y + 5;
+  while (y < last && !((s.words[I(a, y)] & 0x2000) && (s.words[I(b, y)] & 0x2000))) y++;
+  if (y == last) return false;
+  const int px = (int)std::floor(wx - x0_), row = y * 8, key = -1 - (row * w_ * 8 + px);
+  auto known = lintels_.find(key);
+  if (known == lintels_.end()) {
+    Spot best{ 0, kNothing, 0 };
+    const float u = px + 0.4f, v = row + 0.3f;
+    for (size_t i = 0; i + 2 < verts_.size(); i += 3) {
+      const Vertex &p = verts_[i], &q = verts_[i + 1], &r = verts_[i + 2];
+      if (std::fabs(p.x - wx) > 64 || std::fabs(p.u - u) > 64 || std::fabs(p.v - v) > 64) continue;
+      const float det = (q.u - p.u) * (r.v - p.v) - (r.u - p.u) * (q.v - p.v);
+      if (std::fabs(det) < 0.01f) continue;
+      const float f = ((u - p.u) * (r.v - p.v) - (r.u - p.u) * (v - p.v)) / det, g = ((q.u - p.u) * (v - p.v) - (u - p.u) * (q.v - p.v)) / det;
+      if (f < -0.01f || g < -0.01f || f + g > 1.01f) continue;
+      const Spot place{ p.x + (q.x - p.x) * f + (r.x - p.x) * g, p.y + (q.y - p.y) * f + (r.y - p.y) * g, p.z + (q.z - p.z) * f + (r.z - p.z) * g };
+      if (std::fabs(place.x - wx) < 6 && (best.y == kNothing || place.z > best.z)) best = place;
+    }
+    known = lintels_.insert({ key, best }).first;
+  }
+  *at = known->second;
   return at->y != kNothing;
 }
 

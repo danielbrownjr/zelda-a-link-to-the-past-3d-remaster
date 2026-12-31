@@ -184,6 +184,8 @@ public:
   // In the log with a closed end, or already beyond it: the upper edge of its mouth.
   bool LogOver(float wx, float wy, Spot *at) const;
   bool LintelAt(const Hd2dScene &s, float wx, float wy, Spot *at, float *front = nullptr);  // front: how far he has to come forward so that the wall does not swallow him, 0 if it stands behind him
+  // The lintel of a doorway in a southern wall, which hides who walks out through it: where its upper edge is drawn.
+  bool SillAt(const Hd2dScene &s, float wx, float edge, Spot *at);
 
   Way DoorAt(float wx, float wy, float *edge) const;   // who is in it or already behind it; edge: where the room begins
 
@@ -215,6 +217,7 @@ private:
   void BuildGrove(const Hd2dScene &s);  // the clearing of the Master Sword, see grove.cpp
   void BuildRoom(const Hd2dScene &s);
   void BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room);
+  float edge_lid_ = 0;  // the height of the ceiling beside the room being built, 0: as its own
   // An open doorway: where its drawing lies on the map and which way it leads. The wall there is pressed in like a tub.
   struct Tub {
     float u0, v0, u1, v1, dx, dz, n[3];  // n: out of the wall, the same for all of its pieces

@@ -540,12 +540,12 @@ static void FindUnder(uint16 *under) {
       }
     }
     if (floor < 8) continue;
-    // An abyss beside it goes on below the bridge as well.
+    // An abyss beside it goes on below the bridge as well, and so do pillars.
     for (int q = 0; q < num; q++) {
       under[way[q]] = dung_bg1[way[q]];
       for (int k = 0; k < 4; k++) {
         const int j = way[q] + kStep[k];
-        if (j < 0 || j >= 64 * 64 || (k < 2 && (j ^ way[q]) & ~63) || state[j] || dung_bg1_attr_table[j] != 0x20 || dung_bg2_attr_table[j] == 0x1c) continue;
+        if (j < 0 || j >= 64 * 64 || (k < 2 && (j ^ way[q]) & ~63) || state[j] || (dung_bg1_attr_table[j] != 0x20 && dung_bg1_attr_table[j] != 0x27) || dung_bg2_attr_table[j] == 0x1c) continue;
         state[j] = 2, way[num++] = j;
       }
     }
@@ -753,10 +753,63 @@ static void CaptureRoom(Hd2dScene *s) {
   if (other_group < 0) other_group = group;
 
   const NextRoom *side[2] = { NULL, NULL };
-  const int sides = !both && !moving && !leaving && !crystal && main_module_index == 7 && here == now->number && (uint8)cur_palace_index_x2 != 0xff && group >= 0
-      ? OpenNeighbours(now, group, lx, ly, side) : 0;
-  const int num = both ? 2 : 1 + sides, w = 64 * 2 + 2 * kEdge;
-  const RoomData *shown[3] = { now, both ? before : sides ? &side[0]->room : NULL, sides > 1 ? &side[1]->room : NULL };
+  const bool may_look = !leaving && !crystal && main_module_index == 7 && here == now->number && (uint8)cur_palace_index_x2 != 0xff && group >= 0;
+  const int sides = may_look && !moving ? OpenNeighbours(now, group, lx, ly, side) : 0;
+  // While he walks into the next room, what was behind the open ways stays in sight, and what will be behind them
+  // there is shown already. Without that whole walls turn black and come back.
+  static NextRoom before_sides[2], next_sides[2];
+  static int num_before, num_next, before_room = -1;
+  if (!moving) {
+    for (int k = 0; k < sides; k++) before_sides[k] = *side[k];
+    num_before = sides, before_room = now->number, num_next = 0;
+  } else if (both && may_look) {
+    num_next = OpenNeighbours(now, group, lx, ly, side);
+    for (int k = 0; k < num_next; k++) next_sides[k] = *side[k];
+  }
+  const RoomData *shown[4] = { now };
+  int groups[4] = { group }, num = 1;
+  // All of them have to fit into two by two rooms, that is as far as the map reaches.
+  int col0 = now->number & 15, col1 = col0, row0 = now->number >> 4, row1 = row0;
+  #define SHOW(data, part) do { \
+      const RoomData *r = (data); \
+      const int col = r->number & 15, row = r->number >> 4; \
+      bool fits = num < 4 && IntMax(col1, col) - IntMin(col0, col) < 2 && IntMax(row1, row) - IntMin(row0, row) < 2; \
+      for (int i = 0; i < num; i++) fits &= shown[i]->number != r->number; \
+      if (fits) col0 = IntMin(col0, col), col1 = IntMax(col1, col), row0 = IntMin(row0, row), row1 = IntMax(row1, row), shown[num] = r, groups[num++] = (part); \
+    } while (0)
+  if (both) SHOW(before, before->group);
+  if (!moving) {
+    for (int k = 0; k < sides; k++) SHOW(&side[k]->room, side[k]->group);
+  } else {
+    for (int k = 0; both && k < num_next; k++) SHOW(&next_sides[k].room, next_sides[k].group);
+    if (before_room == (both ? before->number : now->number))
+      for (int k = 0; k < num_before; k++) SHOW(&before_sides[k].room, before_sides[k].group);
+  }
+  // Three rooms in an L: the fourth lies across a corner from the one Link is in. It is there as well if an open way
+  // leads into it from one of the other two, or one would look at a hole.
+  if (may_look && num == 3) {
+    static RoomData corner;
+    static int corner_of = -1;
+    int number = -1;
+    for (int k = 0; k < 4 && number < 0; k++) {
+      const int there = (row0 + (k >> 1)) << 4 | (col0 + (k & 1));
+      if (shown[0]->number != there && shown[1]->number != there && shown[2]->number != there) number = there;
+    }
+    if (corner.number != number || corner_of != now->number) UnpackNeighbour(number, &corner), corner.number = corner.number < 0 ? -1 : number, corner_of = now->number;
+    for (int i = 0; i < 3 && num == 3 && corner.number == number; i++) {
+      const int dx = (number & 15) - (shown[i]->number & 15), dy = (number >> 4) - (shown[i]->number >> 4);
+      if (abs(dx) + abs(dy) != 1) continue;
+      const int side = dy ? dy < 0 ? 0 : 1 : dx < 0 ? 2 : 3;
+      for (int k = 0; k < 64 && num == 3; k++) {
+        const int c = Border(side, k), d = Border(side ^ 1, k);
+        if (shown[i]->attr[c] || corner.attr[d] || Hd2dRoom_Group(shown[i]->words, shown[i]->attr, shown[i]->low, c & 63, c >> 6, 2) != groups[i]) continue;
+        const int part = Hd2dRoom_Group(corner.words, corner.attr, corner.low, d & 63, d >> 6, 2);
+        if (part >= 0) SHOW(&corner, part);
+      }
+    }
+  }
+  #undef SHOW
+  const int w = 64 * 2 + 2 * kEdge;
   int left = rx, top = ry;
   for (int k = 1; k < num; k++) left = IntMin(left, (shown[k]->number & 15) * 512), top = IntMin(top, (shown[k]->number >> 4) * 512);
   const int x0 = left - kEdge * 8, y0 = top - kEdge * 8;
@@ -766,10 +819,9 @@ static void CaptureRoom(Hd2dScene *s) {
   for (int k = 0; k < next.num_rooms; k++) {
     Hd2dRoom *r = &next.rooms[k];
     const RoomData *d = shown[k];
-    const NextRoom *beside = k && !both ? side[k - 1] : NULL;
     r->number = d->number;
     r->x = ((r->number & 15) * 512 - x0) >> 3, r->y = ((r->number >> 4) * 512 - y0) >> 3;
-    r->group = beside ? beside->group : d->group, r->group2 = k ? r->group : other_group;
+    r->group = groups[k], r->group2 = k ? r->group : other_group;
     // Castle prison: the upper return path overlooks the guard platform across the pit.
     if (r->number == 0x82) {
       const int platform = Hd2dRoom_Group(d->words, d->attr, d->low, 18, 12, 4);
@@ -1037,6 +1089,30 @@ static int TrinexxPiece(int k, int i, int piece, float x, float y, float *foot_x
   *foot_x = px + (own_x - px) * t, *foot_y = *base_y = FloatMax(own_y, body);
   *cover_y = *foot_y + (type == 0xcb ? 2 : 4);
   return head ? 3 : 4 + piece;
+}
+
+// A cannonball comes out of a slot in one wall and rolls into a slot in another. In the game the edge of the slot
+// lies over it, as the priority of its tiles says. How many rows of the ball it hides at the top and at the bottom.
+// On its way out it is still where the wall is: then *stand is where the floor before the wall begins, else 0.
+static void SlotCovers(float x, float y, int rows, int *top, int *bottom, float *stand) {
+  *stand = 0;
+  *top = *bottom = 0;
+  for (int ty = ((int)y - 16) / 8; ty <= ((int)y + rows + 16) / 8; ty++) {
+    const int at = (ty & 63) * 64 + ((int)x & 511) / 8, under = ((ty + 1) & 63) * 64 + (at & 63);
+    bool lip = false, opening = false;
+    for (int layer = 0; layer < 2; layer++) {
+      const uint16 *map = layer ? dung_bg1 : dung_bg2;
+      lip |= (map[at] & 0x23ff) == 0x2184 || (map[at] & 0x23ff) == 0x2194;
+      opening |= (map[under] & 0x3ff) == 0x190 || (map[under] & 0x3ff) == 0x191;
+    }
+    if (!lip) continue;
+    const int line = ((ty & 63) * 8 - ((int)y & 511));  // the upper edge of the lip, counted from the top of the ball
+    if (opening) {
+      *top = IntMin(IntMax(line + 8 + 5, 0), rows);  // out there it hangs a little before the wall, and seems higher
+      const float foot = y - ((int)y & 511) + (ty & 63) * 8 + 32;  // the lip, the opening of two rows below it, and the floor
+      if (y + rows < foot) *stand = foot;
+    } else *bottom = rows - IntMin(IntMax(line, 0), rows);
+  }
 }
 
 // The shell of trinexx: its tiles become parts of the figure.
@@ -1686,7 +1762,7 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
       }
       if (g_in_story && attract_sequence_kept == 4 && (o->charnum == 0xce || o->charnum == 0x26 || o->charnum == 0x36 || o->charnum == 0x20 || o->charnum == 0x22 || o->charnum == 0x24 || o->charnum == 0xc6))  // the light around her
         p->figure = 30 << 20, p->foot_x = sx + 128, p->foot_y = p->base_y = sy + 126, p->cover_y = sy + 161, p->glows = true;
-      p->lies = spell == 0x1c;  // cracks in the ground
+      p->lies = spell == 0x1c || (ow.kind == kHd2dOwner_Sprite && sprite_type[ow.index & 15] == 0x63);  // cracks in the ground, the whirl of sand
       if (spell_part) p->figure += spell_part << 20;
       if (worm > 0) p->figure += worm << 20;  // a figure of its own
       // The root of his tail is a part of the body as well. It is never seen, the tail lies over it.
@@ -1716,6 +1792,12 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
       // The hanging is wider than the drawing of a stone, it lies where else the crown of a tree does: indoors there is none.
       p->stone = stone >= 0 && s->stones[stone].mantle ? kHd2dCrown : stone;
       p->hidden = 0;
+      p->sunk = 0;
+      if (ow.kind == kHd2dOwner_Sprite && sprite_type[ow.index & 15] == 0x50 && player_is_indoors) {
+        float stand;
+        SlotCovers(wx + size / 2, wy, size, &p->hidden, &p->sunk, &stand);
+        if (stand) p->foot_y = p->base_y = p->level_y = stand, p->level_x = p->foot_x;
+      }
       if (legs >= 0)  // the crab itself, below its stone
         p->hidden = size - legs - 2, p->base_y -= 3, p->y -= 3;
       if (stone >= 0 && ow.kind != kHd2dOwner_None) {
