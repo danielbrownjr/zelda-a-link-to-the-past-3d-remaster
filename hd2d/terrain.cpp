@@ -610,7 +610,7 @@ void Terrain::CorrectByHand(const Hd2dScene &s) {
       }
   }
   // Between the corners of these two pits their facing walls are part of the even grid as well.
-  static const struct { int x0, x1, y0, y1; } walls[] = { { 490, 492, 234, 243 }, { 492, 493, 266, 275 } };
+  static const struct { int x0, x1, y0, y1; } walls[] = { { 490, 492, 234, 243 }, { 492, 493, 266, 275 }, { 388, 397, 283, 293 } };  // the last: by the lawn with the arches
   for (int i = 0; i < w_ * h_; i++)
     for (const auto &r : walls)
       if (from_[i] >= 0 && from_[i] % 512 >= r.x0 && from_[i] % 512 <= r.x1 && from_[i] / 512 >= r.y0 && from_[i] / 512 < r.y1) hand_[i] = 1;
@@ -737,6 +737,8 @@ void Terrain::SolveGround(const Hd2dScene &s) {
     // height on both sides. Nobody sees the step this makes at the western border of the area.
     const int x = from_[i] % 512, y = from_[i] / 512;
     if (!castle || (s.open_world && (x < 192 || x >= 320 || y < 192)) || g == kHeightNone || g == kHeightRock || y >= (x < 256 ? 250 : 272)) return g;
+    // Without stops one does see the western and the eastern border: there the lawn climbs gently.
+    if (s.open_world && (x < 202 || x >= 310) && g > 70 && kind_[i] != kWater) return (uint8_t)kHeightSlope;
     if (y >= 192 && x >= 214 && x < 298) return g > 70 || g == kHeightSlope ? (uint8_t)70 : g;
     if (g == kHeightSlope || g == 70) return (uint8_t)(kind_[i] == kWater ? 60 : 70);
     return g > 70 ? (uint8_t)(g - 10) : g;
@@ -2938,12 +2940,6 @@ void Terrain::FindProps(const Hd2dScene &s) {
         if (covered) claim(x + c % m.w, y + c / m.w, 1, 1, c == 0 ? kModel : kStonePart);
       }
       models_[i] = k;
-      for (int c = 0; c < m.w * m.h; c++) {
-        const int cell = I(x + c % m.w, y + c / m.w);
-        if (attr_[cell] != kHd2dAttr_Prop) continue;
-        for (int d = cell; d < w_ * h_; d += w_)
-          if (attr_[d] == 0) { plain_[cell] = d; break; }
-      }
       return;
     }
     for (int k : starts[s.words[i] & 0x3ff]) {
@@ -5008,6 +5004,37 @@ void Terrain::EmitGround(const Hd2dScene &s) {
       };
       for (int d : { -wide, wide })
         if (wall(d) && i % w_ + d >= 0 && i % w_ + d < w_ && !raised_[i + d] && stone_[i + d] == kNoShape) { fill_[i] = i + d; break; }
+    }
+  }
+
+  // A cliff goes on behind the trees that stand in front of it: where one comes out of a crown
+  // from above, it goes on down like in the column beside the tree that looks the same there.
+  std::vector<uint8_t> tree(w_ * h_, 0);
+  for (int c : tree_cells_) tree[c] = 1;
+  for (int i : tree_cells_) {
+    const int x = i % w_, y = i / w_;
+    int above = y - 1;
+    while (above >= 0 && tree[I(x, above)]) above--;
+    if (above < 0) continue;
+    auto g = [&](int cx, int cy, int k) { return ground_[V(cx + (k & 1), cy + (k >> 1))]; };
+    auto level = [&](int cx, int cy) { return std::fabs(g(cx, cy, 0) - g(cx, cy, 2)) < 1 && std::fabs(g(cx, cy, 1) - g(cx, cy, 3)) < 1; };
+    if (level(x, above)) continue;
+    auto same = [&](int cx) {  // the upper edge there is about as high
+      return cx >= 0 && cx < w_ && !tree[I(cx, above)] && !raised_[I(cx, y)] && !level(cx, above) &&
+             std::fabs(g(cx, above, 0) - g(x, above, 0)) < 4 && std::fabs(g(cx, above, 1) - g(x, above, 1)) < 4;
+    };
+    for (int far = 1; far <= 12; far++) {
+      const int from = same(x - far) ? x - far : same(x + far) ? x + far : -1;
+      if (from < 0) continue;
+      const int other = from + ((x - from) & 1) * (from < x ? -1 : 1), use = same(other) ? other : from;  // its stones are two cells wide
+      if (level(use, y)) break;  // its foot is above this row
+      for (int r = above; r <= y; r++)
+        for (int k = r == above ? 2 : 0; k < 4; k++) {  // the outer corners of the tree stay as the ground beside it has them
+          const int vx = x + (k & 1), vy = r + (k >> 1);
+          if (vx > 0 && vx < w_ && tree[I(vx - 1, y)] && tree[I(vx, y)]) ground_[V(vx, vy)] = g(use, r, k & 2);
+        }
+      fill_[i] = I(use, y);
+      break;
     }
   }
 

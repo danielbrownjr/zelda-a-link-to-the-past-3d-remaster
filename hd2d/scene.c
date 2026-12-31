@@ -285,7 +285,7 @@ static void CaptureMap(Hd2dScene *s) {
         t16 = dung_bg2[y * 64 + x];
         if (mouth_opens && s->turtle < 0.5f && x >= 15 && x < 19 && y >= 19 && y < 23) t16 = mouth[(y - 19) * 4 + x - 15];
       } else if (!special && wx >= 0 && wy >= 0 && wx < 256 && wy < 256 &&
-                 !(open && (x < 0 || x >= n16) && Unshown(overworld_screen_index, (wy >> 5) << 3 | wx >> 5))) {
+                 !((y >= n16 || (open && (x < 0 || x >= n16))) && Unshown(overworld_screen_index, (wy >> 5) << 3 | wx >> 5))) {  // south: with and without seamless
         int s2 = (wy >> 5) << 3 | wx >> 5;
         if (looks[s2] < 0) looks[s2] = LookOf(half | s2, false);
         looks_like = looks[s2];

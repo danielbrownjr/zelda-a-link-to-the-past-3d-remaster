@@ -2570,6 +2570,16 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   }
   float win[4] = { std::max(window_[0], limit_[0]), std::max(window_[1], limit_[1]), std::min(window_[2], limit_[2]), std::min(window_[3], limit_[3]) };
   if (!s.open_world) memcpy(win, window_, sizeof(win));
+  // Where a way leads on only at the two ends of a long border, the camera need not look across it in between.
+  static const struct { int x0, x1, y0, y1, south; } kStops[] = {
+    { 3240, 3940, 2432, 2560, 2538 },  // south of the Eastern Palace, above the desert
+  };
+  for (const auto &stop : kStops) {
+    if (!s.open_world || s.dark_world) break;
+    auto in = [](float past) { float t = std::min(std::max(past / 80, 0.0f), 1.0f); return t * t * (3 - 2 * t); };
+    const float w = in(s.focus_x - stop.x0) * in(stop.x1 - s.focus_x) * in(s.focus_y - stop.y0) * (s.focus_y < stop.y1 ? 1 : 0);
+    if (w > 0) win[3] = std::min(win[3], stop.south + (1 - w) * 240);
+  }
   float shown[4];  // on the way to the next area both are visible
   for (int i = 0; i < 4; i++)
     shown[i] = window_time_ >= 1 ? window_[i] : i < 2 ? std::min(window_from_[i], window_to_[i]) : std::max(window_from_[i], window_to_[i]);

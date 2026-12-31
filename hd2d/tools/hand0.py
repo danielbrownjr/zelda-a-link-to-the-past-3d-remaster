@@ -125,7 +125,7 @@ FILL+=[(-1,457,194,456,192,459,198),(0,461,193,460,192,462,196),(6,511,70,506,64
 # The sand of the desert is one plain, nothing climbs in it. The rock in its south-east is two walls high, the ground
 # north of that one wall lower, and so is the way along the southern edge.
 SLOPE=[p for p in SLOPE if p[0] not in ((22,450),(69,417),(95,428))]
-FILL+=[(-5,78,480,0,414,128,508),(-3,118,480,106,466,128,488),(-4,60,506,36,500,128,512),(-4,120,508,104,504,128,512),(-3,60,511,56,510,65,512),(-3,118,511,113,510,123,512)]
+FILL+=[(-5,78,480,0,414,128,508),(-1,118,480,106,466,139,488),(-4,60,506,36,500,128,512),(-4,120,508,104,504,128,512),(-3,60,511,56,510,65,512),(-3,118,511,113,510,123,512)]
 # West of the cave in the gorge the ground is one wall above the yard of the cave.
 FILL+=[(-2,130,456,128,448,142,468)]
 # Sand south of the haunted grove, with the cave: one wall above the lawn. The ground over the cave and south of the sand

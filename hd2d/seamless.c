@@ -247,6 +247,7 @@ static bool FindPassage(int a, int b) {
 // The same, looked up again only every two seconds: it is asked for many times in a step.
 static uint32 g_steps;
 static bool Passage(int a, int b) {
+  if (((a & 7) == 3 || (a & 7) == 5 || (a & 7) == 7) && a < 8 && b >= 8) return false;  // nothing leads down off the mountain
   static struct { uint32 key; bool way; } made[64][64];
   const uint32 key = (g_steps >> 7) << 2 | (overworld_screen_index & 0x40) >> 5 | (link_is_in_deep_water != 0);
   if (made[a][b].key != key + 1)
