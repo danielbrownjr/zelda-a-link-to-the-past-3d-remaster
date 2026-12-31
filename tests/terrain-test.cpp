@@ -1,4 +1,5 @@
 #include "hd2d/terrain.h"
+#include "hd2d/settings.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -10,6 +11,7 @@
 // never use room assets or the developer's room camera.
 extern "C" {
 float g_hd2d_dev_zoom = 1.0f;
+Hd2dPrefs g_hd2d_prefs = {};
 const uint16_t *Dungeon_ObjectTiles(int) {
   std::abort();
 }
