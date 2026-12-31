@@ -1,0 +1,16 @@
+<resources>
+    <color name="hyrule_background">#102321</color>
+    <color name="hyrule_tile">#203B36</color>
+    <color name="hyrule_selected">#345747</color>
+    <color name="hyrule_focus">#F6D88E</color>
+    <color name="hyrule_text">#F9F4E4</color>
+    <color name="hyrule_muted">#D0DDD3</color>
+    <style name="PocketHyruleTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/hyrule_focus</item>
+        <item name="android:windowBackground">@color/hyrule_background</item>
+        <item name="android:statusBarColor">@color/hyrule_background</item>
+        <item name="android:navigationBarColor">@color/hyrule_background</item>
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>

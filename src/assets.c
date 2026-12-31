@@ -100,11 +100,19 @@ static AssetStatus CheckAssets(uint8 *data, size_t length, bool publish) {
   return kAssetsReady;
 }
 
-AssetStatus ZeldaReadAssets(bool publish) {
+static AssetStatus ReadAssets(const char *path, bool publish) {
   size_t length = 0;
-  uint8 *data = ReadWholeFileBounded("zelda3_assets.dat", kMaxAssetsSize, &length);
+  uint8 *data = ReadWholeFileBounded(path, kMaxAssetsSize, &length);
   if (!data) return errno == ENOENT ? kAssetsMissing : kAssetsInvalid;
   return CheckAssets(data, length, publish);
+}
+
+AssetStatus ZeldaReadAssets(bool publish) {
+  return ReadAssets("zelda3_assets.dat", publish);
+}
+
+AssetStatus ZeldaValidateAssetFile(const char *path) {
+  return ReadAssets(path, false);
 }
 
 AssetStatus ZeldaReadLegacyAssetPatch(void) {

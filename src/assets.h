@@ -10,6 +10,7 @@ extern MemBlk FindInAssetArray(int asset, int idx);
 
 typedef enum AssetStatus { kAssetsMissing, kAssetsInvalid, kAssetsReady } AssetStatus;
 AssetStatus ZeldaReadAssets(bool publish);
+AssetStatus ZeldaValidateAssetFile(const char *path);
 AssetStatus ZeldaReadLegacyAssetPatch(void);
 bool ParseAssetTable(MemBlk file, MemBlk *records);
 bool ValidateDialogueAssets(MemBlk text, MemBlk font);
