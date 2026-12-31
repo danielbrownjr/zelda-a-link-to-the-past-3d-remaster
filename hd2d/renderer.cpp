@@ -109,12 +109,20 @@ void CheckTarget(const char *operation) {
 }
 
 void DrawRanges(GLenum mode, const GLint *first, const GLsizei *count, GLsizei ranges) {
-  if (!g_use_gles) {
-    glMultiDrawArrays(mode, first, count, ranges);
-    return;
+  for (GLsizei i = 0; i < ranges;) {
+    if (!count[i]) {
+      ++i;
+      continue;
+    }
+    if (g_use_gles) {
+      glDrawArrays(mode, first[i], count[i]);
+      ++i;
+      continue;
+    }
+    const GLsizei begin = i++;
+    while (i < ranges && count[i]) ++i;
+    glMultiDrawArrays(mode, first + begin, count + begin, i - begin);
   }
-  for (GLsizei i = 0; i < ranges; ++i)
-    if (count[i]) glDrawArrays(mode, first[i], count[i]);
 }
 
 void DepthOnlyTarget() {
@@ -589,10 +597,17 @@ private:
 class Renderer {
 public:
   void Release(bool current);
-  void RestoreOptions(bool enabled, bool filters, bool effects) {
-    SetEnabled(enabled, true);
-    filters_ = filters;
-    effects_on_ = effects;
+  struct Options {
+    bool enabled, instant, filters, effects;
+    float mix;
+  };
+  Options SaveOptions() const { return {enabled_, instant_, filters_, effects_on_, mix_}; }
+  void RestoreOptions(Options options) {
+    enabled_ = options.enabled;
+    instant_ = options.instant;
+    filters_ = options.filters;
+    effects_on_ = options.effects;
+    mix_ = options.mix;
   }
   bool Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int width, int height);
   void Toggle() { enabled_ = !enabled_; ShowNotice(enabled_); }
@@ -2650,13 +2665,11 @@ extern "C" void Hd2d_SetGraphicsProfile(bool gles) { hd2d::g_use_gles = gles; }
 
 extern "C" void Hd2d_ReleaseGraphics(bool current) {
   using namespace hd2d;
-  const bool enabled = g_renderer->IsOn(0);
-  const bool filters = g_renderer->IsOn(1);
-  const bool effects = g_renderer->IsOn(2);
+  const auto options = g_renderer->SaveOptions();
   g_renderer->Release(current);
   g_finish->Release(current);
   g_renderer.emplace();
-  g_renderer->RestoreOptions(enabled, filters, effects);
+  g_renderer->RestoreOptions(options);
   g_finish.emplace();
   g_setup_failed = false;
   Hd2dScene_SetView(nullptr);

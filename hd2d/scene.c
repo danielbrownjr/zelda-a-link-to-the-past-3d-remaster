@@ -1614,7 +1614,7 @@ static void AddBombos(Hd2dScene *s) {
     for (int n = 0; n < 3; n++) if (held[n] == i) key = n;
     for (int n = 0; n < 3 && key < 0 && t <= 1; n++) if (held[n] < 0) held[n] = i, key = n;
     const float mx = (int16)BG2HOFS_copy2 + 128, my = (int16)BG2VOFS_copy2 + 112;
-    const float x = floorf(mx + ((int16)bombos_x_coord[i] - mx) * 1.35f), y = floorf(my + ((int16)bombos_y_coord[i] - my) * 1.25f);
+    const float x = floorf(mx + ((int16)bombos_x_coord(i) - mx) * 1.35f), y = floorf(my + ((int16)bombos_y_coord(i) - my) * 1.25f);
     // White at first, then yellow, orange and at last a dull red.
     const float part = (t * 4 + 3 - IntMin(bombos_arr4[i], 3)) / 32.0f, rise = part < 0.12f ? part / 0.12f : powf((1 - part) / 0.88f, 1.4f);
     const float g = part < 0.12f ? 0.80f : 0.60f - 0.36f * part, b = part < 0.12f ? 0.55f : 0.30f * (1 - part) * (1 - part) + 0.06f;

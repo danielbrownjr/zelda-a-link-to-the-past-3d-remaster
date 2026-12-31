@@ -1139,8 +1139,8 @@ void KholdstareShell_PaletteFiltering() {  // 80ec79
 }
 
 void AgahnimWarpShadowFilter(int k) {  // 80ecca
-  palette_filter_countdown = agahnim_pal_setting[k];
-  darkening_or_lightening_screen = agahnim_pal_setting[k + 3];
+  palette_filter_countdown = agahnim_pal_setting(k);
+  darkening_or_lightening_screen = agahnim_pal_setting(k + 3);
   int t = kPaletteFilter_Agahnim_Tab[k] >> 1;
   for (int i = 0; i < 2; i++) {
     PaletteFilter_Range(t, t + 8);
@@ -1150,8 +1150,8 @@ void AgahnimWarpShadowFilter(int k) {  // 80ecca
       break;
     }
   }
-  agahnim_pal_setting[k] = palette_filter_countdown;
-  agahnim_pal_setting[k + 3] = darkening_or_lightening_screen;
+  agahnim_pal_setting(k) = palette_filter_countdown;
+  agahnim_pal_setting(k + 3) = darkening_or_lightening_screen;
   flag_update_cgram_in_nmi++;
 }
 
@@ -1686,12 +1686,12 @@ void Dungeon_HandleTranslucencyAndPalette() {  // 82a1e9
         (a = 0x20, dung_hdr_bg2_properties == 2)) {
       Palette_AssertTranslucencySwap();
       if (BYTE(dungeon_room_index) == 13) {
-        agahnim_pal_setting[0] = 0;
-        agahnim_pal_setting[1] = 0;
-        agahnim_pal_setting[2] = 0;
-        agahnim_pal_setting[3] = 0;
-        agahnim_pal_setting[4] = 0;
-        agahnim_pal_setting[5] = 0;
+        agahnim_pal_setting(0) = 0;
+        agahnim_pal_setting(1) = 0;
+        agahnim_pal_setting(2) = 0;
+        agahnim_pal_setting(3) = 0;
+        agahnim_pal_setting(4) = 0;
+        agahnim_pal_setting(5) = 0;
         Palette_LoadAgahnim();
       }
       a = 0x70;

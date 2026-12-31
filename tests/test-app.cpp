@@ -19,6 +19,7 @@ extern "C" {
 #include "src/load_gfx.h"
 #include "src/overworld.h"
 #include "src/sprite.h"
+#include "src/tile_detect.h"
 #include "hd2d/gameplay_state.h"
 #include "src/util.h"
 #include "src/variables.h"
@@ -227,6 +228,35 @@ static void TestFrameFixtures(const RendererFuncs &funcs, const char *prefix) {
   SaveFixtureFrame(funcs, prefix, "terrain");
   Require(Hd2d_IsOn(0), "terrain fixture retains HD-2D");
 
+  // A synthetic lawn and platform exercise the grove's sparse draw ranges.
+  SetOverworld(0, false);
+  scene.grove = true;
+  scene.map_version = 2;
+  scene.mood = kHd2dMood_GroveClear;
+  scene.view_x = scene.focus_x = scene.x0 + kHd2dMargin * 8 + 120;
+  scene.view_y = scene.focus_y = scene.y0 + kHd2dMargin * 8 + 205;
+  colors[1] = 9 | 19 << 5 | 9 << 10;
+  colors[2] = 21 | 18 << 5 | 13 << 10;
+  colors[3] = 5 | 19 << 5 | 12 << 10;
+  colors[4] = 5 | 16 << 5 | 9 << 10;
+  colors[5] = 4 | 13 << 5 | 6 << 10;
+  std::fill_n(vram + scene.bg_tile_addr + 16, 8, 0xff00);
+  std::fill_n(vram + scene.bg_tile_addr + 32, 8, 0xffff);
+  std::fill_n(vram + scene.bg_tile_addr + 56, 8, 0x00ff);
+  std::fill_n(vram + scene.bg_tile_addr + 64, 8, 0x00ff);
+  std::fill_n(vram + scene.bg_tile_addr + 72, 8, 0x00ff);
+  for (int y = 0; y < 64; ++y) {
+    for (int x = 0; x < 32; ++x) {
+      auto &word = scene.words[(y + kHd2dMargin) * scene.w + x + kHd2dMargin];
+      if (x < 4 || x >= 28 || y < 5)
+        word = 2 + (x + y) % 3;
+      else if (x >= 12 && x < 19 && y >= 16 && y < 27)
+        word = 1;
+    }
+  }
+  SaveFixtureFrame(funcs, prefix, "grove");
+  Require(Hd2d_IsOn(0), "grove fixture retains HD-2D");
+
   test_stage.kind = kHd2dStage_Floors;
   test_stage.shown[0] = true;
   test_stage.brightness = 1;
@@ -243,6 +273,22 @@ static decltype(glBufferData) native_buffer_data;
 static decltype(glLinkProgram) native_link;
 static decltype(glTexImage2D) native_tex_image;
 static size_t fail_realloc_size;
+static decltype(glDrawArrays) native_draw_arrays;
+static decltype(glTexSubImage2D) native_tex_sub_image;
+static unsigned draw_calls;
+
+static void GL_APIENTRY DrawWithLateError(GLenum mode, GLint first, GLsizei count) {
+  native_draw_arrays(mode, first, count);
+  native_draw_arrays(mode, first, -1);
+  ++draw_calls;
+}
+
+static void GL_APIENTRY FailTextureUpdate(GLenum target, GLint level, GLint x, GLint y,
+                                           GLsizei width, GLsizei height,
+                                           GLenum format, GLenum type, const void *pixels) {
+  glTexSubImage2D = native_tex_sub_image;
+  native_tex_sub_image(target, level, x, y, -1, height, format, type, pixels);
+}
 
 extern "C" void *__real_realloc(void *, size_t);
 extern "C" void *__wrap_realloc(void *data, size_t size) {
@@ -277,6 +323,61 @@ static void GL_APIENTRY FailShaderCompile(GLuint shader) {
   const char *source = "#version 330 core\n#error synthetic renderer initialization failure\n";
   glShaderSource(shader, 1, &source, nullptr);
   native_compile(shader);
+}
+
+static void TestErrorAttribution(const RendererFuncs &funcs) {
+  Hd2d_SetEnabled(false, true);
+  DrawColorFrame(funcs, true, false);
+  native_draw_arrays = glDrawArrays;
+  glDrawArrays = DrawWithLateError;
+  for (unsigned frame = 1; frame <= 4; ++frame) {
+    DrawColorFrame(funcs, true, false);
+    Require(draw_calls == frame, "a late draw error does not discard the next frame");
+  }
+
+  native_tex_sub_image = glTexSubImage2D;
+  glTexSubImage2D = FailTextureUpdate;
+  DrawColorFrame(funcs, false, false);
+  Require(draw_calls == 4, "an actual upload error skips the frame");
+  DrawColorFrame(funcs, true, false);
+  Require(draw_calls == 5, "the next valid upload is presented");
+  glDrawArrays = native_draw_arrays;
+}
+
+static void TestReconstructedAnimation(const RendererFuncs &funcs) {
+  Hd2d_SetEnabled(true, true);
+  g_hd2d_dev_tick = 0;
+  DrawColorFrame(funcs, false, false);
+  Hd2d_SetEnabled(true, false);
+  Require(OpenGLRenderer_RecreateContext(), "animation context replacement");
+  DrawColorFrame(funcs, false, false);
+
+  const auto pixel = [&]() {
+    uint32_t rgba = 0;
+    glReadPixels(100, 75, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, &rgba);
+    Require(glGetError() == GL_NO_ERROR, "read animated frame");
+    return rgba;
+  };
+  const auto full = pixel();
+  Hd2d_Toggle();
+  g_hd2d_dev_tick = 6;
+  DrawColorFrame(funcs, false, false);
+  const auto fading = pixel();
+  for (int tick = 12; tick <= 30; tick += 6) {
+    g_hd2d_dev_tick = tick;
+    DrawColorFrame(funcs, false, false);
+  }
+  const auto flat = pixel();
+  Require(fading != full && fading != flat, "context replacement retains an animated cross-fade");
+
+  Hd2d_SetEnabled(true, true);
+  DrawColorFrame(funcs, false, false);
+  Require(OpenGLRenderer_RecreateContext(), "immediate mode context replacement");
+  DrawColorFrame(funcs, false, false);
+  Hd2d_Toggle();
+  DrawColorFrame(funcs, true, false);
+  Require(pixel() == flat, "intentional immediate mode survives context replacement");
+  g_hd2d_dev_tick = -1;
 }
 
 static bool report_requested_version;
@@ -327,6 +428,8 @@ static void TestGraphics(const char *mode, const char *shader_path) {
     if (std::strcmp(mode, "viewport") == 0) {
       Hd2d_SetEnabled(false, true);
       DrawColorFrame(funcs, false, true);
+    } else if (std::strcmp(mode, "error-attribution") == 0) {
+      TestErrorAttribution(funcs);
     } else if (std::strcmp(mode, "parity") == 0) {
       TestFrameFixtures(funcs, shader_path);
     } else if (std::strcmp(mode, "post-effects") == 0) {
@@ -384,9 +487,8 @@ static void TestGraphics(const char *mode, const char *shader_path) {
         Require(SDL_GL_GetCurrentWindow() == window && Hd2d_IsOn(0), "window and rendering option survive");
         Require(GameplayDigest() == before, "context replacement preserves gameplay and persistence");
       }
-      DrawColorFrame(funcs, false, false);
-      Hd2d_SetEnabled(false, true);
-      DrawColorFrame(funcs, true, false);
+      TestReconstructedAnimation(funcs);
+      Require(GameplayDigest() == before, "reconstructed animation preserves gameplay and persistence");
       funcs.Destroy();
       Require(!SDL_GL_GetCurrentContext(), "destroy releases the renderer context");
       Require(funcs.Initialize(window), "initialize again after destruction");
@@ -1666,7 +1768,21 @@ static void TestPackedWords() {
   swimcoll_var5(1) = 0xaabb;
   Require(g_ram[0x32b] == 0x34 && g_ram[0x32c] == 0x12 &&
           g_ram[0x32d] == 0xbb && g_ram[0x32e] == 0xaa, "packed emulated words use a two-byte stride");
-  std::puts("PASS packed emulated words");
+  Require(&BYTE(tiledetect_which_y_pos(1)) == &g_ram[0x53], "indexed tile detection keeps its byte stride");
+  Require(&BYTE(selectfile_arr1(0)) == &BYTE(dung_line_ptrs_row0), "overlapping aliases keep their address");
+
+  // Exercise production stores, including the eight odd words diagnosed by UBSan.
+  std::fill_n(g_ram, 0x400, 0xa5);
+  uint8 expected[0x400];
+  std::memcpy(expected, g_ram, sizeof(expected));
+  for (int offset : {0x0c, 0x0e, 0x38, 0x5f, 0x62, 0x2c0, 0x2e5, 0x2f6, 0x320, 0x341,
+                     0x343, 0x348, 0x34c, 0x357, 0x359, 0x35b, 0x366, 0x3f1})
+    std::fill_n(expected + offset, 2, 0);
+  for (int offset : {0x58, 0x59, 0x2e7, 0x2e8, 0x2ee, 0x2ef, 0x36d, 0x36e, 0x36f, 0x370})
+    expected[offset] = 0;
+  TileDetect_ResetState();
+  Require(std::memcmp(expected, g_ram, sizeof(expected)) == 0, "tile detect resets exactly its emulated RAM fields");
+  std::puts("PASS packed emulated words and tile detection reset");
 }
 
 int main(int argc, char **argv) {

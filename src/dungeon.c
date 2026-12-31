@@ -2536,7 +2536,7 @@ void PrepareDungeonExitFromBossFight() {  // 80f945
 
 void SavePalaceDeaths() {  // 80f9dd
   int j = BYTE(cur_palace_index_x2);
-  deaths_per_palace[j >> 1] = death_save_counter;
+  deaths_per_palace(j >> 1) = death_save_counter;
   if (j != 8)
     death_save_counter = 0;
 }
@@ -6412,8 +6412,8 @@ void Module_PreDungeon() {  // 82821e
   dungeon_room_index_prev = 0;
   dung_savegame_state_bits = 0;
 
-  agahnim_pal_setting[0] = agahnim_pal_setting[1] = agahnim_pal_setting[2] = 0;
-  agahnim_pal_setting[3] = agahnim_pal_setting[4] = agahnim_pal_setting[5] = 0;
+  agahnim_pal_setting(0) = agahnim_pal_setting(1) = agahnim_pal_setting(2) = 0;
+  agahnim_pal_setting(3) = agahnim_pal_setting(4) = agahnim_pal_setting(5) = 0;
 
   Dungeon_LoadEntrance();
   uint8 d = cur_palace_index_x2;
@@ -7037,7 +7037,7 @@ void Module07_07_0F_FallingFadeIn() {  // 828ea1
   ApplyPaletteFilter_bounce();
   if (BYTE(darkening_or_lightening_screen))
     return;
-  HIBYTE(tiledetect_which_y_pos[0]) = HIBYTE(link_y_coord) + (BYTE(link_y_coord) >= BYTE(tiledetect_which_y_pos[0]));
+  HIBYTE(tiledetect_which_y_pos(0)) = HIBYTE(link_y_coord) + (BYTE(link_y_coord) >= BYTE(tiledetect_which_y_pos(0)));
   Dungeon_SetBossMusicUnorthodox();
   if (BYTE(dungeon_room_index) == 0x89 || BYTE(dungeon_room_index) == 0x4f)
     return;
@@ -7844,7 +7844,7 @@ void Module11_02_LoadEntrance() {  // 829b1c
   link_picking_throw_state = 0;
   some_animation_timer = 0;
   dungeon_room_index_prev = dungeon_room_index;
-  tiledetect_which_y_pos[0] = link_y_coord;
+  tiledetect_which_y_pos(0) = link_y_coord;
   link_y_coord -= y + 16;
 
   uint8 bak = subsubmodule_index;
@@ -8570,8 +8570,8 @@ void UsedForStraightInterRoomStaircase() {  // 87f25a
   link_disable_sprite_damage = 1;
   Ancilla_Sfx2_Near(which_staircase_index & 4 ? 0x18 : 0x16);
 
-  tiledetect_which_y_pos[1] = link_x_coord + (which_staircase_index & 4 ? -15 : 16);
-  tiledetect_which_y_pos[0] = link_y_coord;
+  tiledetect_which_y_pos(1) = link_x_coord + (which_staircase_index & 4 ? -15 : 16);
+  tiledetect_which_y_pos(0) = link_y_coord;
 }
 
 void HandleLinkOnSpiralStairs() {  // 87f2c1
@@ -8606,7 +8606,7 @@ void HandleLinkOnSpiralStairs() {  // 87f2c1
     link_direction_facing = (which_staircase_index & 4) ? 4 : 6;
   }
 
-  int8 xd = link_x_coord - tiledetect_which_y_pos[1];
+  int8 xd = link_x_coord - tiledetect_which_y_pos(1);
   if (xd < 0)
     xd = -xd;
   if (xd)
@@ -8616,7 +8616,7 @@ void HandleLinkOnSpiralStairs() {  // 87f2c1
   if (follower_indicator)
     Follower_Initialize();
 
-  tiledetect_which_y_pos[1] = link_x_coord + ((which_staircase_index & 4) ? -8 : 12);
+  tiledetect_which_y_pos(1) = link_x_coord + ((which_staircase_index & 4) ? -8 : 12);
   some_animation_timer_steps = 1;
   countdown_timer_for_staircases = 6;
   Ancilla_Sfx2_Near(which_staircase_index & 4 ? 25 : 23);
@@ -8640,7 +8640,7 @@ void SpiralStairs_FindLandingSpot() {  // 87f391
     link_actual_vel_x = 0, link_actual_vel_y = 16;
   Link_MovePosition();
   Link_HandleMovingAnimation_StartWithDash();
-  if ((uint8)link_x_coord == (uint8)tiledetect_which_y_pos[1])
+  if ((uint8)link_x_coord == (uint8)tiledetect_which_y_pos(1))
     some_animation_timer_steps = 2;
 }
 

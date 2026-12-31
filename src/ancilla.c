@@ -83,8 +83,6 @@ static const uint8 kMagicPowder_Tab0[40] = {
 #define ether_x2 (*(uint16*)(g_ram+0x1580E))
 #define ether_y3 (*(uint16*)(g_ram+0x15810))
 #define ether_var1 (*(uint8*)(g_ram+0x15812))
-#define ether_y (*(uint16*)(g_ram+0x15813))
-#define ether_x (*(uint16*)(g_ram+0x15815))
 static const uint8 kEther_BlitzOrb_Char[8] = {0x48, 0x48, 0x4a, 0x4a, 0x4c, 0x4c, 0x4e, 0x4e};
 static const uint8 kEther_BlitzOrb_Flags[8] = {0x3c, 0x7c, 0x3c, 0x7c, 0x3c, 0x7c, 0x3c, 0x7c};
 static const uint8 kEther_BlitzSegment_Char[4] = {0x40, 0x42, 0x44, 0x46};
@@ -2587,8 +2585,8 @@ void AncillaAdd_BombosSpell(uint8 a, uint8 y) {  // 88af66
 
   uint8 t = kGeneratedBombosArr[frame_counter];
   t = (t < 0xe0) ? t : t & 0x7f;
-  bombos_x_coord[0] = link_x_coord & ~0xff | t;
-  bombos_y_coord[0] = link_y_coord & ~0xff | t;
+  bombos_x_coord(0) = link_x_coord & ~0xff | t;
+  bombos_y_coord(0) = link_y_coord & ~0xff | t;
 
   static const int16 kBombos_YDelta[4] = {16, 24, -128, -16};
   static const int16 kBombos_XDelta[4] = {-16, -128, 0, 128};
@@ -2766,10 +2764,10 @@ void BombosSpell_ControlBlasting(int kk) {  // 88b40d
 
         uint16 y = kBombosBlasts_Tab[frame_counter & 0x3f];
         uint16 x = kBombosBlasts_Tab[(frame_counter & 0x3f) + 3];
-        bombos_y_coord[j] = y + BG2VOFS_copy2;
-        bombos_x_coord[j] = x + BG2HOFS_copy2;
+        bombos_y_coord(j) = y + BG2VOFS_copy2;
+        bombos_x_coord(j) = x + BG2HOFS_copy2;
 
-        sound_effect_1 = 0xc | kBombos_Sfx[bombos_x_coord[j] >> 5 & 7];
+        sound_effect_1 = 0xc | kBombos_Sfx[bombos_x_coord(j) >> 5 & 7];
       }
     }
     AncillaDraw_BombosBlast(k);
@@ -2817,8 +2815,8 @@ void AncillaDraw_BombosBlast(int k) {  // 88b5e1
     0x60, 0xff, 0xff, 0xff, 0x62, 0x62, 0x62, 0x62, 0x64, 0x64, 0x64, 0x64, 0x66, 0x66, 0x66, 0x66,
     0x68, 0x68, 0x68, 0x68, 0x68, 0x68, 0x68, 0x68, 0x6a, 0x6a, 0x6a, 0x6a, 0x4e, 0x4e, 0x4e, 0x4e,
   };
-  uint16 x = bombos_x_coord[k];
-  uint16 y = bombos_y_coord[k];
+  uint16 x = bombos_x_coord(k);
+  uint16 y = bombos_y_coord(k);
   if (bombos_arr3[k] == 8)
     return;
 

@@ -37,8 +37,8 @@ void TileDetect_Movement_Y(uint16 direction) {  // 87cdcb
   TileDetect_ResetState();
   tiledetect_pit_tile = 0;
 
-  tiledetect_which_y_pos[0] = (link_y_coord + kDetectTiles_tab0[direction]);
-  uint16 y = tiledetect_which_y_pos[0] & tilemap_location_calc_mask;
+  tiledetect_which_y_pos(0) = (link_y_coord + kDetectTiles_tab0[direction]);
+  uint16 y = tiledetect_which_y_pos(0) & tilemap_location_calc_mask;
   uint16 x0 = ((link_x_coord + kDetectTiles_tab1[direction]) & tilemap_location_calc_mask) >> 3;
   uint16 x1 = ((link_x_coord + kDetectTiles_tab2[direction]) & tilemap_location_calc_mask) >> 3;
   uint16 x2 = ((link_x_coord + kDetectTiles_tab3[direction]) & tilemap_location_calc_mask) >> 3;
@@ -55,10 +55,10 @@ void TileDetect_Movement_X(uint16 direction) {  // 87ce2a
 
   uint16 x = ((link_x_coord + kDetectTiles_tab0[direction]) & tilemap_location_calc_mask) >> 3;
   uint16 y0 = ((link_y_coord + kDetectTiles_tab1[direction]) & tilemap_location_calc_mask);
-  tiledetect_which_y_pos[0] = link_y_coord + kDetectTiles_tab2[direction];
-  uint16 y1 = tiledetect_which_y_pos[0] & tilemap_location_calc_mask;
-  tiledetect_which_y_pos[1] = link_y_coord + kDetectTiles_tab3[direction];
-  uint16 y2 = tiledetect_which_y_pos[1] & tilemap_location_calc_mask;
+  tiledetect_which_y_pos(0) = link_y_coord + kDetectTiles_tab2[direction];
+  uint16 y1 = tiledetect_which_y_pos(0) & tilemap_location_calc_mask;
+  tiledetect_which_y_pos(1) = link_y_coord + kDetectTiles_tab3[direction];
+  uint16 y2 = tiledetect_which_y_pos(1) & tilemap_location_calc_mask;
   TileDetection_Execute(x, y0, 1);
   TileDetection_Execute(x, y1, 2);
   TileDetection_Execute(x, y2, 4);

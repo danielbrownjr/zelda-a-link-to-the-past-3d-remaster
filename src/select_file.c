@@ -130,7 +130,7 @@ void SelectFile_Func16() {
       sound_effect_2 = 0x22;
       sound_effect_1 = 0x0;
       int k = subsubmodule_index;
-      selectfile_arr1[k] = 0;
+      selectfile_arr1(k) = 0;
       memset(g_zenv.sram + k * 0x500, 0, 0x500);
       memset(g_zenv.sram + k * 0x500 + 0xf00, 0, 0x500);
       ZeldaWriteSram();
@@ -229,7 +229,7 @@ void Module_SelectFile_0() {  // 8ccd9d
 }
 
 void FileSelect_ReInitSaveFlagsAndEraseTriforce() {  // 8ccdf2
-  memset(selectfile_arr1, 0, 6);
+  memset(&BYTE(selectfile_arr1(0)), 0, 6);
   FileSelect_EraseTriforce();
 }
 
@@ -316,7 +316,7 @@ void FileSelect_Main() {  // 8ccebd
 
   for (int k = 0; k < 3; k++) {
     if (*(uint16 *)(cart + k * 0x500 + 0x3E5) == 0x55AA) {
-      selectfile_arr1[k] = 1;
+      selectfile_arr1(k) = 1;
       SelectFile_Func5_DrawOams(k);
       SelectFile_Func6_DrawOams2(k);
       SelectFile_Func17(k);
@@ -341,7 +341,7 @@ void FileSelect_Main() {  // 8ccebd
     sound_effect_1 = 0x2c;
     if (selectfile_R16 < 3) {
       selectfile_R17 = 0;
-      if (!selectfile_arr1[selectfile_R16]) {
+      if (!selectfile_arr1(selectfile_R16)) {
         main_module_index = 4;
         submodule_index = 0;
         subsubmodule_index = 0;
@@ -351,7 +351,7 @@ void FileSelect_Main() {  // 8ccebd
         WORD(g_ram[0]) = selectfile_R16 * 0x500;
         CopySaveToWRAM();
       }
-    } else if (selectfile_arr1[0] | selectfile_arr1[1] | selectfile_arr1[2]) {
+    } else if (selectfile_arr1(0) | selectfile_arr1(1) | selectfile_arr1(2)) {
       main_module_index = (selectfile_R16 == 3) ? 2 : 3;
       selectfile_R16 = 0;
       submodule_index = 0;
@@ -380,7 +380,7 @@ void Module_CopyFile_2() {  // 8cd06e
   INIDISP_copy = 0xf;
   nmi_disable_core_updates = 0;
   int i = 0;
-  for (; selectfile_arr1[i] == 0; i++) {}
+  for (; selectfile_arr1(i) == 0; i++) {}
   selectfile_R16 = i;
 }
 
@@ -441,7 +441,7 @@ void CopyFile_SelectionAndBlinker() {  // 8cd13f
   memcpy(vram_upload_data, kCopyFile_SelectionAndBlinker_Tab, 173);
 
   for (int k = 0; k != 3; k++) {
-    if (selectfile_arr1[k] & 1) {
+    if (selectfile_arr1(k) & 1) {
       const uint16 *name = (uint16 *)(g_zenv.sram + 0x500 * k + kSrmOffs_Name);
       uint16 *dst = vram_upload_data + kCopyFile_SelectionAndBlinker_Dst[k] / 2;
       for (int i = 0; i != 6; i++) {
@@ -463,13 +463,13 @@ void CopyFile_SelectionAndBlinker() {  // 8cd13f
           k = 3;
           break;
         }
-      } while (!selectfile_arr1[k]);
+      } while (!selectfile_arr1(k));
     } else {
       do {
         k++;
         if (k >= 4)
           k = 0;
-      } while (k != 3 && !selectfile_arr1[k]);
+      } while (k != 3 && !selectfile_arr1(k));
     }
     selectfile_R16 = k;
     sound_effect_2 = 0x20;
@@ -539,7 +539,7 @@ void CopyFile_TargetSelectionAndBlink() {  // 8cd27b
     dst[0] = t;
     dst[10] = t + 0x10;
     dst += 2;
-    if (selectfile_arr1[k]) {
+    if (selectfile_arr1(k)) {
       const uint16 *name = (uint16 *)(g_zenv.sram + 0x500 * k + kSrmOffs_Name);
       for (int i = 0; i != 6; i++) {
         uint16 t = *name++ + 0x1800;
@@ -603,7 +603,7 @@ void CopyFile_HandleConfirmation() {  // 8cd371
     sound_effect_1 = 0x2c;
     if (selectfile_R16 == 0) {
       memcpy(g_zenv.sram + (selectfile_R18 >> 1) * 0x500, g_zenv.sram + (selectfile_R20 >> 1) * 0x500, 0x500);
-      selectfile_arr1[(selectfile_R18 >> 1)] = 1;
+      selectfile_arr1((selectfile_R18 >> 1)) = 1;
       ZeldaWriteSram();
     }
     ReturnToFileSelect();
@@ -627,7 +627,7 @@ void KILLFile_SetUp() {  // 8cd49a
   INIDISP_copy = 0xf;
   nmi_disable_core_updates = 0;
   int i = 0;
-  for (; selectfile_arr1[i] == 0; i++) {}
+  for (; selectfile_arr1(i) == 0; i++) {}
   selectfile_R16 = i;
 }
 
@@ -675,7 +675,7 @@ void KILLFile_ChooseTarget() {  // 8cd4ba
   static const uint8 kKILLFile_ChooseTarget_FaerieY[4] = {103, 127, 151, 191};
   memcpy(vram_upload_data, kKILLFile_ChooseTarget_Tab, 253);
   for (int k = 0; k < 3; k++) {
-    if (selectfile_arr1[k])
+    if (selectfile_arr1(k))
       SelectFile_Func17(k);
   }
 
@@ -689,13 +689,13 @@ void KILLFile_ChooseTarget() {  // 8cd4ba
           k = 3;
           break;
         }
-      } while (!selectfile_arr1[k]);
+      } while (!selectfile_arr1(k));
     } else {
       do {
         k++;
         if (k >= 4)
           k = 0;
-      } while (k != 3 && !selectfile_arr1[k]);
+      } while (k != 3 && !selectfile_arr1(k));
     }
     sound_effect_2 = 0x20;
   }

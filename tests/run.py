@@ -3,6 +3,7 @@
 import argparse
 import ast
 import os
+import re
 from pathlib import Path
 import runpy
 import stat
@@ -139,11 +140,26 @@ def test_packaging_import():
         raise RuntimeError("the frozen preparation entry point omits ctypes.wintypes")
     print("PASS explicit frozen Windows ctypes.wintypes import", flush=True)
 
+def test_word_definitions():
+    source = Path(__file__).resolve().parents[1] / "src" / "variables.h"
+    # Recognize raw pointer casts (including indexed fields) and raw WORD macros.
+    raw_word = re.compile(
+        r"(?:\(\s*u?int(?:16|32|64)\s*\*\s*\)\s*\(*|\b(?:D?WORD)\s*\(\s*)"
+        r"g_ram\s*[+\[]\s*(0[xX][0-9a-fA-F]+|[0-9]+)"
+    )
+    for number, line in enumerate(source.read_text().splitlines(), 1):
+        if line.lstrip().startswith("#define") and any(
+            int(offset, 0) % 2 for offset in raw_word.findall(line)
+        ):
+            raise RuntimeError(f"{source.name}:{number}: raw word at odd RAM offset")
+    print("PASS no raw odd-offset RAM word definitions", flush=True)
+
+
 def test_frame_parity(harness, work, gl):
     run([harness, "parity", work / "gl"], work, gl)
     run([harness, "gles-parity", work / "gles"], work, gl | {"MESA_GLES_VERSION_OVERRIDE": "3.0"})
     header = b"P6\n200 200\n255\n"
-    for name in ("flat", "terrain", "stage"):
+    for name in ("flat", "terrain", "grove", "stage"):
         frames = [(work / f"{profile}-{name}.ppm").read_bytes() for profile in ("gl", "gles")]
         if any(not frame.startswith(header) or len(frame) != len(header) + 200 * 200 * 3 for frame in frames):
             raise RuntimeError(f"invalid {name} fixture output")
@@ -180,6 +196,7 @@ def main():
             bps = b"BPS1\x83\x83\x80\x88" + struct.pack("<II", zlib.crc32(payload), zlib.crc32(payload))
             (work / "copy.bps").write_bytes(bps + struct.pack("<I", zlib.crc32(bps)))
             run([harness, "native"], work, env)
+            test_word_definitions()
             run([harness, "packed-words"], work, env)
             run([harness, "persistence"], work, env)
             run([harness, "sram"], work, env, diagnostic="PASS SRAM compatibility")
@@ -200,10 +217,12 @@ def main():
             for case in ("viewport", "shader", "effect"):
                 run([harness, case, shader], work, gl)
             run([harness, "shader-init"], work, gl, diagnostic="HD-2D")
+            run([harness, "error-attribution"], work, gl, diagnostic="OpenGL frame draw failed")
             run([harness, "recreate"], work, gl, diagnostic="PASS software GL recreate")
             for case in ("staging-failure", "texture-failure", "fbo-failure", "buffer-failure", "link-failure"):
                 run([harness, case], work, gl, diagnostic=f"PASS software GL {case}")
             es = gl | {"MESA_GLES_VERSION_OVERRIDE": "3.0"}
+            run([harness, "gles-error-attribution"], work, es, diagnostic="OpenGL frame draw failed")
             run([harness, "gles-recreate"], work, es, diagnostic="PASS software GLES recreate")
             run([harness, "gles-shader", shader], work, es, diagnostic="PASS software GLES shader")
             run([harness, "gles-post-effects"], work, es, diagnostic="PASS software GLES post-effects")

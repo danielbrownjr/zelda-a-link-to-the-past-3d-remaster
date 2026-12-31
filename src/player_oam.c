@@ -1218,13 +1218,13 @@ void LinkOam_UnusedWeaponSettings(int r4loc, uint8 oam_x, uint8 oam_y) {  // 8da
 }
 
 void LinkOam_DrawDungeonFallShadow(int r4loc, uint8 xcoord) {  // 8dae3b
-  uint8 yd = tiledetect_which_y_pos[0] - 12 - link_y_coord;
+  uint8 yd = tiledetect_which_y_pos(0) - 12 - link_y_coord;
   int yv = yd >= 240 ? 0 :
            yd >= 96 ? 2 :
            yd >= 48 ? 1 : 0;
 
   xcoord += kPlayerOam_DrawOam_2X[yv];
-  uint8 ycoord = tiledetect_which_y_pos[0] - 12 - BG2VOFS_copy2 + 29;
+  uint8 ycoord = tiledetect_which_y_pos(0) - 12 - BG2VOFS_copy2 + 29;
   int oam_pos = ((draw_water_ripples_or_grass ? kShadow_oam_indexes_1 : kShadow_oam_indexes_0)[r4loc] + sort_sprites_offset_into_oam_buffer)>>2;
 
   yv *= 2;

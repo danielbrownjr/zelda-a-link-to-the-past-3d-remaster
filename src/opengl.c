@@ -41,9 +41,20 @@ static void GL_APIENTRY MessageCallback(GLenum source,
           type, severity, message);
 }
 
+static bool ReportGraphicsErrors(const char *operation) {
+  bool failed = false;
+  GLenum error;
+  while ((error = glGetError()) != GL_NO_ERROR) {
+    fprintf(stderr, "OpenGL %s (GL 0x%x).\n", operation, error);
+    failed = true;
+  }
+  return failed;
+}
+
 // Waiting for the screen keeps pictures whole. The main loop still keeps the time: a picture that comes late
 // is followed by one left out, and on a faster screen the game is not faster.
 static void SwapWindow(void) {
+  ReportGraphicsErrors("frame draw failed");
   const int wanted = g_config.disable_frame_delay || g_hd2d_prefs.vsync;
   if (wanted != g_swap_interval)
     SDL_GL_SetSwapInterval(g_swap_interval = wanted);
@@ -342,6 +353,7 @@ static void OpenGLRenderer_EndDraw() {
   Hd2d_DrawNotice((unsigned *)g_screen_buffer, g_draw_width, g_draw_height, 16);
   if (!g_was_3d && g_draw_height > 40)
     Hd2d_DrawFps((unsigned *)g_screen_buffer, g_draw_width, 4, g_draw_height - 19, 16);
+  ReportGraphicsErrors("error pending before frame upload");
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, g_texture.gl_texture);
   const GLenum format = g_opengl_es ? GL_RGBA : GL_BGRA;
@@ -359,9 +371,7 @@ static void OpenGLRenderer_EndDraw() {
     g_texture.height = g_draw_height;
   }
 
-  const GLenum upload_error = glGetError();
-  if (upload_error != GL_NO_ERROR) {
-    fprintf(stderr, "OpenGL frame upload failed (GL 0x%x). Skipping this frame.\n", upload_error);
+  if (ReportGraphicsErrors("frame upload failed")) {
     g_texture.width = g_texture.height = 0;
     return;
   }

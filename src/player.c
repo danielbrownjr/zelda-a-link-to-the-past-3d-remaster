@@ -1543,7 +1543,7 @@ endif_1:
     }
     BYTE(dungeon_room_index_prev) = dungeon_room_index;
     BYTE(dungeon_room_index) = dung_hdr_travel_destinations[0];
-    tiledetect_which_y_pos[0] = link_y_coord;
+    tiledetect_which_y_pos(0) = link_y_coord;
     link_y_coord = link_y_coord - y - 0x10;
     if (player_is_indoors) {
       HandleLayerOfDestination();
@@ -1582,11 +1582,11 @@ void HandleDungeonLandingFromPit() {  // 879520
     link_this_controls_sprite_oam = 6;
   link_direction = 4;
   Link_HandleVelocity();
-  if (sign16(link_y_coord) && !sign16(tiledetect_which_y_pos[0])) {
-    if (!sign16(-link_y_coord + tiledetect_which_y_pos[0]))
+  if (sign16(link_y_coord) && !sign16(tiledetect_which_y_pos(0))) {
+    if (!sign16(-link_y_coord + tiledetect_which_y_pos(0)))
       return;
   } else {
-    if (tiledetect_which_y_pos[0] >= link_y_coord)
+    if (tiledetect_which_y_pos(0) >= link_y_coord)
       return;
   }
   //exploration glitch could also be armed without quitting
@@ -1594,7 +1594,7 @@ void HandleDungeonLandingFromPit() {  // 879520
   if (enhanced_features0 & kFeatures0_MiscBugFixes) {
     about_to_jump_off_ledge = 0;
   }
-  link_y_coord = tiledetect_which_y_pos[0];
+  link_y_coord = tiledetect_which_y_pos(0);
   link_animation_steps = 0;
   link_speed_modifier = 0;
   link_this_controls_sprite_oam = 0;
@@ -4605,7 +4605,7 @@ void Link_BonkAndSmash() {  // 87c1a1
 }
 
 void Link_AddInVelocityYFalling() {  // 87c1e4
-  link_y_coord -= (tiledetect_which_y_pos[0] & 7) - (sign8(link_y_vel) ? 8 : 0);
+  link_y_coord -= (tiledetect_which_y_pos(0) & 7) - (sign8(link_y_vel) ? 8 : 0);
 }
 
 // Adjust X coord to fit through door
@@ -5580,11 +5580,11 @@ uint8 PushBlock_GetTargetTileFlag(uint16 x, uint16 y) {  // 87e026
 }
 
 void FlagMovingIntoSlopes_Y() {  // 87e076
-  int8 y = (tiledetect_which_y_pos[0] & 7);
+  int8 y = (tiledetect_which_y_pos(0) & 7);
   uint8 o = (tiledetect_diag_state * 4) + ((link_x_coord - ((R12 & 4) != 0)) & 7);
 
   if (tiledetect_diagonal_tile & 5) {
-    int8 ym = tiledetect_which_y_pos[0] & 7;
+    int8 ym = tiledetect_which_y_pos(0) & 7;
 
     if (enhanced_features0 & kFeatures0_MiscBugFixes) {
       if (tiledetect_diag_state & 2) {
@@ -5630,7 +5630,7 @@ void FlagMovingIntoSlopes_Y() {  // 87e076
 
 void FlagMovingIntoSlopes_X() {  // 87e112
   int8 x = (link_x_coord - (tiledetect_diag_state == 6)) & 7;
-  uint8 o = (tiledetect_diag_state * 4) + (tiledetect_which_y_pos[(R12 & 4) ? 1 : 0] & 7);
+  uint8 o = (tiledetect_diag_state * 4) + (tiledetect_which_y_pos((R12 & 4) ? 1 : 0) & 7);
 
   if (tiledetect_diagonal_tile & 5) {
     int8 xm = link_x_coord & 7;
