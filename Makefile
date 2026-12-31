@@ -15,7 +15,7 @@ else
     SDLFLAGS:=$(shell sdl2-config --libs) -lm -pthread
 endif
 
-.PHONY: all clean clean_obj clean_gen test-terrain
+.PHONY: all clean clean_obj clean_gen test-terrain test-draw-ranges test-draw-ranges-render
 
 all: $(TARGET_EXEC) zelda3_assets.dat
 $(TARGET_EXEC): $(OBJS) $(RES)
@@ -35,7 +35,7 @@ zelda3_assets.dat:
 
 clean: clean_obj clean_gen
 clean_obj:
-	@$(RM) $(OBJS) $(TARGET_EXEC) tests/terrain-test.out
+	@$(RM) $(OBJS) $(TARGET_EXEC) tests/terrain-test.out tests/draw-ranges-test.out tests/draw-ranges-render.out
 clean_gen:
 	@$(RM) $(RES) zelda3_assets.dat assets/zelda3_assets.dat assets/*.txt tables/*.png assets/sprites/*.png assets/*.yaml
 	@rm -rf assets/__pycache__ assets/dungeon assets/img assets/overworld assets/sound
@@ -50,3 +50,16 @@ test-terrain: tests/terrain-test.out
 
 tests/terrain-test.out: tests/terrain-test.cpp hd2d/terrain.o hd2d/rooms.o hd2d/towers.o hd2d/grove.o hd2d/pipes.o
 	$(CXX) -std=c++17 $(CFLAGS) $^ -o $@ $(LDFLAGS)
+
+test-draw-ranges: tests/draw-ranges-test.out
+	./tests/draw-ranges-test.out
+
+tests/draw-ranges-test.out: tests/draw-ranges-test.cpp hd2d/draw_ranges.h third_party/gl_core/gl_core_3_1.h
+	$(CXX) -std=c++17 $(CFLAGS) $< -o $@ $(LDFLAGS)
+
+# Opt-in ROM-free renderer fixture (SDL desktop OpenGL, GNU linker wrapping).
+tests/draw-ranges-render.out: tests/draw-ranges-render.cpp $(OBJS)
+	$(CXX) -std=c++17 $(CFLAGS) $^ -o $@ $(LDFLAGS) $(SDLFLAGS) -Wl,--wrap=main,--wrap=Hd2dScene_Capture,--wrap=Hd2dStage_Capture,--wrap=Dungeon_ObjectTiles
+
+test-draw-ranges-render: tests/draw-ranges-render.out
+	$(PYTHON) tests/draw-ranges-render.py ./tests/draw-ranges-render.out

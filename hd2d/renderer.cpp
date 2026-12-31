@@ -20,6 +20,7 @@
 #include "hd2d/weather.h"
 #include <ctime>
 #include "hd2d/drama.h"
+#include "hd2d/draw_ranges.h"
 #include "hd2d/settings.h"
 #include "hd2d/hd2d.h"
 #include "hd2d/notice.h"
@@ -2061,7 +2062,7 @@ void Renderer::DrawGeometry(const Shader &sh) {
       if (!nowhere_ && !from.empty()) glMultiDrawArrays(GL_TRIANGLES, from.data(), many.data(), (GLsizei)from.size());
       count[2] = 0;
     }
-    glMultiDrawArrays(GL_TRIANGLES, first, count, Terrain::kLayers);
+    DrawNonemptyRanges<Terrain::kLayers>(GL_TRIANGLES, first, count);
     if (fades_) DrawFading(sh);
     DrawSprites(&sh == scene_sh_);
     if (&sh == scene_sh_) DrawCloak(sh);
@@ -2074,9 +2075,9 @@ void Renderer::DrawGeometry(const Shader &sh) {
   // In the stencil: 0 nothing but the pattern far below, 2 the room, 3 a figure, 6 a thing.
   glEnable(GL_STENCIL_TEST), glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
   glStencilFunc(GL_ALWAYS, 0, 3), sh.Set("uSouth", 3.0f);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
   glStencilFunc(GL_ALWAYS, 2, 3), sh.Set("uSouth", 0.0f), sh.Set("uFront", reveal_ > 0 ? 1.0f : 0.0f);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
   glStencilFunc(GL_ALWAYS, 6, 7);
   glDrawArrays(GL_TRIANGLES, first[2], count[2]);
   glStencilFunc(GL_ALWAYS, 3, 7);
@@ -2087,27 +2088,27 @@ void Renderer::DrawGeometry(const Shader &sh) {
   // Around Link they are nearly gone.
   sh.Set("uSouth", 1.0f), sh.Set("uGlass", 1.0f), sh.Set("uWallTop", terrain_.wall_top()), glStencilFunc(GL_EQUAL, 2, 5);
   glEnablei(GL_BLEND, 0), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-  glBindVertexArray(ground_.vao), glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  glBindVertexArray(ground_.vao), DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
   sh.Set("uGlass", 0.6f), glStencilFunc(GL_EQUAL, 6, 5);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
   // Last the pattern around the room: over them, but one can see through it.
   glStencilFunc(GL_EQUAL, 0, 5), glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
   sh.Set("uSouth", 2.0f), sh.Set("uGlass", 1.0f);
   glEnable(GL_BLEND), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
   sh.Set("uGlass", 0.65f), glStencilFunc(GL_EQUAL, 1, 1);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
   glStencilFunc(GL_EQUAL, 4, 4);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
   // Right behind a southern edge: closed where nothing is below.
   sh.Set("uSouth", 4.0f), sh.Set("uGlass", 1.0f), glStencilFunc(GL_EQUAL, 0, 3);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
   sh.Set("uGlass", 0.8f), glStencilFunc(GL_EQUAL, 2, 7);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
   sh.Set("uGlass", 0.4f), glStencilFunc(GL_EQUAL, 6, 7);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
   sh.Set("uGlass", 0.25f), glStencilFunc(GL_EQUAL, 3, 3);
-  glMultiDrawArrays(GL_TRIANGLES, first, count, 2);
+  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
   glDisable(GL_BLEND), glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   sh.Set("uSouth", 0.0f), glDisable(GL_STENCIL_TEST);
 }
@@ -2118,7 +2119,7 @@ void Renderer::DrawFading(const Shader &sh) {
   GLsizei count[Terrain::kLayers];
   for (int i = 0; i < Terrain::kLayers; i++) fades_->terrain.Rows(i, view_top_, view_bottom_, &first[i], &count[i]);
   sh.Set("uShare", -std::max(new_share_, 0.001f)), sh.Set("uLevel", fades_level_), BindTex(0, fades_->map.tex());
-  glBindVertexArray(fades_->vao), glMultiDrawArrays(GL_TRIANGLES, first, count, Terrain::kLayers);
+  glBindVertexArray(fades_->vao), DrawNonemptyRanges<Terrain::kLayers>(GL_TRIANGLES, first, count);
   sh.Set("uShare", 0.0f), sh.Set("uLevel", 0.0f), BindTex(0, ground_.map.tex());
   glBindVertexArray(ground_.vao);
 }
@@ -2127,7 +2128,7 @@ void Renderer::DrawFading(const Shader &sh) {
 void Renderer::DrawFront(const Shader &sh, const GLint *first, const GLsizei *count) {
   glBindVertexArray(ground_.vao);
   auto draw = [&](float front) {
-    sh.Set("uFront", front), glMultiDrawArrays(GL_TRIANGLES, first, count, Terrain::kLayers);
+    sh.Set("uFront", front), DrawNonemptyRanges<Terrain::kLayers>(GL_TRIANGLES, first, count);
     if (crown_count_) glBindVertexArray(spr_vao_), glDrawArrays(GL_TRIANGLES, crown_first_, crown_count_), glBindVertexArray(ground_.vao);
   };
   glStencilFunc(GL_ALWAYS, 0, 7), glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP), glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
