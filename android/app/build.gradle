@@ -88,7 +88,7 @@ android.testOptions.unitTests {
     includeAndroidResources = true
     all {
         systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
-        systemProperty 'user.home', layout.buildDirectory.dir('test-home').get().asFile.absolutePath
+        systemProperty 'user.home', layout.buildDirectory.get().asFile.absolutePath
     }
 }
 

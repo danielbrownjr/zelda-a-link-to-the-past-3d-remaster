@@ -3,17 +3,57 @@
 
 Install the desktop test prerequisites in tests/README.md and use a C compiler with
 UBSan. From the repository root, run make -j2 tests/hyrule-test and then
-python3 android/tests/run-native-startup.py. The probe writes only to temporary storage.
+python3 android/tests/run-native-startup.py. With --compiler also install Pillow
+and PyYAML as in the Android build. The probe writes only to temporary storage.
 """
+import argparse
+import os
 from pathlib import Path
+import re
 import shlex
 import struct
 import subprocess
+import sys
 import tempfile
 import zlib
 
 
+def reserialize(root, work, fixture):
+    """Send the 165 synthetic records through the actual desktop/Android writer."""
+    sys.path.insert(0, str(root / "assets"))
+    import util
+    util.ROM = None
+    import compile_resources
+    keys = re.findall(r"^#define (\w+)(?:\(idx\))? (?:\(\(.+?\)g_asset_ptrs\[|FindInAssetArray\()(\d+)",
+                      (root / "src/assets.h").read_text(), re.MULTILINE)
+    count, key_size = struct.unpack_from("<II", fixture, 80)
+    assert len(keys) == count and key_size == 0
+    offset = 88 + 4 * count
+    for index, (key, number) in enumerate(keys):
+        assert int(number) == index
+        size, = struct.unpack_from("<I", fixture, 88 + index * 4)
+        offset = (offset + 3) & ~3
+        compile_resources.add_asset_uint8(key, fixture[offset:offset + size])
+        offset += size
+    assert offset == len(fixture)
+    directory = work / "serialized/assets"
+    directory.mkdir(parents=True)
+    cwd = Path.cwd()
+    try:
+        os.chdir(directory)
+        compile_resources.write_assets_to_file()
+    finally:
+        os.chdir(cwd)
+    result = (directory.parent / "zelda3_assets.dat").read_bytes()
+    assert result[:84] == fixture[:84] and len(result) > len(fixture)
+    print("PASS shared writer serialized", count, "synthetic entries with canonical keys")
+    return result
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compiler", action="store_true")
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     harness = root / "tests/hyrule-test"
     if not harness.is_file():
@@ -40,6 +80,9 @@ def main():
         valid = (work / "synthetic-good-assets.dat").read_bytes()
         short = (work / "zelda3_assets.dat").read_bytes()
         assert short == valid[:-1]
+        if args.compiler:
+            valid = reserialize(root, work, valid)
+            short = valid[:-1]
         files = work / "files"
         files.mkdir()
         engine = files / "engine"

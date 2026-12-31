@@ -364,6 +364,7 @@ int main(int argc, char** argv) {
     PocketHyrule_Log("Validated game data is required.");
     return 1;
   }
+  PocketHyrule_Log("Shared game data validated");
   struct stat saves;
   if ((mkdir("saves", 0700) != 0 && errno != EEXIST) || lstat("saves", &saves) != 0 ||
       !S_ISDIR(saves.st_mode) || access("saves", R_OK | W_OK | X_OK) != 0) {
@@ -533,7 +534,14 @@ int main(int argc, char** argv) {
   SDL_AudioDeviceID device = 0;
   SDL_AudioSpec want = { 0 }, have;
   g_audio_mutex = SDL_CreateMutex();
-  if (!g_audio_mutex) Die("No mutex");
+  if (!g_audio_mutex) {
+#ifdef __ANDROID__
+    PocketHyrule_LogSdlError("Audio synchronization unavailable. Restart the session.");
+    goto STARTUP_FAIL;
+#else
+    Die("No mutex");
+#endif
+  }
 
   if (g_config.enable_audio) {
     want.freq = g_config.audio_freq;
@@ -544,6 +552,7 @@ int main(int argc, char** argv) {
     device = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
     if (device == 0) {
 #ifdef __ANDROID__
+      g_config.enable_audio = false;
       PocketHyrule_LogSdlError("Cannot open an audio device. Continuing muted.");
 #else
       printf("Failed to open audio device: %s\n", SDL_GetError());
@@ -554,7 +563,11 @@ int main(int argc, char** argv) {
       g_frames_per_block = (534 * have.freq) / 32000;
       g_audiobuffer = malloc(g_frames_per_block * have.channels * sizeof(int16));
       if (!g_audiobuffer) {
+#ifdef __ANDROID__
+        PocketHyrule_Log("Audio buffer unavailable. Free memory or turn off game audio.");
+#else
         fprintf(stderr, "Could not allocate the audio buffer.\n");
+#endif
         SDL_CloseAudioDevice(device);
         goto STARTUP_FAIL;
       }
@@ -577,6 +590,10 @@ int main(int argc, char** argv) {
   for (int i = 0; i < SDL_NumJoysticks(); i++)
     OpenOneGamepad(i);
 
+#ifdef __ANDROID__
+  PocketHyrule_Log(device ? "Audio device opened" : "Game audio off");
+  PocketHyrule_Log(g_gamepad ? "Controller opened" : "No controller open at startup");
+#endif
   bool running = true;
   SDL_Event event;
   uint32 lastTick = SDL_GetTicks();
@@ -781,7 +798,7 @@ int main(int argc, char** argv) {
 #endif
 
 STARTUP_FAIL:
-  SDL_DestroyMutex(g_audio_mutex);
+  if (g_audio_mutex) SDL_DestroyMutex(g_audio_mutex);
   g_renderer_funcs.Destroy();
   SDL_DestroyWindow(window);
   SDL_Quit();

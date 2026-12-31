@@ -8,6 +8,7 @@ on:
     - fix/hyrule-00b2-simulation
     - feat/hyrule-00b3-graphics-portability
     - feat/hyrule-01-android-bootstrap
+    - feat/hyrule-02-standalone-gameplay
   pull_request:
   workflow_dispatch:
 
@@ -49,6 +50,10 @@ jobs:
       run: |
         cc -Werror=misleading-indentation -I . $(sdl2-config --cflags) -fsyntax-only hd2d/scene.c
         make -j2 test-rom-free
+        cc -std=c17 -I. -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-stick.c -o "$RUNNER_TEMP/test-stick"
+        "$RUNNER_TEMP/test-stick"
+        python3 -m pip install Pillow==11.0.0 PyYAML==6.0.3
+        python3 android/tests/run-native-startup.py --compiler
     - name: AddressSanitizer terrain regression
       if: ${{ matrix.name == 'Linux' }}
       env:
@@ -60,7 +65,7 @@ jobs:
 
   build-android:
     name: Android ARM64 debug
-    if: github.ref == 'refs/heads/feat/hyrule-01-android-bootstrap'
+    if: github.ref == 'refs/heads/feat/hyrule-01-android-bootstrap' || github.ref == 'refs/heads/feat/hyrule-02-standalone-gameplay'
     # This hosted image includes the Android SDK and its command-line tools.
     runs-on: ubuntu-24.04
     steps:
@@ -71,6 +76,14 @@ jobs:
       with:
         distribution: temurin
         java-version: '17.0.21+9'
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.13'
+    - name: Verify import and adventure storage with synthetic inputs
+      run: |
+        sh android/tests/run-game-import.sh
+        sh android/tests/run-adventure-store.sh
+        python3 -m pip install Pillow==11.0.0 PyYAML==6.0.3
     - name: Install pinned SDK packages
       run: |
         sdk_manager=$(find "${ANDROID_HOME:?}/cmdline-tools" -type f -name sdkmanager -print -quit)
@@ -80,5 +93,6 @@ jobs:
       working-directory: android
       run: |
         ./prepare-sdl.sh
-        ./gradlew --no-daemon --max-workers=2 :app:assembleDebug
+        ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest :app:assembleDebug
+        python3 tests/test-compiler.py
         ./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk

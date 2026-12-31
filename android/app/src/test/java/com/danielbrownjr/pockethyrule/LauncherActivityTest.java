@@ -60,14 +60,16 @@ public final class LauncherActivityTest {
     }
 
     private void assertFocus(String label) {
-        View focused = activity.getCurrentFocus();
-        assertTrue("Expected a focused launcher action", focused instanceof Button);
+        // Deliver the layout frame after the async worker rebuilds the actions.
+        shadowOf(Looper.getMainLooper()).idleFor(40, java.util.concurrent.TimeUnit.MILLISECONDS);
+        View focused = activity.getWindow().getDecorView().findFocus();
+        assertTrue("Expected " + label + ", focus was " + focused, focused instanceof Button);
         assertEquals(label, ((Button) focused).getText().toString().replaceAll("\\s+", " "));
     }
 
     private void move(int direction, String expected) {
         // Exercise Android's directional focus search on the actual view hierarchy.
-        View next = activity.getCurrentFocus().focusSearch(direction);
+        View next = activity.getWindow().getDecorView().findFocus().focusSearch(direction);
         assertNotNull(next);
         assertTrue(next.requestFocus(direction));
         assertFocus(expected);
@@ -76,7 +78,7 @@ public final class LauncherActivityTest {
     private void press(int key) {
         assertTrue(activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, key)));
         assertTrue(activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, key)));
-        shadowOf(Looper.getMainLooper()).idle();
+        shadowOf(Looper.getMainLooper()).idleFor(40, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
     @Test public void directionalFocusWrapsAndControllerButtonsToggleAudioAndReturn() {
@@ -135,5 +137,25 @@ public final class LauncherActivityTest {
         assertTrue(launch.intent.getBooleanExtra(EngineActivity.GRAPHICS_CHECK, false));
         assertTrue(launch.intent.getBooleanExtra(EngineActivity.MUTE, false));
         assertNull("Duplicate engine session", shadowOf(activity).getNextStartedActivityForResult());
+    }
+
+    @Test public void simulatedValidatedAdventureStartsOnlyOneGameplaySession() {
+        // Drive only the launcher presentation. No game data or native activity is loaded here.
+        LauncherWork work = (LauncherWork) activity.onRetainNonConfigurationInstance();
+        work.status = AppStorage.AssetStatus.READY;
+        work.hasSave = false;
+        work.render.run();
+        move(View.FOCUS_UP, "Play");
+        work.hasSave = true;
+        work.render.run();
+        assertFocus("Continue");
+        press(KeyEvent.KEYCODE_BUTTON_A);
+        press(KeyEvent.KEYCODE_BUTTON_A);
+        var launch = shadowOf(activity).getNextStartedActivityForResult();
+        assertNotNull(launch);
+        assertEquals(EngineActivity.class.getName(), launch.intent.getComponent().getClassName());
+        assertFalse(launch.intent.getBooleanExtra(EngineActivity.GRAPHICS_CHECK, true));
+        assertFalse(launch.intent.getBooleanExtra(EngineActivity.MUTE, true));
+        assertNull(shadowOf(activity).getNextStartedActivityForResult());
     }
 }

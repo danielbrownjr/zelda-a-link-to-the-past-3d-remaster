@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ImageView;
@@ -92,7 +93,7 @@ public final class LauncherActivity extends Activity {
         state.putBoolean("settings", preferences);
         state.putBoolean("picking", picking);
         state.putBoolean("launching", launching);
-        if (getCurrentFocus() != null) state.putInt("focus", getCurrentFocus().getId());
+        if (content.findFocus() != null) state.putInt("focus", content.findFocus().getId());
         super.onSaveInstanceState(state);
     }
 
@@ -159,7 +160,7 @@ public final class LauncherActivity extends Activity {
     private void render() {
         int focus = nextFocus;
         nextFocus = View.NO_ID;
-        if (focus == View.NO_ID && getCurrentFocus() != null) focus = getCurrentFocus().getId();
+        if (focus == View.NO_ID && content.findFocus() != null) focus = content.findFocus().getId();
         actions.clear();
         content.removeAllViews();
         if (returned && !work.checking) {
@@ -248,7 +249,7 @@ public final class LauncherActivity extends Activity {
                 key == KeyEvent.KEYCODE_ESCAPE) {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
                 if (key == KeyEvent.KEYCODE_BUTTON_A) {
-                    View focused = getCurrentFocus();
+                    View focused = content.findFocus();
                     if (focused instanceof Button && focused.isEnabled()) focused.performClick();
                 } else onBackPressed();
             }
@@ -285,7 +286,13 @@ public final class LauncherActivity extends Activity {
         button.setText(label);
         button.setAllCaps(false);
         button.setTextSize(16);
-        button.setFocusable(true);
+        button.setFocusableInTouchMode(true);
+        // Keep a visible controller target after touch. Move focus on down, so
+        // the first tap on a different button still activates on release.
+        button.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) view.requestFocus();
+            return false;
+        });
         button.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         button.setPadding(dp(16), 0, dp(16), 0);
         button.setMinimumHeight(dp(50));
