@@ -158,7 +158,7 @@ public:
     const bool fog = mood_ == kHd2dMood_WoodsFog || mood_ == kHd2dMood_GroveFog;
     const bool hazy = Hd2d_Shows(kHd2dFx_Fog), weather = Hd2d_Shows(kHd2dFx_Weather), animals = Hd2d_Shows(kHd2dFx_Animals), drift = Hd2d_Shows(kHd2dFx_Drift), details = Hd2d_Shows(kHd2dFx_Details);
 
-    glEnable(GL_BLEND), glDepthMask(GL_FALSE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glEnablei(GL_BLEND, 0), glDepthMask(GL_FALSE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     sheet_->Use(), sheet_->Set("uViewProj", vp), sheet_->Set("uTime", time), sheet_->Set("uRect", rect_), sheet_->Set("uLink", link_), sheet_->Set("uTint", tint_);
     if (fog && hazy) {
       const float ground = grove_ ? 0 : at.y / kStretch;
@@ -418,7 +418,7 @@ public:
       sparks_[kept++] = s;
     }
     sparks_.resize(kept);
-    glEnable(GL_BLEND), glDepthMask(GL_FALSE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glEnablei(GL_BLEND, 0), glDepthMask(GL_FALSE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     Show(vp, rw, rh);
     glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   }

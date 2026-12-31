@@ -1664,7 +1664,7 @@ void Renderer::DrawMirror(const Mat4 &vp, const Vec3 &eye, const Vec3 &fwd, floa
   mirror_soft_sh_->Use(), mirror_soft_sh_->Set("uTex", 0), BindTex(0, mirror_.tex), Pass(mirror_soft_);
   if (!mirror_fbo_) glGenFramebuffers(1, &mirror_fbo_);  // the picture alone, its depth is read meanwhile
   glBindFramebuffer(GL_FRAMEBUFFER, mirror_fbo_), glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, scene_color_, 0);
-  glViewport(0, 0, rw, rh), glEnable(GL_BLEND), glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+  glViewport(0, 0, rw, rh), glEnablei(GL_BLEND, 0), glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   mirror_mix_sh_->Use(), mirror_mix_sh_->Set("uTex", 0), mirror_mix_sh_->Set("uAux", 1), mirror_mix_sh_->Set("uPx", (float)px);
   BindTex(1, scene_aux_), BindTex(0, mirror_soft_.tex), glDrawArrays(GL_TRIANGLES, 0, 3);
   glDisable(GL_BLEND), glEnable(GL_DEPTH_TEST), glBindFramebuffer(GL_FRAMEBUFFER, scene_fbo_);
@@ -1682,7 +1682,7 @@ void Renderer::DrawSmoke(const Mat4 &vp, const Vec3 &eye, const Vec3 &fwd, float
   smoke_sh_->Set("uBase", ground), smoke_sh_->Set("uTime", std::fmod(time, 1000.0f)), smoke_sh_->Set("uThick", haze_ * (spell_kind_ == kHd2dSpell_Fire ? 0.0013f : 0.0011f));
   SetKeys(*smoke_sh_), BindTex(0, scene_aux_), glDrawArrays(GL_TRIANGLES, 0, 3);
   glBindFramebuffer(GL_FRAMEBUFFER, scene_fbo_), glViewport(0, 0, smoke_.w * px, smoke_.h * px);
-  glEnable(GL_BLEND), glBlendFunc(GL_ONE, GL_ONE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+  glEnablei(GL_BLEND, 0), glBlendFunc(GL_ONE, GL_ONE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
   copy_sh_->Use(), copy_sh_->Set("uTex", 0), BindTex(0, smoke_.tex), glDrawArrays(GL_TRIANGLES, 0, 3);
   glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE), glDisable(GL_BLEND), glEnable(GL_DEPTH_TEST), glViewport(0, 0, rw, rh);
 }
@@ -1767,7 +1767,7 @@ void Renderer::DrawGeometry(const Shader &sh) {
   // Last the pattern around the room: over them, but one can see through it.
   glStencilFunc(GL_EQUAL, 0, 5), glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
   sh.Set("uSouth", 2.0f), sh.Set("uGlass", 1.0f);
-  glEnable(GL_BLEND), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+  glEnablei(GL_BLEND, 0), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
   DrawRanges(GL_TRIANGLES, first, count, 2);
   sh.Set("uGlass", 0.65f), glStencilFunc(GL_EQUAL, 1, 1);
   DrawRanges(GL_TRIANGLES, first, count, 2);
@@ -1899,7 +1899,7 @@ void Renderer::DrawRain(const Mat4 &vp, const Vec3 &at, float time, int rw, int 
       if (step == 1) quad(a, a, 0, 3, 1, 4, 1.2f, 0.65f);
     }
   }
-  glEnable(GL_BLEND), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), glDepthMask(GL_FALSE);
+  glEnablei(GL_BLEND, 0), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), glDepthMask(GL_FALSE);
   glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
   rain_sh_->Use(), rain_sh_->Set("uViewProj", vp), rain_sh_->Set("uPixel", 2 * px / rw, 2 * px / rh);
   glBindVertexArray(rain_vao_), glBindBuffer(GL_ARRAY_BUFFER, rain_vbo_);
@@ -1946,7 +1946,7 @@ void Renderer::DrawSpray(const Hd2dScene &s, const Mat4 &vp, float time, int rw,
     }
   }
   if (out.empty()) return;
-  glEnable(GL_BLEND), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), glDepthMask(GL_FALSE);
+  glEnablei(GL_BLEND, 0), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), glDepthMask(GL_FALSE);
   glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
   rain_sh_->Use(), rain_sh_->Set("uViewProj", vp), rain_sh_->Set("uPixel", 2 * px / rw, 2 * px / rh);
   glBindVertexArray(rain_vao_), glBindBuffer(GL_ARRAY_BUFFER, rain_vbo_);
@@ -1956,7 +1956,7 @@ void Renderer::DrawSpray(const Hd2dScene &s, const Mat4 &vp, float time, int rw,
 }
 
 void Renderer::DrawMotes(const Mat4 &vp, const Vec3 &at, float time, int rh) {
-  glEnable(GL_BLEND), glBlendFunc(GL_ONE, GL_ONE), glDepthMask(GL_FALSE);
+  glEnablei(GL_BLEND, 0), glBlendFunc(GL_ONE, GL_ONE), glDepthMask(GL_FALSE);
   if (!g_use_gles) glEnable(0x8642 /* GL_PROGRAM_POINT_SIZE */);
   glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
   mote_sh_->Use(), mote_sh_->Set("uViewProj", vp), mote_sh_->Set("uTime", time), mote_sh_->Set("uCenter", at);
@@ -2480,7 +2480,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   DrawGeometry(*scene_sh_);
   if (shades_) {  // then the figures again, they lie over all of them
     shade_sh_->Use(), shade_sh_->Set("uSprites", 1), BindTex(1, sprite_tex_);
-    glEnable(GL_DEPTH_TEST), glEnable(GL_BLEND), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), glDepthMask(GL_FALSE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glEnable(GL_DEPTH_TEST), glEnablei(GL_BLEND, 0), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), glDepthMask(GL_FALSE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     glBindVertexArray(spr_vao_), glDrawArrays(GL_TRIANGLES, spr_count_ - cloak_count_ - shades_, shades_);
     glDisable(GL_BLEND), glDepthFunc(GL_EQUAL);
     scene_sh_->Use(), scene_sh_->Set("uSouth", 0.0f), scene_sh_->Set("uFront", 0.0f), DrawSprites(true);
@@ -2488,7 +2488,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   }
   if (ghosts_ > shades_) {
     scene_sh_->Use(), scene_sh_->Set("uSouth", 0.0f), scene_sh_->Set("uFront", 0.0f);
-    glEnable(GL_DEPTH_TEST), glEnable(GL_BLEND), glBlendFunc(GL_ONE, GL_ONE), glDepthMask(GL_FALSE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glEnable(GL_DEPTH_TEST), glEnablei(GL_BLEND, 0), glBlendFunc(GL_ONE, GL_ONE), glDepthMask(GL_FALSE), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     glBindVertexArray(spr_vao_), glDrawArrays(GL_TRIANGLES, spr_count_ - cloak_count_ - ghosts_, ghosts_ - shades_);
     glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE), glDisable(GL_BLEND), glDepthMask(GL_TRUE);
   }
