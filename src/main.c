@@ -330,8 +330,21 @@ static const struct RendererFuncs kSdlRendererFuncs  = {
 void OpenGLRenderer_Create(struct RendererFuncs *funcs, bool use_opengl_es);
 
 #undef main
+#ifdef __ANDROID__
+int PocketHyrule_RunGame(int argc, char** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
   argc--, argv++;
+#ifdef __ANDROID__
+  ParseConfigFile(NULL);
+  Hd2dSettings_Load();
+  g_config.output_method = kOutputMethod_OpenGL_ES;
+  if (ZeldaReadAssets(true) != kAssetsReady) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Validated game data is required.");
+    return 1;
+  }
+#else
   const char *config_file = NULL;
   if (argc >= 2 && strcmp(argv[0], "--config") == 0) {
     config_file = argv[1];
@@ -364,6 +377,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "No validated zelda3_assets.dat was available after setup.\n");
     return 1;
   }
+#endif
   if (g_config.features0 & kFeatures0_DimFlashes) {
     kPalette_DungBgMain[0x484] = 0x70;
     kPalette_DungBgMain[0x485] = 0x95;

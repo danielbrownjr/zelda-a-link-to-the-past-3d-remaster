@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application'
+}
+
+def sdl = rootProject.file('.deps/SDL2-2.32.10')
+def abi = providers.gradleProperty('pocketHyruleEmulator').isPresent() ? 'x86_64' : 'arm64-v8a'
+if (!new File(sdl, 'CMakeLists.txt').isFile()) {
+    throw new GradleException('Run ./prepare-sdl.sh from the android directory first.')
+}
+
+android {
+    namespace 'com.danielbrownjr.pockethyrule'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+    ndkVersion '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'com.danielbrownjr.pockethyrule'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0-alpha.1'
+        ndk { abiFilters abi }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static', "-DPOCKET_SDL_SOURCE=${sdl.absolutePath}"
+                targets 'pocket_hyrule', 'SDL2'
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'src/main/cpp/CMakeLists.txt'
+            version '3.31.5'
+        }
+    }
+    sourceSets.main.java.srcDir new File(sdl, 'android-project/app/src/main/java')
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

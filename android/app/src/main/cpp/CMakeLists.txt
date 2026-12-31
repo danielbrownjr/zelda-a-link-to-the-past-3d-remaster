@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.31.5)
+project(PocketHyrule LANGUAGES C CXX)
+
+set(SDL_SHARED ON CACHE BOOL "" FORCE)
+set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+set(SDL_TEST OFF CACHE BOOL "" FORCE)
+add_subdirectory("${POCKET_SDL_SOURCE}" sdl EXCLUDE_FROM_ALL)
+
+get_filename_component(engine "${CMAKE_CURRENT_LIST_DIR}/../../../../.." ABSOLUTE)
+# Mirror the desktop Makefile's shared engine and renderer source groups.
+file(GLOB engine_sources CONFIGURE_DEPENDS
+    "${engine}/src/*.c" "${engine}/snes/*.c"
+    "${engine}/hd2d/*.c" "${engine}/hd2d/*.cpp")
+
+add_library(pocket_hyrule SHARED
+    ${engine_sources}
+    "${engine}/third_party/gl_core/gl_core_3_1.c"
+    "${engine}/third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c"
+    bootstrap.c)
+target_include_directories(pocket_hyrule PRIVATE "${engine}")
+target_compile_features(pocket_hyrule PRIVATE c_std_17 cxx_std_17)
+target_compile_definitions(pocket_hyrule PRIVATE SYSTEM_VOLUME_MIXER_AVAILABLE=0)
+target_link_libraries(pocket_hyrule PRIVATE SDL2::SDL2 android log m)
