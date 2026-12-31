@@ -40,7 +40,15 @@ int SDL_main(int argc, char **argv) {
     session_log = fopen("logs/last-session.txt", "w");
   PocketHyrule_Log("Native session started");
   const bool check = argc >= 2 && strcmp(argv[1], "--graphics-check") == 0;
-  const int result = check ? PocketHyrule_CheckGraphics() : PocketHyrule_RunGame(argc, argv);
+  int result = 1;
+  if (check) {
+    result = PocketHyrule_CheckGraphics();
+  } else if (chdir("../adventures/vanilla") != 0) {
+    PocketHyrule_Log("Vanilla adventure unavailable. Check app storage and reopen the launcher.");
+  } else {
+    // The engine keeps its established relative saves/ and configuration layout.
+    result = PocketHyrule_RunGame(argc, argv);
+  }
   PocketHyrule_Log(result == 0 ? "Native session stopped" : "Native session stopped after an error");
   if (session_log) fclose(session_log);
   session_log = NULL;

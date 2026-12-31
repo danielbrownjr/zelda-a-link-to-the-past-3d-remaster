@@ -52,6 +52,10 @@ chaquopy {
         pip {
             install 'Pillow==11.0.0'
             install 'PyYAML==6.0.3'
+            // The setup compiler uses PNG, never TrueType. Omit the optional 4 KB FreeType runtime.
+            options '--no-deps'
+            install 'chaquopy-libjpeg==1.5.3'
+            install 'chaquopy-libyaml==0.2.5'
         }
         pyc { src = true }
     }
