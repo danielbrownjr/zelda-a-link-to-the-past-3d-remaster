@@ -299,7 +299,13 @@ bool Qual_Poll(char *out, size_t capacity, bool finish) {
   Append(&b, "],\"live\":");
   if (r->current.steps) Summary(&b, &r->current, r->origin);
   else Append(&b, "null");
-  Append(&b, "}");
+  // Only the UI consumes this bounded tail. A reset leaves no stale history.
+  Append(&b, ",\"history_ms\":[");
+  const uint32_t n = r->current.intervals;
+  const uint32_t first = n > 32 ? n - 32 : 0;
+  for (uint32_t i = first; i < n; ++i)
+    Append(&b, "%s%.6f", i == first ? "" : ",", r->current.interval_ns[i] / 1e6);
+  Append(&b, "]}");
   free(r);
   return b.remaining != 0;
 }

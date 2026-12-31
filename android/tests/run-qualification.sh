@@ -16,6 +16,7 @@ if not __debug__:
 with open(sys.argv[1]) as stream:
     off, first, resumed, sealed, toggled, full, empty, end = map(json.loads, stream)
 assert off['live'] is None and not off['windows'] and not off['events']
+assert first['history_ms'] == [31] and resumed['history_ms'] == []
 stats = first['live']
 assert stats['steps'] == 3 and stats['presented'] == 2 and stats['skipped'] == 1
 assert stats['intervals'] == 1 and stats['mean_ms'] == 31 and stats['duration_ms'] == 40

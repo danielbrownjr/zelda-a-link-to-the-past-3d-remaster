@@ -928,6 +928,10 @@ void ZeldaApuUnlock() {
 static void HandleCommand_Locked(uint32 j, bool pressed) {
   if (!pressed)
     return;
+#ifdef __ANDROID__
+  // Keep snapshot I/O, replays and resets out of the next observed frame interval.
+  if (j <= kKeys_ReplayRef_Last || j == kKeys_Reset) Qual_Boundary(kQualLoading);
+#endif
   if (j <= kKeys_Load_Last) {
     SaveLoadSlot(kSaveLoad_Load, j - kKeys_Load);
   } else if (j <= kKeys_Save_Last) {

@@ -1,6 +1,5 @@
 package com.danielbrownjr.pockethyrule;
 
-import android.app.AlertDialog;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
@@ -28,7 +27,8 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
     private TextView diagnostic;
     private AppStorage storage;
     private ScheduledExecutorService monitor;
-    private AlertDialog returnDialog;
+    private GameMenu returnDialog;
+    private GameDiagnostics gameplay;
     private OnBackInvokedCallback backCallback;
     private int thumbDevice, heldThumbs;
 
@@ -39,6 +39,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
         if (mBrokenLibraries) return; // SDL presents its startup error.
         mSurface.getHolder().addCallback(this);
         if (graphicsCheck) addDiagnostics();
+        else gameplay = new GameDiagnostics(this);
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = this::requestReturn;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -76,15 +77,23 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
     }
 
     // SDL retains ownership of the surface, native thread, context and focus events.
-    @Override public void surfaceCreated(SurfaceHolder holder) { enterImmersive(); }
-    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+    @Override public void surfaceCreated(SurfaceHolder holder) {
+        if (gameplay != null) gameplay.boundary("surface_created");
         enterImmersive();
     }
-    @Override public void surfaceDestroyed(SurfaceHolder holder) { heldThumbs = 0; }
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        if (gameplay != null) gameplay.boundary("surface_changed");
+        enterImmersive();
+    }
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        heldThumbs = 0;
+        if (gameplay != null) gameplay.boundary("surface_destroyed");
+    }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (gameplay != null) gameplay.boundary(hasFocus ? "window_focus_gained" : "window_focus_lost");
         if (hasFocus) enterImmersive();
         else heldThumbs = 0;
     }
@@ -92,6 +101,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
     @Override
     protected void onResume() {
         super.onResume();
+        if (gameplay != null) gameplay.resume();
         enterImmersive();
         if (diagnostic != null && monitor == null) {
             monitor = Executors.newSingleThreadScheduledExecutor();
@@ -101,6 +111,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
 
     @Override
     protected void onPause() {
+        if (gameplay != null) gameplay.pause();
         heldThumbs = 0;
         if (monitor != null) {
             monitor.shutdownNow();
@@ -180,27 +191,11 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
             return;
         }
         // A separate dialog window takes focus, so SDL suspends gameplay and audio.
-        returnDialog = new AlertDialog.Builder(this)
-                .setTitle("Return to launcher?")
-                .setMessage("Unsaved progress will be lost. Resume to save in the game first.")
-                .setNegativeButton("Resume", null)
-                .setPositiveButton("Return to launcher", (dialog, which) -> finish())
-                .create();
-        returnDialog.setOnDismissListener(dialog -> {
+        returnDialog = new GameMenu(this, gameplay, () -> {
             returnDialog = null;
             enterImmersive();
         });
-        returnDialog.setOnKeyListener((dialog, key, event) -> {
-            if (key != KeyEvent.KEYCODE_BUTTON_A && key != KeyEvent.KEYCODE_BUTTON_B) return false;
-            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-                if (key == KeyEvent.KEYCODE_BUTTON_A &&
-                        returnDialog.getButton(AlertDialog.BUTTON_POSITIVE).hasFocus()) finish();
-                dialog.dismiss();
-            }
-            return true;
-        });
         returnDialog.show();
-        returnDialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
     }
 
     @Override
@@ -212,6 +207,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
         // SDL joins its native thread here. The dedicated process owns the engine's
         // process-lifetime state and starts cleanly for a later session.
         super.onDestroy();
+        if (gameplay != null) gameplay.close(isFinishing());
         if (isFinishing()) System.exit(0);
     }
 }
