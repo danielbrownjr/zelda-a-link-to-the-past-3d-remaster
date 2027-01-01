@@ -45,8 +45,9 @@ void PocketLifecycle_Event(PocketLifecycle *state, const SDL_Event *event) {
   case SDL_APP_DIDENTERBACKGROUND:
     if (state->foreground) PocketHyrule_Log("Activity backgrounded");
     Qual_Boundary(kQualSuspended);
-    // SDL can deliver both sides of an interruption in one event drain.
-    if (state->active) state->resume_pending = true;
+    // SDL can interrupt even the first event drain and return both edges
+    // before the first usable frame.
+    state->resume_pending = true;
     state->foreground = false;
     break;
   case SDL_APP_DIDENTERFOREGROUND:
@@ -62,7 +63,7 @@ void PocketLifecycle_Event(PocketLifecycle *state, const SDL_Event *event) {
     switch (event->window.event) {
     case SDL_WINDOWEVENT_FOCUS_LOST:
       Qual_Boundary(kQualFocus);
-      if (state->active) state->resume_pending = true;
+      state->resume_pending = true;
       state->focused = false;
       break;
     case SDL_WINDOWEVENT_FOCUS_GAINED:
@@ -100,7 +101,6 @@ PocketFrameState PocketLifecycle_Frame(PocketLifecycle *state, SDL_Window *windo
   if (active != state->active) {
     Qual_Event(active ? "surface_active" : "surface_suspended");
     PocketHyrule_Log(active ? "Surface active" : "Surface suspended");
-    if (!active) state->resume_pending = true;
     state->redraw = active;
     state->active = active;
   }
@@ -112,7 +112,9 @@ PocketFrameState PocketLifecycle_Frame(PocketLifecycle *state, SDL_Window *windo
     OpenGLRenderer_ResumePresentation();
     state->resume_pending = false;
   }
-  if (!active)
+  if (!active) {
+    state->resume_pending = true;
     Qual_Boundary(!state->foreground ? kQualSuspended : !state->focused ? kQualFocus : kQualSurface);
+  }
   return active ? kPocketFrameReady : kPocketFrameSuspended;
 }

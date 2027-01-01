@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ROM-free Palace mood, four consecutive collapses and four real pot lifts.
+"""ROM-free Palace mood, collapses with and without a doorway, and pot lifts.
 
 Build tests/perf-render, then run python3 tests/compare-recovery.py tests/perf-render.
 For a historical comparison, link this same fixture with the alpha.5.4 sources
@@ -17,6 +17,7 @@ import tempfile
 
 BYTES = 320 * 280 * 4
 EDITS = 4
+SCENES = ("pots", "bridge", "bridge-door")
 
 
 def require(ok, detail):
@@ -66,7 +67,7 @@ def run(binary, label, scene, api, kind, out, frames=EDITS):
 
 def collect(binary, label, out, runs, timing):
     result = {}
-    for scene in ("pots", "bridge"):
+    for scene in SCENES:
         result[scene] = rec = {}
         rec["cpu"] = [run(binary, label, scene, "gl", f"cpu{i}", out) for i in range(runs)]
         for api in ("gl", "gles"):
@@ -87,6 +88,7 @@ def phase(record, name):
 
 def check_scene(rec, scene, old):
     pots = scene == "pots"
+    doorway = scene == "bridge-door"
     expected = None
     summary = {}
     for sample in rec["cpu"]:
@@ -137,6 +139,15 @@ def check_scene(rec, scene, old):
         edits = phase(trial, "activation")
         mirror = phase(trial, "mirror")
         require(len(edits) == EDITS and len(mirror) == EDITS + 6, scene + " incomplete activation capture")
+        if doorway:
+            # Isolate the doorway gate from the size, length and dirty-span gates.
+            size = mirror[0]["bytes"]
+            require(0 < size <= 32 * 1024 * 1024 and all(r["bytes"] == size for r in mirror),
+                    "doorway fixture exceeded the cap or changed mesh length")
+            spans = [r["span_bytes"] for r in geometry if 0 < r["frame"] < EDITS]
+            require(len(spans) == EDITS - 1 and all(0 < span <= size // 2 for span in spans),
+                    "doorway fixture needs otherwise patchable changes")
+            require("room_patch" not in names, "open doorway reported a partial upload")
         for r in mirror:
             index = min(r["frame"] + 3, len(rows) - 1)
             require(r["mesh_digest"] == rows[index]["mesh_digest"], scene + " transferred VBO differs from mesh")
@@ -149,13 +160,13 @@ def check_scene(rec, scene, old):
                 require(not r["terrain_uploads"] and r["terrain_bytes"] == 6480 and
                         (r["terrain_patches"] == 9 if old else 0 < r["terrain_patches"] < 9),
                         "pot lift VBO patches")
-            elif old or i == 0:
+            elif old or doorway or i == 0:
                 require(r["terrain_uploads"] == 1 and not r["terrain_patches"] and
-                        r["terrain_bytes"] == mirror[i + 1]["bytes"], "full bridge transfer")
+                        r["terrain_bytes"] == mirror[i + 1]["bytes"], scene + " requires full transfer")
             else:
                 require(not r["terrain_uploads"] and r["terrain_patches"] == 1 and
                         0 < r["terrain_bytes"] < mirror[i + 1]["bytes"] // 2, "bridge was not patched")
-        if not old and not pots:
+        if not old and scene == "bridge":
             require(names.count("room_patch") == EDITS - 1, "missing bridge patch telemetry")
         counts = [(r["terrain_uploads"], r["terrain_patches"], r["terrain_bytes"], r["texture_bytes"] - screen_bytes)
                   for r in edits]
@@ -165,7 +176,7 @@ def check_scene(rec, scene, old):
 
 
 def verify(data, old):
-    result = {scene: check_scene(data[scene], scene, old) for scene in ("pots", "bridge")}
+    result = {scene: check_scene(data[scene], scene, old) for scene in SCENES}
     for scene, rec in data.items():
         for api in ("gl", "gles"):
             key = api + "-time"
@@ -186,7 +197,7 @@ def verify(data, old):
 
 
 def compare(base, candidate):
-    for scene in ("pots", "bridge"):
+    for scene in SCENES:
         for key in ("geometry", "hashes"):
             require(base[scene][key] == candidate[scene][key], scene + " historical " + key + " mismatch")
     for scene in ("pots", "bridge", "outdoor", "dark"):

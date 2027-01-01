@@ -137,10 +137,20 @@ static void Room(int floor_word) {
 
 // Compact synthetic indoor capture. Use the actual palace mood and skull-pot
 // setting. The layout and artwork are generated, not a specific dungeon room.
-static void DarkRoom(bool pots, int count) {
+static void DarkRoom(bool pots, bool doorway, int count) {
   Room(0xe0);
   cur_palace_index_x2 = 12;
   is_in_dark_world = 1;
+  // A two-cell opening through the north wall. Keep the same collapse sequence
+  // and stay below the mesh limit so the doorway alone forces a full upload.
+  if (doorway) {
+    for (int y = 0; y < 5; ++y) {
+      for (int x : {31, 32}) {
+        dung_bg2[y * 64 + x] = 0x10c;
+        dung_bg2_attr_table[y * 64 + x] = 0x80;
+      }
+    }
+  }
   auto *tiles = g_zenv.vram + g_zenv.ppu->bgLayer[1].tileAdr;
   if (pots) {
     static uint16 secrets[] = {0, 4, 0xffff};  // empty secret list for room 1
@@ -297,7 +307,7 @@ static void CompareRebuild(const Hd2dScene &scene, const hd2d::Terrain &retained
 }
 
 int main(int argc, char **argv) {
-  Require(argc == 4, "usage: perf-render gl|gles pots|bridge|dark|room|tile|tile-capture|floor|floor-capture|floor-recreate|outdoor|flat|recreate|plan frames");
+  Require(argc == 4, "usage: perf-render gl|gles pots|bridge|bridge-door|dark|room|tile|tile-capture|floor|floor-capture|floor-recreate|outdoor|flat|recreate|plan frames");
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
   const bool gles = std::strcmp(argv[1], "gles") == 0;
   const char *workload = argv[2];
@@ -329,7 +339,8 @@ int main(int argc, char **argv) {
   }
   const bool restore = std::strcmp(workload, "floor-recreate") == 0;
   const bool pots = std::strcmp(workload, "pots") == 0;
-  const bool bridge = std::strcmp(workload, "bridge") == 0;
+  const bool doorway = std::strcmp(workload, "bridge-door") == 0;
+  const bool bridge = doorway || std::strcmp(workload, "bridge") == 0;
   const bool dynamic = pots || bridge;
   // Replay writes on the CPU only for byte-equivalence runs. Exclude their
   // copy and digest cost from the independent timing series.
@@ -346,7 +357,7 @@ int main(int argc, char **argv) {
   Require(frames > 0 && (!(tile || capture) || frames <= 11), "invalid frame count");
   if (capture) {
     ZeldaInitialize();
-    if (dynamic) DarkRoom(pots, frames);
+    if (dynamic) DarkRoom(pots, doorway, frames);
     else Room(floor_word);
     hd2d::Terrain terrain;
     const bool full = std::getenv("FULL") != nullptr;
@@ -372,6 +383,12 @@ int main(int argc, char **argv) {
       const auto cpu_done = std::clock();
       const auto &mesh = terrain.vertices();
       if (dynamic) Require(s->skulls && s->mood == kHd2dMood_Palace + 6, "palace setting missing");
+      if (doorway) {
+        float edge;
+        const auto &room = s->rooms[0];
+        Require(terrain.DoorAt(s->x0 + (room.x + 32) * 8, s->y0 + (room.y + 3) * 8, &edge) == hd2d::Terrain::kNorth,
+                "north doorway missing from captured terrain");
+      }
       if (!dynamic) Require(changed.empty(), "ordinary tile update patched vertices");
       Require(!mesh.empty(), "empty room mesh");
       if (changed_map && std::getenv("BENCH_ORACLE")) {
@@ -427,7 +444,7 @@ int main(int argc, char **argv) {
   std::fprintf(stderr, "%s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
   ZeldaInitialize();
   Outside();
-  if (dynamic) DarkRoom(pots, frames);
+  if (dynamic) DarkRoom(pots, doorway, frames);
   else if (indoor) Room(floor_word);
   if (std::strcmp(workload, "dark") == 0) outdoor.dark_world = true;
   Hd2d_SetEnabled(!flat, true);

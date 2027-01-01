@@ -58,6 +58,43 @@ static void Event(PocketLifecycle *s, Uint32 type, Uint8 detail) {
   PocketLifecycle_Event(s, &e);
 }
 
+static void InterruptedStart(Uint32 event) {
+  PocketLifecycle s = PocketLifecycle_Start(g_window);
+  Uint32 deadline = now;
+  int skipped = 0;
+  const int before = sets, accepted = success;
+  g_swap_interval = -1;  // No swap before the interruption.
+  if (event == SDL_WINDOWEVENT) {
+    Event(&s, SDL_WINDOWEVENT, SDL_WINDOWEVENT_FOCUS_LOST);
+    now += 99;
+    Event(&s, SDL_WINDOWEVENT, SDL_WINDOWEVENT_FOCUS_GAINED);
+  } else if (event == SDL_APP_DIDENTERBACKGROUND) {
+    Event(&s, event, 0);
+    now += 99;
+    Event(&s, SDL_APP_DIDENTERFOREGROUND, 0);
+  } else {
+    // A surface can also start suspended without an SDL lifecycle event.
+    size = 0;
+    now += 40;
+    assert(PocketLifecycle_Frame(&s, g_window, &deadline, &skipped) == kPocketFrameSuspended);
+    assert(now - deadline == 40 && sets == before);
+    size = 480;
+    current = false;
+    now += 50;
+    assert(PocketLifecycle_Frame(&s, g_window, &deadline, &skipped) == kPocketFrameSuspended);
+    assert(now - deadline == 90 && sets == before);
+    current = true;
+    now += 9;
+  }
+  assert(PocketLifecycle_Frame(&s, g_window, &deadline, &skipped) == kPocketFrameReady);
+  assert(now == deadline && !skipped && sets == before);
+  SwapWindow();
+  now += 10;
+  assert(PocketLifecycle_Frame(&s, g_window, &deadline, &skipped) == kPocketFrameReady);
+  SwapWindow();
+  assert(deadline == now - 10 && sets == before + 1 && success == accepted + 1);
+}
+
 int main(void) {
   static int window, context;
   g_window = (SDL_Window *)&window;
@@ -126,4 +163,10 @@ int main(void) {
   SwapWindow();
   assert(sets == 6 && policy == 1 && !manual && !g_hd2d_prefs.vsync && success == 4);
   puts("PASS failure reported once, no retry storm, retry on resume, limiter settings intact");
+
+  g_config.disable_frame_delay = false;
+  InterruptedStart(SDL_APP_DIDENTERBACKGROUND);
+  InterruptedStart(SDL_WINDOWEVENT);
+  InterruptedStart(0);
+  puts("PASS 99 ms before first frame, background, focus or unavailable surface, one rebase and swap request");
 }

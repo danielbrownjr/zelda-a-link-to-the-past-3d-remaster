@@ -81,6 +81,17 @@ result with forced reconstruction and the other graphics profile. See
 Build the same harness against both production trees. The measured times
 are host observations and the workload has no commercial room data.
 
+Both bridge cases fully reconstruct the CPU mesh on every collapse. Partial
+vertex uploads require a single room without an open doorway and a previous
+mesh no larger than 32 MiB. The rebuilt mesh must have the same length and
+the changed span must cover at most half of it. The original reduction from
+four full uploads to one full and three partial applies to the doorway-free
+`bridge` fixture. The `bridge-door` control opens one northern doorway and
+stays below the cap. It requires four full uploads on GL and GLES even though
+the final three changes occupy small spans. In a recording,
+`floor_refused_22` alone says only that floor reuse was refused. Look for
+`room_patch` on that rebuild before attributing any partial upload.
+
 On Linux with the SDL2 development files and sanitizers, run
 `sh android/tests/run-session-lifecycle.sh` to exercise interruption, context
 ownership, deadline and swap policy. This drives Android lifecycle code with
