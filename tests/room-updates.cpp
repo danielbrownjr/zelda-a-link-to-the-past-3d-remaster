@@ -1,0 +1,208 @@
+// ROM-free differential checks for the room fast path. Build real geometry
+// for every accepted map, including the intermediate maps in a sequence.
+#include <algorithm>
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+extern "C" {
+#include "src/assets.h"
+#include "src/zelda_rtl.h"
+#include "hd2d/hd2d.h"
+#include "hd2d/settings.h"
+}
+#include "hd2d/terrain.h"
+
+namespace {
+using hd2d::Terrain;
+using Ranges = std::vector<std::pair<int, int>>;
+Hd2dScene s;
+uint16_t art[0x8000], colours[256], objects[0x8000];
+int accepted, refused;
+
+constexpr int At(int x, int y) { return y * 64 + x; }
+
+void Rect(int x, int y, int w, int h, int attr, int word) {
+  for (int r = 0; r < h; r++) for (int c = 0; c < w; c++) {
+    s.attr[At(x + c, y + r)] = attr;
+    s.words[At(x + c, y + r)] = word;
+  }
+}
+
+void Start() {
+  std::memset(&s, 0, sizeof(s));
+  s.indoors = true;
+  s.w = s.h = 64;
+  s.num_rooms = 1;
+  s.rooms[0].number = 1;
+  s.vram = art;
+  s.cgram = s.full_colours = colours;
+  std::fill_n(art, 0x8000, 0x00ff);
+  std::fill_n(colours, 256, 0x2b5f);
+  Rect(0, 0, 64, 64, 1, 0x102);
+  Rect(5, 5, 54, 54, 0, 0xe0);
+}
+
+template<class T>
+bool Same(const std::vector<T> &a, const std::vector<T> &b) {
+  return a.size() == b.size() && (a.empty() || !std::memcmp(a.data(), b.data(), sizeof(T) * a.size()));
+}
+
+void Compare(const Terrain &kept, const char *label) {
+  Terrain rebuilt;
+  rebuilt.Build(s);
+  if (!Same(kept.vertices(), rebuilt.vertices()) || !Same(kept.spare(), rebuilt.spare()) ||
+      !Same(kept.painted(), rebuilt.painted()) || !Same(kept.fires(), rebuilt.fires()) ||
+      !Same(kept.skull_pots(), rebuilt.skull_pots())) {
+    std::fprintf(stderr, "unsafe reuse: %s (vertices %zu vs %zu)\n", label, kept.vertices().size(), rebuilt.vertices().size());
+    std::exit(2);
+  }
+  for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++)
+    assert(kept.GroundAt(8*x+4, 8*y+4) == rebuilt.GroundAt(8*x+4, 8*y+4));
+}
+
+void Edit(Terrain &t, const char *label, int expected) {
+  const auto *p = t.vertices().data();
+  Ranges changed;
+  const bool reuse = t.Clear(s, &changed);
+  if (reuse) {
+    Compare(t, label);
+    assert(p == t.vertices().data() && changed.empty());
+    ++accepted;
+  } else {
+    assert(changed.empty());
+    ++refused;
+  }
+  std::printf("%s reuse=%d reason=%d\n", label, reuse, t.refused_);
+  if (expected >= 0 && (reuse != (expected == 0) || t.refused_ != expected)) {
+    std::fprintf(stderr, "%s expected %d received %d\n", label, expected, t.refused_);
+    std::exit(3);
+  }
+}
+
+void Ordinary() {
+  Start();
+  Terrain t;
+  t.Build(s);
+  assert(!t.vertices().empty());
+  Rect(20, 20, 2, 2, 0, 0xe1);
+  Edit(t, "floor", 0);
+  Rect(20, 20, 2, 2, 0, 0xe0);
+  Edit(t, "revert to first words", 0);
+  Rect(20, 20, 8, 8, 0, 0xd2);
+  Edit(t, "64 cells", 0);
+  Rect(20, 20, 13, 5, 0, 0xd3);
+  Edit(t, "65 cells", 22);
+  Rect(20, 20, 13, 5, 0, 0xe0);
+  Rect(20, 20, 8, 8, 0, 0xd2);
+  Edit(t, "failed edit did not advance words", 25);
+  const int i = At(28, 28);
+  for (int word : {0, 0x18c9, 0x1a4, 0x404e, 0x8104, 0x2112, 0x0f6, 0x1f1, 0x165, 0x1b3, 0x21ed}) {
+    s.words[i] = word;
+    Edit(t, "new pattern", 29);
+  }
+  s.words[i] = 0xe1;
+  s.attr[i] = 2;
+  Edit(t, "changed attribute", 22);
+  s.attr[i] = 0;
+  s.rooms[0].low[0] = 1;
+  Edit(t, "height metadata", 21);
+  s.rooms[0].low[0] = 0;
+  s.rooms[0].number++;
+  Edit(t, "room change", 21);
+  t.Build(s);
+  s.words[i] = 0xe0;
+  Edit(t, "new room", 0);
+  s.words[i] = 0xe1;
+  s.bg_tile_addr += 16;
+  Edit(t, "tile base", 21);
+  s.bg_tile_addr = 0;
+  s.x0++;
+  Edit(t, "origin", 1);
+  --s.x0;
+  s.skulls = true;
+  Edit(t, "skull art", 21);
+  s.skulls = false;
+  colours[1] ^= 1;
+  Edit(t, "changed sampled palette", 32);
+  colours[1] ^= 1;
+  art[0x102*16] ^= 1;
+  Edit(t, "changed sampled border tile", 32);
+  art[0x102*16] ^= 1;
+  s.words[i] = 0x100;
+  t.Build(s);
+  s.words[i] = 0xe0;
+  Edit(t, "old pattern", 29);
+  s.attr[i] = 8;
+  t.Build(s);
+  s.attr[i] = 0;
+  Edit(t, "prior attribute", 31);
+}
+
+void Neighbours() {
+  Terrain t;
+  for (const auto &feature : {std::pair<int,const char *>{2, "furniture"}, {4, "wall"}, {0x80, "door"}, {0x20, "pit"}}) {
+    Start();
+    Rect(24, 24, 4, 2, feature.first, 0x10c);
+    t.Build(s);
+    // All four sides. Exercise the real alternatives instead of assuming a safe distance.
+    for (int i : {At(24,23), At(28,24), At(25,26), At(23,25)}) {
+      s.words[i] = 0xe1;
+      // The object samples the row immediately above to choose the floor under it.
+      const bool read = feature.first == 2 && i == At(24,23);
+      Edit(t, feature.second, read ? 28 : -1);
+      if (t.refused_) t.Build(s);
+    }
+  }
+  Start();
+  Rect(20, 21, 8, 10, 0x20, 0xdf);
+  Rect(20, 31, 8, 1, 0x28, 0xdf);
+  t.Build(s);
+  s.words[At(40,40)] = 0xe1;
+  Edit(t, "painted pit", 30);
+  Terrain separate;
+  Start();
+  separate.Build(s);
+  s.words[At(40,40)] = 0xe1;
+  Edit(separate, "independent terrain", 0);
+  t.Build(s);
+  s.words[At(40,40)] = 0xe0;
+  Edit(t, "fresh dependency set", 0);
+}
+
+void Pot() {
+  Start();
+  const int i = At(24,24);
+  Rect(24,24,2,2,0x70,0x128);
+  s.words[i+1] = 0x4128;
+  s.words[i+64] = 0x138;
+  s.words[i+65] = 0x4138;
+  Terrain t;
+  t.Build(s);
+  s.attr[i] = 0;
+  s.words[i] = 0xe0;
+  Edit(t, "partial pot", 24);
+  Rect(24,24,2,2,0,0xe0);
+  Ranges changes;
+  if (!t.Clear(s, &changes) || changes.empty()) {
+    std::fprintf(stderr, "expected pre-existing pot patches, refusal %d\n", t.refused_);
+    std::exit(4);
+  }
+  s.words[At(37,37)] = 0xe1;
+  Edit(t, "pot invalidates footprint", 32);
+  std::puts("PASS whole pot keeps existing non-empty vertex patches");
+}
+} // namespace
+
+int main() {
+  std::setvbuf(stdout, nullptr, _IOLBF, 0);
+  ZeldaInitialize();
+  std::fill_n(objects, 0x8000, 0x1ed);
+  g_asset_ptrs[69] = reinterpret_cast<const uint8 *>(objects);
+  g_asset_sizes[69] = sizeof(objects);
+  Ordinary();
+  Neighbours();
+  Pot();
+  std::printf("PASS %d floor reuses compared with fresh geometry, %d refusals\n", accepted, refused);
+}

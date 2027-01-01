@@ -35,6 +35,30 @@ bool Thing(uint8_t a) {
 }
 }  // namespace
 
+// Local decisions protect the exact cells they read. Whole-room searches use
+// pattern[] instead and exclude their vocabulary on BOTH sides of an edit.
+struct RoomReads {
+  const uint16_t *words;
+  uint8_t *used;
+  uint16_t operator[](int i) const {
+    if (used) used[i] = 1;
+    return words[i];
+  }
+};
+
+static bool SkyRail(int tile) {
+  return tile == 0x199 || tile == 0x1a4 || tile == 0x1a7 || tile == 0x1a8;
+}
+
+static bool FigureTile(int t) {
+  switch (t) {
+    case 0x104: case 0x105: case 0x114: case 0x115: case 0x124: case 0x125: case 0x134: case 0x135:
+    case 0x14a: case 0x14b: case 0x15a: case 0x15b: case 0x16a: case 0x16b: case 0x17a: case 0x17b:
+    case 0x129: case 0x139: return true;
+    default: return false;
+  }
+}
+
 // The statues of the palaces, 4 x 4 cells. 1: a figure, 2: one with a tablet in front of it, 3: a bowl with the face of a skull
 template <class Word> int Figure(const Word &word, int x, int y) {
   auto row = [&](int k, int a, int b) { return word(x, y + k) == a && word(x + 1, y + k) == b && word(x + 2, y + k) == (b | 0x4000) && word(x + 3, y + k) == (a | 0x4000); };
@@ -44,7 +68,7 @@ template <class Word> int Figure(const Word &word, int x, int y) {
 }
 
 // What each cell of a room is. Works on the 64 x 64 cells of the room.
-void RoomPlan::Make(const uint16_t *words, const uint8_t *attr, const uint8_t *low, int stride) {
+void RoomPlan::Make(const uint16_t *words, const uint8_t *attr, const uint8_t *low, int stride, uint8_t *used) {
   // A dam across a channel: seen from the front it is ten cells wide at the top and four at the bottom, three
   // cells high, with a rim on top. Behind and below it the channel goes on like in the two rows above.
   dams.clear();
@@ -61,7 +85,9 @@ void RoomPlan::Make(const uint16_t *words, const uint8_t *attr, const uint8_t *l
     return y;
   };
   auto at = [&](int x, int y) { return attr[beside_dam(x, y) * stride + x]; };
-  auto word = [&](int x, int y) { return words[beside_dam(x, y) * stride + x]; };
+  const RoomReads local{words, used};
+  auto word = [&](int x, int y) { return local[beside_dam(x, y) * stride + x]; };
+  auto pattern = [&](int x, int y) { return words[beside_dam(x, y) * stride + x]; };
   auto in = [](int x, int y) { return x >= 0 && y >= 0 && x < kN && y < kN; };
   // Beyond the walls lies a pattern of 4 x 2 cells. Mostly it starts in the upper left corner, but a
   // hall that goes on in the next room can lie there. It is the most frequent one at the border.
@@ -98,11 +124,11 @@ void RoomPlan::Make(const uint16_t *words, const uint8_t *attr, const uint8_t *l
   }
   // The two balconies of Agahnim: around them is the open sky, which counts as floor.
   int sky_cells = 0;
-  for (int i = 0; i < kN * kN; i++) sky_cells += at(i % kN, i / kN) == 0 && word(i % kN, i / kN) == kSkyWord;
+  for (int i = 0; i < kN * kN; i++) sky_cells += at(i % kN, i / kN) == 0 && pattern(i % kN, i / kN) == kSkyWord;
   open_sky = sky_cells > 500;
   for (int i = 0; i < kN * kN && open_sky; i++)
-    if (at(i % kN, i / kN) == 0 && word(i % kN, i / kN) == kSkyWord) kind[i] = kOut, out_x = i % kN & ~3, out_y = i / kN & ~1;
-    else if (const int t = word(i % kN, i / kN) & 0x3ff; t == 0x199 || t == 0x1a4 || t == 0x1a7 || t == 0x1a8) kind[i] = kWall;  // the rails and what is between them
+    if (at(i % kN, i / kN) == 0 && pattern(i % kN, i / kN) == kSkyWord) kind[i] = kOut, out_x = i % kN & ~3, out_y = i / kN & ~1;
+    else if (const int t = pattern(i % kN, i / kN) & 0x3ff; SkyRail(t)) kind[i] = kWall;  // the rails and what is between them
   // A hatch in the wall is part of it.
   for (int y = 0; y < kN; y++)
     for (int x = 2; x < kN - 2; x++)
@@ -681,6 +707,12 @@ static const uint8_t kCampBelow[129] = {
 void Terrain::BuildRoom(const Hd2dScene &s) {
   lintels_.clear();
   const int n = w_ * h_;
+  room_reads_.assign(n, 0);
+  sampled_tiles_.reset();
+  pit_view_ = false;
+  room_steep_ = g_hd2d_prefs.wall_steep;
+  room_skulls_ = s.skulls;
+  room_tiles_ = s.bg_tile_addr;
   attr_.assign(s.attr, s.attr + n), from_.assign(n, -1);
   kind_.assign(n, kFlat);
   ground_.assign((w_ + 1) * (h_ + 1), 0), sea_ = ground_;
@@ -730,6 +762,23 @@ void Terrain::BuildRoom(const Hd2dScene &s) {
     const float m = verts_[i].material;
     if (verts_[i].own == 0 && (m < 0 || (m >= kMatObject && m < kMatSprite))) KeepShape(&verts_[i], 3);
   }
+  // Geometry may also depend on the artwork of a sampled word. A changed
+  // tileset or palette must not silently turn a map update into a stale mesh.
+  if (sampled_tiles_.any()) {
+    for (int i = 0; i < 1024; i++) if (sampled_tiles_[i])
+      for (int k = 0; k < 16; k++) room_art_.push_back(s.vram[(room_tiles_ + i * 16 + k) & 0x7fff]);
+    room_art_.insert(room_art_.end(), s.full_colours, s.full_colours + 128);
+    room_art_.insert(room_art_.end(), s.cgram, s.cgram + 128);
+  }
+}
+
+bool Terrain::SameRoomArt(const Hd2dScene &s) const {
+  if (sampled_tiles_.none()) return true;
+  if (!s.vram || !s.full_colours || !s.cgram || room_art_.size() != 16 * sampled_tiles_.count() + 256) return false;
+  const uint16_t *saved = room_art_.data();
+  for (int i = 0; i < 1024; i++) if (sampled_tiles_[i])
+    for (int k = 0; k < 16; k++) if (*saved++ != s.vram[(room_tiles_ + i * 16 + k) & 0x7fff]) return false;
+  return std::equal(saved, saved + 128, s.full_colours) && std::equal(saved + 128, saved + 256, s.cgram);
 }
 
 // One ground for each triangle, or a rail at the edge of a bridge would be torn down to the floor below: the higher one.
@@ -741,9 +790,19 @@ void Terrain::KeepShape(Vertex *v, size_t count) const {
   }
 }
 
-// The pattern once more at the height of the walls, everywhere but above the rooms. They are sunk into it.
+static bool StructureTile(uint16_t word);
+static bool FurnitureTile(int tile);
+
+static bool FloorWord(uint16_t word) {
+  const int tile = word & 0x3ff;
+  return tile && tile != 0x3ff && word != kSkyWord && tile != (kSkyWord & 0x3ff) &&
+         !SkyRail(tile) && !FigureTile(tile) && !FurnitureTile(tile) && !StructureTile(word);
+}
+
 // Pots get lifted or break. Below them the floor is already there, it only has to show its own drawing.
 bool Terrain::ClearRoom(const Hd2dScene &s, std::vector<std::pair<int, int>> *changed) {
+  if (s.camp || s.num_rooms <= 0 || s.skulls != room_skulls_ || s.bg_tile_addr != room_tiles_ ||
+      room_steep_ != g_hd2d_prefs.wall_steep || dark_ != (s.dark_world != 0)) return refused_ = 21, false;
   if (seen_rooms_.size() != sizeof(Hd2dRoom) * s.num_rooms || memcmp(seen_rooms_.data(), s.rooms, seen_rooms_.size())) return refused_ = 21, false;
   std::vector<int> cut, pots;
   for (int i = 0; i < w_ * h_; i++) {
@@ -751,6 +810,22 @@ bool Terrain::ClearRoom(const Hd2dScene &s, std::vector<std::pair<int, int>> *ch
     if (cut.size() >= 64 || s.attr[i] != 0) return refused_ = 22, false;  // e.g. a switch
     cut.push_back(i);
   }
+  // Decide the entire batch before advancing the comparison base. The existing
+  // map texture update paints the cells without editing even one triangle.
+  int reason = cut.empty() ? 25 : pit_view_ ? 30 : room_reads_.size() != seen_words_.size() ? 32 : 0;
+  for (int i : cut) {
+    if (reason) break;
+    if (seen_attr_[i]) reason = 31;
+    else if (!FloorWord(seen_words_[i]) || !FloorWord(s.words[i])) reason = 29;
+    else if (room_reads_[i]) reason = 28;
+  }
+  if (!reason && !SameRoomArt(s)) reason = 32;
+  if (!reason) {
+    for (int i : cut) seen_words_[i] = s.words[i];
+    refused_ = 0;
+    return true;
+  }
+  // A removed pot has its own proven, non-empty set of vertex patches.
   auto gone = [&](int i) { return std::find(cut.begin(), cut.end(), i) != cut.end(); };
   for (int i : cut) {
     if ((seen_words_[i] & 0xc3ff) != 0x128) continue;
@@ -758,7 +833,8 @@ bool Terrain::ClearRoom(const Hd2dScene &s, std::vector<std::pair<int, int>> *ch
     if (!gone(i + 1) || !gone(i + w_) || !gone(i + w_ + 1)) return refused_ = 24, false;
     pots.push_back(i);
   }
-  if (pots.empty() || pots.size() * 4 != cut.size()) return refused_ = 25, false;
+  if (pots.empty()) return refused_ = reason, false;
+  if (pots.size() * 4 != cut.size()) return refused_ = 25, false;
   // First look whether everything is where it should be, then change it.
   std::vector<std::pair<int, int>> away, floor;  // floor: first vertex of a triangle, its cell
   for (int c : pots) {
@@ -802,6 +878,8 @@ bool Terrain::ClearRoom(const Hd2dScene &s, std::vector<std::pair<int, int>> *ch
     }
     changed->push_back({ t.first, t.first + 3 });
   }
+  room_reads_.clear();  // The patched geometry is no longer the one that produced this footprint.
+  refused_ = 0;
   for (int i : cut) attr_[i] = s.attr[i], seen_words_[i] = s.words[i], seen_attr_[i] = s.attr[i];
   return true;
 }
@@ -826,7 +904,8 @@ void Terrain::EmitLid(const Hd2dScene &s, std::vector<std::vector<Vertex>> &rows
       rock[i] = 1, queue.push_back(i);
       if (rock_at < 0 && i % w_ % 2 == 0 && i / w_ % 2 == 0) rock_at = i;
     }
-  auto outside = [&](int i) { return s.words[i] == 0 || (attr_[i] == 1 && s.words[i] == s.words[around_ + (i % w_ - around_ % w_ & 3) + (i / w_ - around_ / w_ & 1) * w_]); };
+  const RoomReads local{s.words, room_reads_.data()};
+  auto outside = [&](int i) { return local[i] == 0 || (attr_[i] == 1 && local[i] == local[around_ + (i % w_ - around_ % w_ & 3) + (i / w_ - around_ / w_ & 1) * w_]); };
   for (int c : queue)
     for (int k = 0; k < 49; k++) {
       const int x = c % w_ + k % 7 - 3, y = c / w_ + k / 7 - 3;
@@ -1039,12 +1118,34 @@ void Terrain::PressTubs(std::vector<Vertex> *out, const Vertex *begin, const Ver
 
 extern "C" const uint16_t *Dungeon_ObjectTiles(int idx);
 
+// Keep the vocabulary with the room-wide detectors. These exclusions are
+// conservative across orientation, palette and priority, except that pillars
+// use exactly the same priority-insensitive comparison as their scan.
+static const struct { int object, wide, tall, nx, nz; } kPillars[] = {
+  { 0x05, 2, 4, 0, 1 }, { 0x06, 2, 4, 0, -1 }, { 0x65, 4, 2, 1, 0 }, { 0x66, 4, 2, -1, 0 } };
+
+static bool StructureTile(uint16_t word) {
+  switch (word & 0x3ff) {
+    case 0x04e: case 0x04f: case 0x05e: case 0x05f:  // straight and reflected stairs
+    case 0x06e: case 0x06f: case 0x07e: case 0x07f:
+    case 0x151: case 0x155: case 0x165:              // canopy
+    case 0x180: case 0x1a0: case 0x1b2: case 0x1b3: case 0x1b4: return true;  // forge and basin
+  }
+  for (const auto &p : kPillars) {
+    const uint16_t *tiles = Dungeon_ObjectTiles(p.object);
+    for (int k = 0; k < 8; k++) if (((word ^ tiles[k]) & ~0x2000) == 0) return true;
+  }
+  return false;
+}
+
 void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
   const size_t first_vert = verts_.size(), first_fire = fires_.size();
   float mid_x = 0, mid_z = 0;  // the middle of the floor, under or over it lies the point the walls run to
   const int mx = room.x, my = room.y, N = RoomPlan::kN;
   RoomPlan plan;
-  plan.Make(s.words + my * w_ + mx, s.attr + my * w_ + mx, room.low, w_);
+  const RoomReads local{s.words, room_reads_.data()};
+  const uint16_t *pattern = s.words;
+  plan.Make(s.words + my * w_ + mx, s.attr + my * w_ + mx, room.low, w_, room_reads_.data() + my * w_ + mx);
 
   auto cell = [&](int x, int y) { return (y + my) * w_ + x + mx; };
   auto in = [&](int x, int y) { return x >= 0 && y >= 0 && x < N && y < N; };
@@ -1713,11 +1814,11 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
         if (first == 0x01 || first == 0x02 || (first >= 0xb0 && first <= 0xbf)) continue;
         // Spiral stairs and the like are drawn inside their doorway. Some doorways carry a gable with an arrow.
         const bool stairs = first == 0x5e || first == 0x5f || (first == 0 && steps(x + dx, y + dy));
-        const int tile = way == 0 && y >= 2 ? s.words[cell(x, y - 2)] & 0x3ff : 0;
+        const int tile = way == 0 && y >= 2 ? local[cell(x, y - 2)] & 0x3ff : 0;
         const float X = (mx + x) * kCell, Y = (my + y) * kCell, L = n * kCell;
         if (tile == 0x1b3) continue;  // behind a waterfall a way stays hidden
       // The frame at the back of the way. One kind of side door has teeth under it, which belong to the dark.
-      const int back = dx && y >= 0 ? s.words[cell(x + 2 * dx, y)] & 0x3ff : 0;
+      const int back = dx && y >= 0 ? local[cell(x + 2 * dx, y)] & 0x3ff : 0;
       const float lintel = back == 0xb3 ? 20 : 16;
       AddTub(way == 1 ? X + kCell : X, way == 0 ? Y + kCell : Y, L, (float)dx, (float)dy, stairs, tile == 0x9d || tile == 0xb6 || tile == 0xb9, lintel);
       if (pass == 1 || way == 3) {  // (the frames of two doors side by side may touch, their openings never do)
@@ -1738,7 +1839,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
     if (x < 1 || x + 2 >= N || y + 3 >= N || !built(x, y)) return false;
     for (int r = 0; r < 4; r++)
       for (int c = 0; c < 2; c++)
-        if ((s.words[cell(x + c, y + r)] & 0xc3ff) != 0x004e + r * 16 + c * 0x4000) return false;
+        if ((pattern[cell(x + c, y + r)] & 0xc3ff) != 0x004e + r * 16 + c * 0x4000) return false;
     return north[y * N + x] - 24 == south[(y + 2) * N + x];
   };
   auto draw_flight = [&](float x, float y, float top, bool reversed) {
@@ -1856,7 +1957,8 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
   }
   // At narrow places the drawing only has something dark between two levels.
   auto is_dark = [&](int c) {
-    const int word = s.words[cell(c % N, c / N)];
+    const int word = local[cell(c % N, c / N)];
+    sampled_tiles_[word & 0x3ff] = true;
     int sum = 0;
     for (int k = 0; k < 64; k++) {
       const int at = s.bg_tile_addr + (word & 0x3ff) * 16 + (k >> 3), lo = s.vram[at & 0x7fff] >> (k & 7), hi = s.vram[(at + 8) & 0x7fff] >> (k & 7), p = (lo & 1) | (lo >> 8 & 1) << 1 | (hi & 1) << 2 | (hi >> 8 & 1) << 3;
@@ -1914,7 +2016,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
         for (int k = 0; k < run && same; k++) {
           same = is_in(cx + k, cy) && !diagonal(cx + k, cy) && !is_wall(cx + k, cy - high - 1);
           for (int h = 1; h <= high && same; h++)
-            same = is_wall(cx + k, cy - h) && plain(cx + k, cy - h) && !Ledge(attr_[cell(cx + k, cy - 1)]) && (k < run - 2 || s.words[cell(cx + k, cy - h)] == s.words[cell(cx + k - run + 2, cy - h)]);
+            same = is_wall(cx + k, cy - h) && plain(cx + k, cy - h) && !Ledge(attr_[cell(cx + k, cy - 1)]) && (k < run - 2 || local[cell(cx + k, cy - h)] == local[cell(cx + k - run + 2, cy - h)]);
         }
         if (same) best = cy * N + cx, near = d;
       }
@@ -1932,7 +2034,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
     // A knight of stone stands higher than the box of a thing did: below him lies what lies before him.
     for (int k = 0; k < 6; k++) {
       const int up = k / 2;
-      auto tile = [&](int cx, int cy) { return in(cx, cy) ? s.words[cell(cx, cy)] & 0x43ff : -1; };
+      auto tile = [&](int cx, int cy) { return in(cx, cy) ? local[cell(cx, cy)] & 0x43ff : -1; };
       const int left = x - k % 2;
       if (tile(left, y - up) != 0x100 || tile(left + 1, y - up) != 0x4100 || tile(left, y - up + 2) != 0x112) continue;
       const int below = y - up + 3;
@@ -1949,13 +2051,13 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
       if (in(cx, cy) && bare(cx, cy) && area[cy * N + cx] == area[y * N + x]) {
         int ax = x, ay = y;  // the first cell beside the thing
         while (in(ax, ay) && kind(ax, ay) == RoomPlan::kThing) ax += (dx > 0) - (dx < 0), ay += (dy > 0) - (dy < 0);
-        if (goes_on < 0 && in(ax + dx, ay + dy) && s.words[cell(ax, ay)] == s.words[cell(ax + dx, ay + dy)]) goes_on = cell(cx, cy);
+        if (goes_on < 0 && in(ax + dx, ay + dy) && local[cell(ax, ay)] == local[cell(ax + dx, ay + dy)]) goes_on = cell(cx, cy);
         found[num++] = cell(cx, cy), beside |= k < 2;
       }
     }
     for (int k = 0; k < num; k++)
       for (int j = k + 1; j < num; j++)
-        if (s.words[found[k]] == s.words[found[j]]) return found[k];
+        if (local[found[k]] == local[found[j]]) return found[k];
     if (goes_on >= 0) return goes_on;
     if (beside) return found[0];
     for (int cy = (y & 1); cy < N; cy += 2)
@@ -1971,7 +2073,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
   {
     std::vector<int> key(N * N, 0);
     std::unordered_map<int, int> as_slope, as_wall;
-    auto word = [&](int c) { return s.words[cell(c % N, c / N)]; };
+    auto word = [&](int c) { return local[cell(c % N, c / N)]; };
     for (int i = 0; i < N * N; i++) {
       if (!flank[i]) continue;
       const int x = i % N, y = i / N;
@@ -2068,7 +2170,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
     // Columns with curtains between them in a wall at the side: their foot is drawn on the floor, the rest is three cells high.
     auto curtains = [&](int x, int y, const Way &w) {
       if (!w.dx || !in(x + w.dx * 3, y)) return false;
-      const int t0 = s.words[cell(x, y)] & 0x3ff, t1 = s.words[cell(x + w.dx * 3, y)] & 0x3ff;
+      const int t0 = local[cell(x, y)] & 0x3ff, t1 = local[cell(x + w.dx * 3, y)] & 0x3ff;
       return (t0 == 0x171 && t1 == 0x151) || (t0 == 0x156 && t1 == 0x17e);
     };
     // How the drawing of this piece can be used. 2: a plain wall, 1: something else that belongs here, 0: the stones of another wall or too few.
@@ -2087,7 +2189,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
         pillar |= w.dy < 0 && in(x, y - d) && attr_[cell(x, y - d)] == 2;
       }
       if (door || kind(x + w.dx, y + w.dy) == RoomPlan::kDoor) return 1;
-      if (w.dy < 0 && y > 0) if (const int t = s.words[cell(x, y - 1)] & 0x3ff; t == 0x1a0 || t == 0x1b2) return 1;  // a face that spits water
+      if (w.dy < 0 && y > 0) if (const int t = local[cell(x, y - 1)] & 0x3ff; t == 0x1a0 || t == 0x1b2) return 1;  // a face that spits water
       for (int s2 = -1; s2 <= 1; s2 += 2)
         for (int t = 1; t <= tall; t++) {
           const int cx = x + sx * s2 * t, cy = y + sy * s2 * t;
@@ -2099,12 +2201,13 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
     };
     // Pillars in the wall are drawn a little lower than the wall: how high the drawing is, in pixels.
     auto colour = [&](int word, int px, int py) {
+      sampled_tiles_[word & 0x3ff] = true;
       const int row = word & 0x8000 ? 7 - py : py, k = word & 0x4000 ? px : 7 - px, at = s.bg_tile_addr + (word & 0x3ff) * 16 + row;
       const int lo = s.vram[at & 0x7fff] >> k, hi = s.vram[(at + 8) & 0x7fff] >> k, c = (lo & 1) | (lo >> 8 & 1) << 1 | (hi & 1) << 2 | (hi >> 8 & 1) << 3;
       return (int)s.full_colours[c ? (word >> 10 & 7) * 16 + c : 0];
     };
     std::vector<int> beyond;  // the colours of the pattern outside
-    for (int k = 0; k < 8 * 64; k++) beyond.push_back(colour(s.words[cell(plan.out_x + (k >> 6 & 3), plan.out_y + (k >> 8))], k & 7, k >> 3 & 7));
+    for (int k = 0; k < 8 * 64; k++) beyond.push_back(colour(local[cell(plan.out_x + (k >> 6 & 3), plan.out_y + (k >> 8))], k & 7, k >> 3 & 7));
     std::sort(beyond.begin(), beyond.end()), beyond.erase(std::unique(beyond.begin(), beyond.end()), beyond.end());
     auto drawn_to = [&](int x, int y, const Way &w, int o) {  // how many pixels of the wall are drawn in this line across it
         int k = 0;
@@ -2114,7 +2217,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
           const int cx = x + w.dx * ((d - 1) / 8 + 1), cy = y + w.dy * ((d - 1) / 8 + 1), t = (d - 1) & 7;
           if (!in(cx, cy)) continue;
           const int px = w.dx > 0 ? t : w.dx < 0 ? 7 - t : o, py = w.dy > 0 ? t : w.dy < 0 ? 7 - t : o;
-          if (!std::binary_search(beyond.begin(), beyond.end(), colour(s.words[cell(cx, cy)], px, py))) break;
+          if (!std::binary_search(beyond.begin(), beyond.end(), colour(local[cell(cx, cy)], px, py))) break;
         }
         return d;
     };
@@ -2533,11 +2636,11 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
       const float X = x * kCell, Y = y * kCell;
       if (flight(x, y)) draw_flight(X, Y, north[i], false);
       // South-facing layer stairs use the same four rows flipped vertically.
-      if (built(x, y) && x + 1 < N && y + 3 < N && (s.words[cell(x, y)] & 0x83ff) == 0x807e) {
+      if (built(x, y) && x + 1 < N && y + 3 < N && (pattern[cell(x, y)] & 0x83ff) == 0x807e) {
         bool mirrored = true;
         for (int r = 0; r < 4; r++)
           for (int c = 0; c < 2; c++)
-            mirrored &= (s.words[cell(x + c, y + r)] & 0xc3ff) == (0x807e - r * 16 + c * 0x4000);
+            mirrored &= (pattern[cell(x + c, y + r)] & 0xc3ff) == (0x807e - r * 16 + c * 0x4000);
         if (mirrored && north[i] + 24 == south[i + 3 * N])
           draw_flight(X, Y + 32, south[i + 3 * N], true);
       }
@@ -3265,7 +3368,8 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
     // A hole in the floor has a rim all around. The southern one is drawn in the hole's own cells: it stays level with
     // the floor. Sunk with the rest of the hole it would disappear behind the floor in front of it.
     auto drawn = [&](int x, int y) {
-      const int word = s.words[cell(x, y)];
+      const int word = local[cell(x, y)];
+      sampled_tiles_[word & 0x3ff] = true;
       int count = 0;
       for (int py = 0; py < 8; py++) {
         const int at = s.bg_tile_addr + (word & 0x3ff) * 16 + (word & 0x8000 ? 7 - py : py);
@@ -3301,10 +3405,11 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
       std::set<uint16_t> ways;  // the tiles of the floors at the upper level
       for (int y = 0; y < N; y++)
         for (int x = 0; x < N; x++)
-          if (area[y * N + x] >= 0 && plan.drop[area[y * N + x]] == 0 && plan.kind[y * N + x] == RoomPlan::kFloor && !pit(x, y)) ways.insert(s.words[cell(x, y)]);
+          if (area[y * N + x] >= 0 && plan.drop[area[y * N + x]] == 0 && plan.kind[y * N + x] == RoomPlan::kFloor && !pit(x, y)) ways.insert(pattern[cell(x, y)]);
       for (int x = 0, n; x < N; x += n) {
         for (n = 1; x + n < N && view[x].second >= 0 && view[x + n].second == view[x].second;) n++;
         if (view[x].second < 0 || n < 4) continue;
+        pit_view_ = true;  // ways depends on every upper-level floor word.
         int top = view[x].first;
         for (int k = 1; k < n; k++) top = std::min(top, view[x + k].first);
         // Walkways painted into it, of the same tiles as the floor up here, are as high as that floor. Their walls go down
@@ -3312,7 +3417,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
         std::vector<std::pair<int, int>> walk;
         for (int cy = top; cy < view[x].second; cy++)
           for (int cx = x; cx < x + n; cx++)
-            if (drawn(cx, cy) && ways.count(s.words[cell(cx, cy)])) walk.push_back({ cx, cy });
+            if (drawn(cx, cy) && ways.count(local[cell(cx, cy)])) walk.push_back({ cx, cy });
         if (walk.size() >= 16) {
           const float deep = -3.0f * kCell;  // as far down as the other floor of the room
           const int rim = view[x].second * per;
@@ -3556,8 +3661,6 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
     std::vector<std::vector<Vertex>> pillars(N);
     {
       static const float kBulge[9] = { 0, 3, 5, 6, 6, 6, 5, 3, 0 };  // across a pillar, every two pixels
-      static const struct { int object, wide, tall, nx, nz; } kPillars[4] = {
-        { 0x05, 2, 4, 0, 1 }, { 0x06, 2, 4, 0, -1 }, { 0x65, 4, 2, 1, 0 }, { 0x66, 4, 2, -1, 0 } };  // in the north, south, west, east
       for (const auto &p : kPillars) {
         const uint16_t *tiles = Dungeon_ObjectTiles(p.object);
         const bool upright = p.nx == 0;  // it runs from north to south in the drawing
@@ -3566,7 +3669,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
             int same = 0;
             for (int k = 0; k < 8; k++) {
               const int dx = upright ? k / 4 : k % 4, dy = upright ? k % 4 : k / 4;
-              same += ((s.words[cell_at(x + dx, y + dy)] ^ tiles[k]) & ~0x2000) == 0;
+              same += ((pattern[cell_at(x + dx, y + dy)] ^ tiles[k]) & ~0x2000) == 0;
             }
             if (same < 7) continue;  // one tile may be covered by something else
             auto at = [&](int across, int along) {  // across the pillar in steps of two pixels, along it too
@@ -3614,7 +3717,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
     std::vector<uint8_t> covered(N * N, 0);
     for (int y = 0; y + 6 < N; y++)
       for (int x = 0; x + 1 < N; x++) {
-        auto tile = [&](int cx, int cy) { return s.words[cell_at(cx, cy)] & 0x43ff; };
+        auto tile = [&](int cx, int cy) { return pattern[cell_at(cx, cy)] & 0x43ff; };
         if (tile(x, y) != 0x155 || tile(x + 1, y) != 0x151 || tile(x, y + 2) != 0x165) continue;
         int wide = 2;
         while (x + wide < N && tile(x + wide - 1, y) != 0x4155) wide++;
@@ -3656,10 +3759,10 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
     std::vector<int> beside(N * N, -1);  // the column whose drawing a cell behind a forge takes
     int wood = -1;
     for (int i = 0; i < N * N && wood < 0; i++)
-      if ((s.words[cell_at(i % N, i / N)] & 0xc3ff) == 0x1a0) wood = i;
+      if ((pattern[cell_at(i % N, i / N)] & 0xc3ff) == 0x1a0) wood = i;
     for (int y = 0; y + 8 <= N; y++)
       for (int x = 0; x + 8 <= N; x++) {
-        auto tile = [&](int cx, int cy) { return s.words[cell_at(cx, cy)] & 0x43ff; };
+        auto tile = [&](int cx, int cy) { return pattern[cell_at(cx, cy)] & 0x43ff; };
         if (wood < 0 || tile(x, y) != 0x14a || tile(x + 5, y) != 0x414a || tile(x + 2, y + 2) != 0x1b3 || tile(x + 2, y + 3) != 0x1b4) continue;
         for (int cy = y; cy < y + 8; cy++)
           for (int cx = x; cx < x + 6; cx++) covered[cy * N + cx] = 1, beside[cy * N + cx] = x + 6 + ((cx - x) & 1);
@@ -3700,7 +3803,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
     // Spikes in the floor stand up: a small point on each of the two that every tile of them shows.
     for (int y = 0; y < N; y++)
       for (int x = 0; x < N; x++) {
-        if (attr_[cell_at(x, y)] != 0x0d || (s.words[cell_at(x, y)] & 0x3ff) != 0x1cc) continue;
+        if (attr_[cell_at(x, y)] != 0x0d || (local[cell_at(x, y)] & 0x3ff) != 0x1cc) continue;
         const float base = high[(y * per + per / 2) * G + x * per + per / 2];
         static const float kFoot[2][3] = { { 1.8f, 5.6f, 2.8f }, { 5.4f, 4.6f, 3.0f } };  // where each stands in its tile, and how high
         for (const auto &p : kFoot) {
@@ -4035,10 +4138,32 @@ void Terrain::EmitBars(float x, float z, float level) {
 }
 
 // Furniture, pots, chests, statues: what stands on the floor. Its drawing shows the top and below it the front.
+// Members of the whole-room patterns in EmitThings and Hd2dRoom_Furniture.
+// Include trailing cells as well as the first match, in either direction.
+static bool FurnitureTile(int tile) {
+  switch (tile) {
+    case 0x0e6: case 0x0e7: case 0x0f6: case 0x0f7:  // pedestal
+    case 0x100: case 0x102: case 0x103: case 0x110: case 0x112:  // knight
+    case 0x122: case 0x123: case 0x132: case 0x133: case 0x128: case 0x138:  // stones and pots
+    case 0x12c: case 0x1c2: case 0x1c6: case 0x1c7:  // torches
+    case 0x147: case 0x157: case 0x192: case 0x1aa:  // substitute for a partial drawing
+    case 0x148: case 0x149: case 0x168: case 0x169:  // stools and curtains
+    case 0x14d: case 0x15d: case 0x16d: case 0x14e: case 0x15e: case 0x16e: case 0x1ae:  // barrels and shelves
+    case 0x187: case 0x18b: case 0x18c: case 0x199:  // tables and beds
+    case 0x194: case 0x1a1: case 0x1a2:  // basin
+    case 0x1c0: case 0x1e0: case 0x1e1: case 0x1e2: case 0x1f1: case 0x1f2:  // bowls and chests
+    case 0x1e6: case 0x1f6: return true;  // spikes
+    default: return false;
+  }
+}
+
 void Terrain::EmitThings(const Hd2dScene &s, const Hd2dRoom &room, const RoomPlan &plan, const std::vector<int> &area, const std::vector<int> &inside, const std::vector<float> &level) {
   const int mx = room.x, my = room.y, N = RoomPlan::kN;
   auto cell = [&](int x, int y) { return (y + my) * w_ + x + mx; };
+  const RoomReads local{s.words, room_reads_.data()};
+  const uint16_t *pattern = s.words;
   auto pixel = [&](int word, int px, int py) {  // colour number of a pixel of a tile, 0: transparent
+    sampled_tiles_[word & 0x3ff] = true;
     const int row = word & 0x8000 ? 7 - py : py, k = word & 0x4000 ? px : 7 - px, at = s.bg_tile_addr + (word & 0x3ff) * 16 + row;
     const int low = s.vram[at & 0x7fff] >> k, high = s.vram[(at + 8) & 0x7fff] >> k;
     const int c = (low & 1) | (low >> 8 & 1) << 1 | (high & 1) << 2 | (high >> 8 & 1) << 3;
@@ -4049,7 +4174,7 @@ void Terrain::EmitThings(const Hd2dScene &s, const Hd2dRoom &room, const RoomPla
   std::vector<uint8_t> seen(N * N, 0);
   // Barrels, stools, tables and beds. Where barrels stand behind each other the lower part is only drawn at the last one.
   // Under the bridge there is no furniture: its shores are drawn with tiles that are torches in the dungeons.
-  auto word = [&](int x, int y) { return !s.camp && x >= 0 && y >= 0 && x < N && y < N ? s.words[cell(x, y)] & 0xc3ff : -1; };
+  auto word = [&](int x, int y) { return !s.camp && x >= 0 && y >= 0 && x < N && y < N ? pattern[cell(x, y)] & 0xc3ff : -1; };
   auto put = [&](int x, int y, int w, int h, int form, int like, int from) {
     items.push_back({ x, y, x + w, y + h, {}, form, like, from });
     for (int k = 0; k < w * h; k++) seen[(y + k / w) * N + x + k % w] = 1;
@@ -4124,14 +4249,14 @@ void Terrain::EmitThings(const Hd2dScene &s, const Hd2dRoom &room, const RoomPla
   }
   for (int i = 0; i + N + 1 < N * N; i++) {  // square stones, most of them can be pushed, and pots
     const int x = i % N, y = i / N;
-    auto tile = [&](int k) { return s.words[cell(x + (k & 1), y + (k >> 1))] & 0xc3ff; };
+    auto tile = [&](int k) { return local[cell(x + (k & 1), y + (k >> 1))] & 0xc3ff; };
     if (x + 1 >= N || plan.kind[i] != RoomPlan::kThing || !inside[i] || seen[i] || (!(tile(0) == 0x122 && tile(1) == 0x123 && tile(2) == 0x132 && tile(3) == 0x133) && !(tile(0) == 0x128 && tile(1) == 0x4128 && tile(2) == 0x138 && tile(3) == 0x4138))) continue;
     items.push_back({ x, y, x + 2, y + 2, {}, kNoFurniture, y, x });
     for (int k = 0; k < 4; k++) seen[i + (k & 1) + (k >> 1) * N] = 1;
   }
   for (int y = 0; y + 8 <= N; y++)  // the foot of the smiths' forge is a part of its trough of embers
     for (int x = 0; x + 6 <= N; x++) {
-      if ((s.words[cell(x, y)] & 0x43ff) != 0x14a || (s.words[cell(x + 5, y)] & 0x43ff) != 0x414a || (s.words[cell(x + 2, y + 2)] & 0x43ff) != 0x1b3 || (s.words[cell(x + 2, y + 3)] & 0x43ff) != 0x1b4) continue;
+      if ((pattern[cell(x, y)] & 0x43ff) != 0x14a || (pattern[cell(x + 5, y)] & 0x43ff) != 0x414a || (pattern[cell(x + 2, y + 2)] & 0x43ff) != 0x1b3 || (pattern[cell(x + 2, y + 3)] & 0x43ff) != 0x1b4) continue;
       for (int cy = y; cy < y + 8; cy++)
         for (int cx = x; cx < x + 6; cx++) seen[cy * N + cx] = 1;
     }
@@ -4222,7 +4347,7 @@ void Terrain::EmitThings(const Hd2dScene &s, const Hd2dRoom &room, const RoomPla
       }
       if (t.cells.empty()) {
         const float u = (t.x0 + mx) * kCell, v = (t.y0 + my) * kCell, g = level[t.y0 * N + t.x0];
-        if ((s.words[cell(t.x0, t.y0)] & 0x3ff) == 0x128) EmitRoomPot(u, v, g, s.skulls);
+        if ((local[cell(t.x0, t.y0)] & 0x3ff) == 0x128) EmitRoomPot(u, v, g, s.skulls);
         else AppendBlock(verts_, x0_ + u, y0_ + v + g, g, u, v, kMatObject);
         continue;
       }
@@ -4230,12 +4355,12 @@ void Terrain::EmitThings(const Hd2dScene &s, const Hd2dRoom &room, const RoomPla
       std::vector<uint8_t> on(wide * rows, 0);
       for (int c : t.cells) {
         // The floor around it is part of the drawing. Compare with the same cell of the pattern.
-        const int cx = c % N, cy = c / N, word = s.words[cell(cx, cy)];
+        const int cx = c % N, cy = c / N, word = local[cell(cx, cy)];
         int best = -1, near = 1 << 20;
         for (int fy = cy & 1; fy < N; fy += 2)
           for (int fx = cx & 3; fx < N; fx += 4) {
             const int j = fy * N + fx, d = std::abs(fx - cx) + std::abs(fy - cy);
-            if (d < near && inside[j] && plan.kind[j] == RoomPlan::kFloor && attr_[cell(fx, fy)] == 0 && area[j] == area[c]) best = s.words[cell(fx, fy)], near = d;
+            if (d < near && inside[j] && plan.kind[j] == RoomPlan::kFloor && attr_[cell(fx, fy)] == 0 && area[j] == area[c]) best = local[cell(fx, fy)], near = d;
           }
         for (int k = 0; k < 64; k++) {
           const int p = pixel(word, k & 7, k >> 3);

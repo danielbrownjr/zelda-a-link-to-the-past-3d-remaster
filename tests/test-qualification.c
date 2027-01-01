@@ -140,15 +140,52 @@ static void Gaps(void) {
   Qual_GpuSample(epoch, 0, 1000);
   Qual_GpuSample(resumed, Qual_SessionMillis(), 250000);
   Qual_GpuDiscard(resumed, 2);
+  Qual_GpuPending(resumed, 3);
+  Qual_GpuPending(epoch, 5); // Previous recording's late update must not leak.
   assert(Qual_Poll(json, sizeof(json), false));
   assert(strstr(json, "\"phase\":\"focus_lost\"") && strstr(json, "\"duration_ms\":787.000"));
+  assert(strstr(json, "\"start_phase\":\"play\""));
   assert(strstr(json, "\"supported\":true,\"samples\":1,\"discarded\":2"));
+  assert(strstr(json, "\"pending\":3,"));
   assert(strstr(json, "\"mean_ms\":0.250000"));
+  assert(Qual_Poll(json, sizeof(json), false));
+  assert(strstr(json, "\"pending\":3,") && strstr(json, "\"samples\":0,"));
   Qual_ResetTimeline();
   now += 500000000;
   Frame(true);
   assert(Qual_Poll(json, sizeof(json), false));
-  assert(strstr(json, "\"gaps\":[]") && strstr(json, "\"mean_ms\":null"));
+  assert(strstr(json, "\"gaps\":[]") && strstr(json, "\"mean_ms\":null") && strstr(json, "\"pending\":0,"));
+
+  // AR-01: the step following a stall enters a transition before it presents.
+  const uint64_t start = Qual_SessionMillis();
+  now += 300000000;
+  Qual_BeginStep(kQualPlay);
+  Qual_EndSimulation(kQualTransition);
+  Qual_BeginRender();
+  Qual_BeforeSwap();
+  Qual_AfterSwap();
+  Qual_EndStep();
+  assert(Qual_Poll(json, sizeof(json), false));
+  char expected[256];
+  snprintf(expected, sizeof(expected),
+           "\"gaps\":[{\"t_ms\":%llu,\"start_ms\":%llu,\"duration_ms\":300.000,"
+           "\"phase\":\"transition\",\"start_phase\":\"play\",\"complete\":true",
+           (unsigned long long)(start + 300), (unsigned long long)start);
+  assert(strstr(json, expected));
+  puts("PASS 300 ms play-origin stall crossing a transition, start and end on the session clock");
+
+  // Both reports of an open interval retain its origin through intervening changes.
+  now += 1000000000;
+  Qual_Boundary(kQualLoading);
+  assert(Qual_Poll(json, sizeof(json), false));
+  assert(strstr(json, "\"phase\":\"loading\",\"start_phase\":\"transition\",\"complete\":false"));
+  assert(Qual_Poll(json, sizeof(json), false) && strstr(json, "\"gaps\":[]"));
+  Qual_Boundary(kQualSurface);
+  Frame(true);
+  assert(Qual_Poll(json, sizeof(json), false));
+  assert(strstr(json, "\"phase\":\"surface_unavailable\",\"start_phase\":\"transition\",\"complete\":true"));
+  assert(strstr(json, "\"duration_ms\":1009.000"));
+  puts("PASS pending gauge survives polls, epoch reset and ongoing gap completion");
   Qual_Enable(false);
   synthetic = false;
 }

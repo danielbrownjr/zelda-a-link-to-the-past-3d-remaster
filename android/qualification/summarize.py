@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Summarize one local Pocket Hyrule v1 JSONL export offline. Python 3.10+."""
 
+from collections import Counter
 import json
 from pathlib import Path
+import re
 import sys
 
 MAX_BYTES = 4 * 1024 * 1024  # DiagnosticStore.MAX_BYTES
@@ -47,6 +49,10 @@ def summarize(source):
     latest = windows = dropped = steps = presented = intervals = over = long_frames = 0
     measured = frame = sim = submit = swap = worst95 = worst99 = maximum = 0.0
     active_gaps = boundary_gaps = ongoing_gaps = gpu_samples = gpu_discarded = 0
+    play_starts = play_crossings = unknown_starts = 0
+    floor_reuse = pot_reuse = 0
+    refusals = Counter()
+    pending, peak_pending = None, 0
     gpu_total = gpu_max = 0.0
     timing_seen = False
     for row in records(source):
@@ -93,19 +99,41 @@ def summarize(source):
                 raise ValueError
             if row.get("complete") is False:
                 ongoing_gaps += 1
-            elif row["phase"] == "play":
-                active_gaps += 1
             else:
-                boundary_gaps += 1
+                # Origin and the most recent intervening boundary are independent.
+                # Older v1 rows carry only the latter. Do not infer the former.
+                if row["phase"] == "play":
+                    active_gaps += 1
+                else:
+                    boundary_gaps += 1
+                if row.get("start_phase") == "play":
+                    play_starts += 1
+                    if row["phase"] != "play":
+                        play_crossings += 1
+                elif row.get("start_phase") in (None, "unknown"):
+                    unknown_starts += 1
         elif kind == "event" and row.get("name") == "gpu_timing":
             timing_seen = True
             count = number(row, "samples", integer=True)
             gpu_discarded += number(row, "discarded", integer=True)
+            if "pending" in row:
+                pending = number(row, "pending", integer=True)
+                if pending > 6:
+                    raise ValueError
+                peak_pending = max(peak_pending, pending)
             if count:
                 gpu_samples += count
                 gpu_total += count * number(row, "mean_ms")
                 gpu_max = max(gpu_max, number(row, "max_ms"))
-        elif kind not in ("display", "gpu", "event"):
+        elif kind == "event":
+            name = row.get("name")
+            if name == "floor_reuse":
+                floor_reuse += 1
+            elif name == "pot_reuse":
+                pot_reuse += 1
+            elif isinstance(name, str) and re.fullmatch(r"floor_refused_(01|2[1-9]|3[0-2])", name):
+                refusals[name[-2:]] += 1
+        elif kind not in ("display", "gpu"):
             raise ValueError
         latest = max(latest, stamp)
 
@@ -117,13 +145,24 @@ def summarize(source):
     print(f"Steps {steps}, presented {presented}, skipped {steps - presented}, intervals {intervals}")
     print(f"Over budget (> 1/60 s) {over}, long frames (>= 2/60 s) {long_frames}")
     if active_gaps or boundary_gaps:
+        print(f"Completed gaps (>= 100 ms) starting in play {play_starts}, "
+              f"including {play_crossings} across boundaries, origin unknown {unknown_starts}")
         print(f"Swap gaps (>= 100 ms) across active play {active_gaps}, across boundaries {boundary_gaps}")
     if ongoing_gaps:
         print(f"Ongoing intervals observed at or above 1 second {ongoing_gaps}")
+    if floor_reuse or pot_reuse or refusals:
+        print(f"Room decisions  floor reuse {floor_reuse}, floor refusals {sum(refusals.values())}, "
+              f"pot reuse {pot_reuse}")
+        if refusals:
+            print("Refusal counts  " + ", ".join(f"{k}={n}" for k, n in sorted(refusals.items())))
     if timing_seen:
         maximum_gpu = f"{gpu_max:.3f}" if gpu_samples else "n/a"
         print(f"GPU submissions sampled {gpu_samples}, discarded {gpu_discarded}, "
               f"mean {ratio(gpu_total, gpu_samples)} ms, maximum {maximum_gpu} ms")
+        if pending is not None:
+            print(f"GPU queries pending at last poll {pending}, observed peak {peak_pending}")
+        if not gpu_samples:
+            print("No completed GPU samples. GPU time is unknown.")
     print(f"Weighted means (ms)  frame {ratio(frame, intervals)}, sim {ratio(sim, steps)}, "
           f"submit {ratio(submit, presented)}, swap {ratio(swap, presented)}")
     if intervals:

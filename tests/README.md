@@ -49,3 +49,22 @@ output identifies warm-up and measured samples separately and includes
 mesh, frame or emulated RAM digests where applicable. Graphics wall time
 includes software rendering and swap return. It is independent of the
 Android device's presentation rate.
+
+### Selective indoor redraws
+
+From the repository root on Linux, run the following with the same SDL and Mesa
+dependencies as the renderer fixture. Use a new output directory.
+
+    make -j2 test-room-updates test-perf-render
+    python3 tests/compare-floor.py tests/perf-render --runs 3 --output /path/to/new-results
+
+The first target checks successive changes against freshly built meshes, spare
+and painted data, fires, skull pots and sampled heights. It exercises adjacency,
+the 64-cell bound, metadata, pattern and art changes, painted pits and pot patches.
+The comparison script adds a production actor, an ordinary floor (0xe0 to 0xe1)
+and a pattern-sensitive control (0x100 to 0x101). The forced rebuild, same-colour
+control, context replacement and uploads are checked independently. A skipped
+mesh stage has null duration. Diagnostic readback occurs only in this test.
+To compare with alpha.5.3, compile its unmodified engine with just the current
+tests/perf-render.cpp and supply that binary with --baseline. Timing results
+apply to the executing host and selected build flags.

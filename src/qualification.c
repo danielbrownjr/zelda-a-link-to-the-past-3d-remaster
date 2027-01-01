@@ -24,14 +24,14 @@ typedef struct {
 
 typedef struct {
   uint64_t begin, end, draw_ns, swap_ns;
-  QualPhase boundary;
+  QualPhase start_phase, boundary;
   bool complete;
 } Gap;
 
 typedef struct {
   uint64_t first_ms, last_ms, max_ns;
   double total_ns;
-  unsigned count, discarded;
+  unsigned count, discarded, pending;
 } GpuSamples;
 
 static const char *const phase_names[] = {
@@ -47,7 +47,7 @@ typedef struct {
   Gap gaps[24];
   GpuSamples gpu;
   uint64_t last_swap;
-  QualPhase gap_boundary;
+  QualPhase last_swap_phase, gap_boundary;
   bool gpu_available, open_gap_reported;
   unsigned window_count, event_count, gap_count, dropped;
 } Report;
@@ -171,6 +171,12 @@ void Qual_GpuDiscard(unsigned epoch, unsigned count) {
   if (!count) return;
   pthread_mutex_lock(&lock);
   if (Qual_Enabled() && epoch == atomic_load(&timer_epoch)) report.gpu.discarded += count;
+  pthread_mutex_unlock(&lock);
+}
+
+void Qual_GpuPending(unsigned epoch, unsigned count) {
+  pthread_mutex_lock(&lock);
+  if (Qual_Enabled() && epoch == atomic_load(&timer_epoch)) report.gpu.pending = count;
   pthread_mutex_unlock(&lock);
 }
 
@@ -298,7 +304,7 @@ void Qual_BeforeSwap(void) {
 static void PushGap(uint64_t now, uint64_t draw_ns, uint64_t swap_ns, bool complete) {
   if (report.gap_count < sizeof(report.gaps) / sizeof(report.gaps[0])) {
     report.gaps[report.gap_count++] = (Gap){
-      report.last_swap, now, draw_ns, swap_ns, report.gap_boundary, complete
+      report.last_swap, now, draw_ns, swap_ns, report.last_swap_phase, report.gap_boundary, complete
     };
   } else {
     report.dropped++;
@@ -316,6 +322,9 @@ void Qual_AfterSwap(void) {
       PushGap(now, measured ? step.swap - step.draw : 0, measured ? now - step.swap : 0, true);
     }
     report.last_swap = now;
+    // Freeze the origin at this presentation. A later boundary may change the
+    // existing phase label, including during the step that ends the interval.
+    report.last_swap_phase = phase;
     report.open_gap_reported = false;
     report.gap_boundary = phase == kQualPlay ? kQualUnknown : phase;
   }
@@ -397,7 +406,8 @@ bool Qual_Poll(char *out, size_t capacity, bool finish) {
   r->gpu = report.gpu;
   r->gpu_available = report.gpu_available;
   report.event_count = report.window_count = report.gap_count = report.dropped = 0;
-  report.gpu = (GpuSamples){0};
+  // Outstanding submissions are a gauge. Only an epoch change clears them.
+  report.gpu = (GpuSamples){.pending = finish ? 0 : r->gpu.pending};
   pthread_mutex_unlock(&lock);
 
   const Device *d = &r->device;
@@ -420,18 +430,18 @@ bool Qual_Poll(char *out, size_t capacity, bool finish) {
   for (unsigned i = 0; i < r->gap_count; ++i) {
     const Gap *gap = &r->gaps[i];
     Append(&b, "%s{\"t_ms\":%llu,\"start_ms\":%llu,\"duration_ms\":%.3f,\"phase\":\"%s\","
-               "\"complete\":%s,\"render_ms\":", i ? "," : "",
+               "\"start_phase\":\"%s\",\"complete\":%s,\"render_ms\":", i ? "," : "",
            (unsigned long long)Millis(gap->end, r->origin),
            (unsigned long long)Millis(gap->begin, r->origin), (gap->end - gap->begin) / 1e6,
            gap->boundary == kQualUnknown ? "play" : phase_names[gap->boundary],
-           gap->complete ? "true" : "false");
+           phase_names[gap->start_phase], gap->complete ? "true" : "false");
     if (gap->draw_ns || gap->swap_ns)
       Append(&b, "%.3f,\"swap_ms\":%.3f}", gap->draw_ns / 1e6, gap->swap_ns / 1e6);
     else Append(&b, "null,\"swap_ms\":null}");
   }
   const GpuSamples *gpu = &r->gpu;
-  Append(&b, "],\"gpu_timing\":{\"supported\":%s,\"samples\":%u,\"discarded\":%u,",
-         r->gpu_available ? "true" : "false", gpu->count, gpu->discarded);
+  Append(&b, "],\"gpu_timing\":{\"supported\":%s,\"samples\":%u,\"discarded\":%u,\"pending\":%u,",
+         r->gpu_available ? "true" : "false", gpu->count, gpu->discarded, gpu->pending);
   if (gpu->count)
     Append(&b, "\"first_ms\":%llu,\"last_ms\":%llu,\"mean_ms\":%.6f,\"max_ms\":%.6f}",
            (unsigned long long)gpu->first_ms, (unsigned long long)gpu->last_ms,

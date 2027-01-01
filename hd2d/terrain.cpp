@@ -5623,6 +5623,8 @@ bool Terrain::Same(const Hd2dScene &s) const {
 }
 
 void Terrain::Build(const Hd2dScene &s) {
+  room_reads_.clear();
+  room_art_.clear();
   // The camp under the bridge is a hollow with walls all around, as a cave is. So it is built as a room: floor and
   // walls are one height map that lies on the drawing.
   if (s.camp && !s.indoors) {

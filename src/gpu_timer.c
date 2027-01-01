@@ -33,6 +33,7 @@ static void ForgetPending(bool current) {
     if (current && s->id) timer.drop(1, &s->id);
     *s = (TimerSlot){0};
   }
+  if (timer.count) Qual_GpuPending(timer.epoch, 0);
   timer.next = timer.count = 0;
 }
 
@@ -110,6 +111,7 @@ void GpuTimer_Begin(unsigned epoch, uint64_t time_ms) {
     if (timer.count && (ready || !old->id)) {
       timer.next = (timer.next + 1) % kSlots;
       --timer.count;
+      Qual_GpuPending(epoch, timer.count);
     }
   }
   if (timer.count == kSlots) {
@@ -134,6 +136,7 @@ void GpuTimer_End(bool submitted) {
   timer.active = false;
   if (submitted) {
     ++timer.count;
+    Qual_GpuPending(timer.epoch, timer.count);
   } else {
     TimerSlot *s = &timer.slots[(timer.next + timer.count) % kSlots];
     timer.drop(1, &s->id);

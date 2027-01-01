@@ -1,7 +1,7 @@
 # Pocket Hyrule gameplay diagnostics
 
-[Alpha.5.1](../../docs/quick-draw.md) keeps the [standalone installation and save layout](../../docs/android-standalone.md).
-Update over the matching debug-signed alpha.5 installation. Stop on a signature mismatch
+[Quick Draw](../../docs/quick-draw.md) keeps the [standalone installation and save layout](../../docs/android-standalone.md).
+Update alpha.5.4 over the matching debug-signed alpha.5.3 installation. Stop on a signature mismatch
 and keep the existing app and data. Continue uses the existing vanilla profile.
 The alpha.3 Android gameplay defaults remain in effect. They exchange A with B and X with Y relative to alpha.2.
 Explicit gamepad maps, keyboard controls, desktop defaults, launcher confirm and back,
@@ -64,8 +64,8 @@ timeline and the same file's recording start for correlation.
   driver waits and other blocking. Simulation starts after taking the audio lock and includes the
   logical update, drama, sound and rumble work through unlock. CPU submission runs from the
   draw call through software PPU and GL submission up to SDL_GL_SwapWindow. Swap measures
-  that call only. GPU execution time is unavailable. No per-frame GL synchronization or timer
-  queries were added.
+  that call only. The separate asynchronous GPU samples cover selected submissions.
+  They cannot assign a GPU duration to an arbitrary presentation gap.
 - A presentation is an observed return from SDL_GL_SwapWindow. SDL2 exposes no visibility
   confirmation through this void call. A measured step without such a return counts as skipped.
   A requested draw that never reaches swap also emits draw_without_swap. Intervals run between
@@ -98,6 +98,9 @@ origin. Rows from the worker and the game can arrive out of timestamp order.
 | display | display with width, height, mode_hz, refresh_hz. These describe the display and can differ from the render surface. |
 | gpu | gpu with vendor, renderer, gles, float, indexed, targets, buffers, texture, swap_interval, manual_limit and audio state. Changes emit new rows. |
 | event | name from a fixed allowlist. session_start at zero records only the time origin. play, loading, transition, interface, paused, settings and suspended indicate phases. Other codes mark surface, focus, activity, input release, audio, menu, renderer path, errors, recovery and shutdown. |
+| event · presentation_gap | start_ms, t_ms, duration_ms, complete, phase, optional start_phase, render_ms and swap_ms. A pending observation and its completion describe one gap. |
+| event · gpu_timing | supported, samples, discarded, optional pending, first_ms, last_ms, mean_ms and max_ms. With no valid samples, treat durations as unavailable. |
+| event · room decision | floor_reuse, pot_reuse or floor_refused_NN, with t_ms and no duration. See the codes below. |
 | window | duration_ms, steps, presented, skipped, intervals, over_budget, long_frames, steps_per_sec, presented_per_sec, mean_ms, p50_ms, p95_ms, p99_ms, max_ms, sim_ms, render_ms and swap_ms. Timing fields are rounded to 0.001 ms. No intervals means no interval statistics. CPU submission and swap means use presentations. Simulation means use steps. |
 | dropped | count of events and windows omitted since the previous poll. Native storage holds eight queued windows plus the live window and 64 events. |
 | recording_end | reason stopped, interrupted or limit. A missing end marker indicates an incomplete capture. |
@@ -141,7 +144,7 @@ test -z "$(git status --porcelain)"
 export QUALIFICATION_COMMIT="$(git rev-parse HEAD)"
 cd android
 ./gradlew --no-daemon --max-workers=2 -PqualificationBuild="$QUALIFICATION_COMMIT" :app:testDebugUnitTest :app:assembleDebug
-./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.5.apk
+./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.5.3.apk
 ```
 
 The Robolectric timestamp test writes a synthetic PNG and JSONL export to
@@ -151,3 +154,48 @@ the shared native origin and millisecond conversion.
 
 A local build without the project property reports `local`. The verifier checks the embedded
 revision when QUALIFICATION_COMMIT is set. A host test cannot establish handheld performance.
+
+## Interpreting an alpha.5.4 capture
+
+A presentation gap starts at the preceding swap return. Gaps at least 100 ms
+are reported on completion. A poll can also observe an ongoing gap after one
+second. Match that provisional row by start_ms and count the completion once.
+The additional v1 start_phase is frozen at the preceding swap. The existing
+phase still describes the latest intervening boundary or play. A gap that
+starts in play and ends on a transition contributes to both the play-origin
+count and the boundary breakdown. Those totals overlap. A missing start_phase
+in an older export means unknown. The recording origin and timestamp overlay
+are unchanged.
+
+At most six queries are outstanding. Sampling once every four draws can miss
+an activation entirely. Reconstruction can reset the cadence before any
+sample completes. The pending field counts queued queries at the poll,
+including unavailable results. A missing result, even with no pending queries
+or discards, says nothing about GPU cost. Do not align an aggregate maximum
+with an individual frame.
+
+Use Timestamp only with recording enabled and note the displayed times just
+before and after several distinct flying tiles rise in the same room. Compare
+that span to the native room decisions, work events and gaps. Avoid entering
+a menu mid-activation. A floor_reuse event means the map texture path kept
+the mesh and vertex buffer. A pot_reuse event means partial vertex patches.
+Neither is a measured reconstruction. Refusal means the edit did not qualify
+and leaves the existing rebuild path in charge. A room entry can itself refuse
+an update. Look for the activation interval, and check for dropped events.
+Absence of a decision is inconclusive.
+
+| Refusal suffix | Meaning |
+| --- | --- |
+| 01 | Layout, origin or scene type changed, including initial setup |
+| 21 | Room or build metadata changed |
+| 22 | More than 64 changed cells or a nonzero new attribute |
+| 23–27 | Existing pot checks, including incomplete removal, no change, mixed edits and unsupported geometry |
+| 28 | A local geometry decision read the edited cell |
+| 29 | Blank, sky or reserved pattern word on either side |
+| 30 | Painted pit view |
+| 31 | Nonzero previous attribute outside the pot path |
+| 32 | Missing dependency record or incompatible sampled artwork |
+
+The summary script accepts older v1 recordings. Its room and gap counts refer
+only to recorded observations. Inspect the raw JSONL around the operator's
+timestamp before attributing a stall.

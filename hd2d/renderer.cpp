@@ -2632,7 +2632,23 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
     std::vector<std::pair<int, int>> changed;
     const bool ready = take_ && take_ == s.map_version;
     take_ = 0;
-    if (!ready && !turned && !leaned && !getenv("FULL") && terrain_.Clear(s, &changed)) {
+    const bool attempt = !ready && !turned && !leaned && !getenv("FULL");
+    const bool reuse = attempt && terrain_.Clear(s, &changed);
+#ifdef POCKET_MEASURE
+    // Decisions have no duration. Only the work below emits mesh/upload times.
+    if (attempt && s.indoors && Qual_Enabled()) {
+      static const char *const refused[] = {
+        "floor_refused_21", "floor_refused_22", "floor_refused_23", "floor_refused_24",
+        "floor_refused_25", "floor_refused_26", "floor_refused_27", "floor_refused_28",
+        "floor_refused_29", "floor_refused_30", "floor_refused_31", "floor_refused_32"
+      };
+      const int code = terrain_.refused_;
+      if (reuse) Qual_Event(changed.empty() ? "floor_reuse" : "pot_reuse");
+      else if (code == 1) Qual_Event("floor_refused_01");
+      else if (code >= 21 && code <= 32) Qual_Event(refused[code - 21]);
+    }
+#endif
+    if (reuse) {
       glBindBuffer(GL_ARRAY_BUFFER, ground_.vbo);
       for (const auto &c : changed) glBufferSubData(GL_ARRAY_BUFFER, c.first * sizeof(Vertex), (c.second - c.first) * sizeof(Vertex), terrain_.vertices().data() + c.first);
     } else {

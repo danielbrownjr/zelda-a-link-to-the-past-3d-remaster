@@ -68,7 +68,37 @@ class SummaryTest(unittest.TestCase):
         data += row("event", 3701, name="gpu_timing", samples=0, discarded=3, mean_ms=None, max_ms=None)
         output = self.run_tool(data + row("recording_end", 3702, reason="stopped"))
         self.assertIn("across active play 1, across boundaries 1", output)
+        self.assertIn("origin unknown 2", output)
         self.assertIn("sampled 0, discarded 3, mean n/a ms, maximum n/a ms", output)
+
+    def test_stall_origin_survives_transition_and_ongoing_observations(self):
+        data = START + row("event", 2900, name="presentation_gap", start_phase="play",
+                           phase="transition", start_ms=2600, duration_ms=300, complete=True)
+        data += row("event", 3900, name="presentation_gap", start_phase="play",
+                    phase="focus_lost", start_ms=2900, duration_ms=1000, complete=False)
+        data += row("event", 4100, name="presentation_gap", start_phase="play",
+                    phase="suspended", start_ms=2900, duration_ms=1200, complete=True)
+        data += row("event", 4200, name="presentation_gap", start_phase="loading",
+                    phase="loading", start_ms=4100, duration_ms=100, complete=True)
+        output = self.run_tool(data + row("recording_end", 4200, reason="stopped"))
+        self.assertIn("starting in play 2, including 2 across boundaries, origin unknown 0", output)
+        self.assertIn("across active play 0, across boundaries 3", output)
+        self.assertIn("Ongoing intervals observed at or above 1 second 1", output)
+
+    def test_duration_free_decisions_and_pending_are_not_rebuild_or_gpu_times(self):
+        data = START + row("event", 2501, name="floor_reuse")
+        data += row("event", 2502, name="pot_reuse")
+        for code in ("01", "28", "28", "32", "private-code"):
+            data += row("event", 2503, name="floor_refused_" + code)
+        for pending in (1, 6, 2):
+            data += row("event", 2504, name="gpu_timing", samples=0, pending=pending,
+                        discarded=0, mean_ms=None, max_ms=None)
+        output = self.run_tool(data + row("recording_end", 2600, reason="stopped"))
+        self.assertIn("floor reuse 1, floor refusals 4, pot reuse 1", output)
+        self.assertIn("01=1, 28=2, 32=1", output)
+        self.assertIn("pending at last poll 2, observed peak 6", output)
+        self.assertIn("mean n/a ms, maximum n/a ms", output)
+        self.assertIn("GPU time is unknown", output)
 
     def test_coverage_warnings(self):
         data = START + row("dropped", 3000, count=2) + row("dropped", 4000, count=3)

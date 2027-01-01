@@ -15,6 +15,7 @@ on:
     - feat/hyrule-05-r1-timestamp
     - feat/hyrule-qa-02-royal-laboratory
     - feat/hyrule-perf-01-unstutter
+    - feat/hyrule-perf-01-r1-selective-room
   pull_request:
   workflow_dispatch:
 
@@ -59,7 +60,8 @@ jobs:
         sh android/tests/run-gamepad.sh
         sh android/tests/run-session-lifecycle.sh
         python3 android/tests/test-summary.py -v
-        make -j2 test-terrain test-rom-free test-quick-routing test-perf-render
+        make -j2 test-terrain test-rom-free test-quick-routing test-perf-render test-room-updates
+        MESA_SHADER_CACHE_DIR="$HOME/.cache" python3 tests/compare-floor.py tests/perf-render
         cc -std=c17 -I. -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-stick.c -o "$RUNNER_TEMP/test-stick"
         "$RUNNER_TEMP/test-stick"
         cc -std=c17 -I. $(sdl2-config --cflags) -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-gpu-timer.c src/gpu_timer.c -o "$RUNNER_TEMP/test-gpu-timer"
@@ -86,7 +88,8 @@ jobs:
       github.ref == 'refs/heads/feat/hyrule-05-quick-draw' ||
       github.ref == 'refs/heads/feat/hyrule-05-r1-timestamp' ||
       github.ref == 'refs/heads/feat/hyrule-qa-02-royal-laboratory' ||
-      github.ref == 'refs/heads/feat/hyrule-perf-01-unstutter'
+      github.ref == 'refs/heads/feat/hyrule-perf-01-unstutter' ||
+      github.ref == 'refs/heads/feat/hyrule-perf-01-r1-selective-room'
     # This hosted image includes the Android SDK and its command-line tools.
     runs-on: ubuntu-24.04
     steps:

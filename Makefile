@@ -99,3 +99,9 @@ test-perf-render: tests/perf-render
 
 tests/perf-render: tests/perf-render.cpp tests/main-under-test.o $(filter-out src/main.o,$(OBJS))
 	$(CXX) -std=c++17 $(CFLAGS) $^ -o $@ $(LDFLAGS) -Wl,--wrap=Hd2dScene_Capture $(SDLFLAGS)
+
+.PHONY: test-room-updates
+test-room-updates: tests/room-updates.cpp tests/main-under-test.o $(filter-out src/main.o,$(OBJS))
+	@set -eu; work=$$(mktemp -d); trap 'rm -f "$$work/check"; rmdir "$$work"' EXIT; \
+	$(CXX) -std=c++17 $(CFLAGS) $^ -o "$$work/check" $(LDFLAGS) $(SDLFLAGS); \
+	cd "$$work"; ./check

@@ -14,6 +14,7 @@ inline bool Hd2dHeightMap() {
 }
 
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -100,7 +101,7 @@ struct RoomPlan {
   std::vector<uint8_t> framed;     // areas on a low platform whose rim is made of things
   std::vector<uint8_t> on_island;  // cells of such platforms
   int areas = 0;
-  void Make(const uint16_t *words, const uint8_t *attr, const uint8_t *low, int stride);
+  void Make(const uint16_t *words, const uint8_t *attr, const uint8_t *low, int stride, uint8_t *used = nullptr);
   int GroupAt(int x, int y, int far) const;  // of the floor next to a cell
 };
 
@@ -404,6 +405,14 @@ private:
   std::vector<int> stone_at_, stone_first_, stone_end_, floor_first_;  // stone_at_: the first cell of the stone, bush or peg that stands on a cell. Its vertices are noted there, and of the floor of each cell, -1 for none
   std::vector<uint16_t> seen_words_;  // the map as it was given to Build
   std::vector<uint8_t> seen_attr_, seen_look_;
+  // These dependencies belong to this particular mesh, including when a prepared terrain moves.
+  std::vector<uint8_t> room_reads_;
+  bool pit_view_ = false, room_skulls_ = false;
+  int room_steep_ = 0, room_tiles_ = 0;
+  // Only tiles whose pixels the geometry sampled need to stay identical.
+  std::bitset<1024> sampled_tiles_;
+  std::vector<uint16_t> room_art_;
+  bool SameRoomArt(const Hd2dScene &s) const;
   std::vector<uint8_t> seen_rooms_;   // bytes of the rooms as they were given to Build
   std::vector<uint8_t> afloat_;   // objects that stand in the water
   std::vector<int> bank_;         // index into banks_ or -1

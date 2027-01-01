@@ -24,6 +24,7 @@ unsigned Qual_TimerEpoch(void);
 void Qual_GpuCapability(bool available);
 void Qual_GpuSample(unsigned epoch, uint64_t time_ms, uint64_t ns);
 void Qual_GpuDiscard(unsigned epoch, unsigned count);
+void Qual_GpuPending(unsigned epoch, unsigned count);  // Submitted queries awaiting collection.
 void Qual_Audio(const char *state);
 void Qual_Graphics(const char *version, const char *vendor, const char *renderer,
                    bool floating, bool indexed, int targets, int buffers, int texture);

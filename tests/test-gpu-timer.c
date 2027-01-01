@@ -7,7 +7,7 @@
 
 static bool ext, missing, ready, disjoint, lost;
 static int bits = 64;
-static unsigned names, allocated, active, waits, samples, discarded, deleted;
+static unsigned names, allocated, active, waits, samples, discarded, deleted, pending;
 static bool live[1024];
 
 static void GL_APIENTRY Gen(GLsizei n, GLuint *id) {
@@ -80,6 +80,10 @@ void Qual_GpuDiscard(unsigned epoch, unsigned count) {
   assert(epoch == 1 || epoch == 2);
   discarded += count;
 }
+void Qual_GpuPending(unsigned epoch, unsigned count) {
+  assert((epoch == 1 || epoch == 2) && count <= 6);
+  pending = count;
+}
 
 static void Frame(unsigned epoch, unsigned n) {
   for (unsigned i = 0; i < n; ++i) {
@@ -101,11 +105,11 @@ int main(void) {
   Frame(0, 64);
   assert(!allocated && !waits);
   Frame(1, 3);
-  assert(!allocated);
+  assert(!allocated && !pending);
   Frame(1, 1);
-  assert(allocated == 1 && !waits);
+  assert(allocated == 1 && pending == 1 && !waits);
   Frame(1, 40);
-  assert(allocated == 6 && discarded > 0 && !waits && !samples);
+  assert(allocated == 6 && pending == 6 && discarded > 0 && !waits && !samples);
   Frame(1, 128);
   assert(allocated <= 6 && deleted > 0 && !waits);
   ready = true;
@@ -117,7 +121,7 @@ int main(void) {
   lost = false;
   unsigned deletion_before_loss = deleted;
   GpuTimer_Release(false);
-  assert(deleted == deletion_before_loss);
+  assert(deleted == deletion_before_loss && !pending);
   memset(live, 0, sizeof(live));
   allocated = 0;
 
@@ -126,14 +130,21 @@ int main(void) {
   Frame(1, 4);
   disjoint = true;
   Frame(1, 4);
-  assert(samples == 1 && waits == 1 && allocated == 1);
+  assert(samples == 1 && waits == 1 && allocated == 1 && pending == 1);
   Frame(1, 4);
   assert(samples == 2 && waits == 2);
   Frame(2, 3);
-  assert(allocated == 0 && samples == 2);
+  assert(allocated == 0 && samples == 2 && !pending);
   GpuTimer_Begin(2, 4);
   GpuTimer_End(false);
-  assert(!allocated && !active && samples == 2);
+  assert(!allocated && !active && samples == 2 && !pending);
   GpuTimer_Release(true);
+  for (int i = 0; i < 10; ++i) {
+    assert(GpuTimer_Init(true, 3, 0));
+    Frame(2, 4);
+    assert(pending == 1 && samples == 2);
+    GpuTimer_Release(true);
+    assert(!pending && !allocated);
+  }
   return 0;
 }

@@ -114,6 +114,7 @@ public final class DiagnosticStoreTest {
         assertEquals("event", savedGap.getString("kind"));
         assertEquals("presentation_gap", savedGap.getString("name"));
         assertEquals("focus_lost", savedGap.getString("phase"));
+        assertFalse(savedGap.has("start_phase"));  // Do not infer the origin of older data.
         assertEquals(1100, savedGap.getInt("duration_ms"));
         assertTrue(savedGap.getBoolean("complete"));
         assertTrue(savedGap.isNull("swap_ms"));
@@ -123,6 +124,48 @@ public final class DiagnosticStoreTest {
         assertEquals("gpu_timing", savedTimer.getString("name"));
         assertEquals(1, savedTimer.getInt("discarded"));
         assertTrue(savedTimer.isNull("mean_ms"));
+    }
+
+    @Test public void preservesGapOriginPendingQueriesAndUntimedRoomDecisions() throws Exception {
+        DiagnosticStore store = DiagnosticStore.start(context, null, 100);
+        JSONObject gap = new JSONObject().put("start_phase", "play").put("phase", "transition")
+                .put("start_ms", 180).put("t_ms", 480).put("duration_ms", 300).put("complete", true);
+        JSONArray decisions = new JSONArray();
+        for (String name : List.of("floor_reuse", "floor_refused_28", "pot_reuse", "floor_refused_99",
+                "floor_refused_forbidden")) {
+            decisions.put(new JSONObject().put("name", name).put("duration_ms", 0).put("t_ms", 470));
+        }
+        JSONObject timer = new JSONObject().put("supported", true).put("samples", 0)
+                .put("discarded", 0).put("pending", 1);
+        store.ingest(new JSONObject().put("gaps", new JSONArray().put(gap)).put("events", decisions)
+                .put("t_ms", 480).put("gpu_timing", timer));
+        for (int pending : new int[]{1, 6, 0}) {
+            store.ingest(new JSONObject().put("t_ms", 500).put("gpu_timing", timer.put("pending", pending)));
+        }
+        store.close(510);
+        List<String> lines = Files.readAllLines(latest);
+        assertEquals(10, lines.size());
+        int index = 2;
+        for (String name : List.of("floor_reuse", "floor_refused_28", "pot_reuse")) {
+            JSONObject decision = new JSONObject(lines.get(index++));
+            assertEquals(name, decision.getString("name"));
+            assertEquals(470, decision.getLong("t_ms"));
+            assertFalse(decision.has("duration_ms"));
+        }
+        JSONObject saved = new JSONObject(lines.get(index++));
+        assertEquals(1, saved.getInt("v"));
+        assertEquals("presentation_gap", saved.getString("name"));
+        assertEquals("play", saved.getString("start_phase"));
+        assertEquals("transition", saved.getString("phase"));
+        assertEquals(180, saved.getLong("start_ms"));
+        assertEquals(480, saved.getLong("t_ms"));
+        assertEquals(300, saved.getLong("duration_ms"));
+        for (int pending : new int[]{1, 6, 0}) {
+            JSONObject timing = new JSONObject(lines.get(index++));
+            assertEquals("gpu_timing", timing.getString("name"));
+            assertEquals(pending, timing.getInt("pending"));
+            assertTrue(timing.isNull("mean_ms"));
+        }
     }
 
     @Test public void stopsAtByteLimitAndRotatesOnlyTheThreePrivateRecordings() throws Exception {

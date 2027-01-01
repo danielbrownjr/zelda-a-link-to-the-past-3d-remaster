@@ -38,6 +38,7 @@ final class DiagnosticStore {
     private long bytes, lastSync, latest;
     private String lastGpu, lastDisplay;
     private Boolean lastTimerSupport;
+    private int lastPending = -1;
     private volatile String status = "Recording unavailable. Check free space.";
     private volatile boolean recording;
 
@@ -119,6 +120,16 @@ final class DiagnosticStore {
         }
     }
 
+    private static boolean roomDecision(String name) {
+        return switch (name) {
+            case "floor_reuse", "pot_reuse", "floor_refused_01", "floor_refused_21",
+                    "floor_refused_22", "floor_refused_23", "floor_refused_24", "floor_refused_25",
+                    "floor_refused_26", "floor_refused_27", "floor_refused_28", "floor_refused_29",
+                    "floor_refused_30", "floor_refused_31", "floor_refused_32" -> true;
+            default -> false;
+        };
+    }
+
     // Accept codes from the native probes and activity lifecycle, never arbitrary text.
     private static boolean eventCode(String name) {
         return switch (name) {
@@ -141,10 +152,12 @@ final class DiagnosticStore {
     }
 
     private void event(String name, long sessionMs, JSONObject nativeEvent) {
-        if (!recording || name == null || !eventCode(name)) return;
+        if (!recording || name == null) return;
+        boolean decision = roomDecision(name);
+        if (!decision && !eventCode(name)) return;
         try {
             JSONObject row = row("event", sessionMs).put("name", name);
-            if (nativeEvent != null) number(nativeEvent, row, "duration_ms");
+            if (!decision && nativeEvent != null) number(nativeEvent, row, "duration_ms");
             append(row);
             if (recording && name.equals("activity_pause")) sync();
         } catch (IOException | JSONException | RuntimeException error) {
@@ -202,6 +215,10 @@ final class DiagnosticStore {
                         .put("name", "presentation_gap")
                         .put("phase", eventCode(phase) ? phase : "unknown")
                         .put("complete", item.optBoolean("complete"));
+                if (item.has("start_phase")) {
+                    String start = item.optString("start_phase");
+                    gap.put("start_phase", eventCode(start) ? start : "unknown");
+                }
                 for (String key : new String[]{"start_ms", "duration_ms", "render_ms", "swap_ms"})
                     nullableNumber(item, gap, key);
                 append(gap);
@@ -209,13 +226,18 @@ final class DiagnosticStore {
             JSONObject timing = poll.optJSONObject("gpu_timing");
             if (recording && timing != null) {
                 boolean supported = timing.optBoolean("supported");
+                int pending = timing.optInt("pending", -1);
+                if (pending < 0 || pending > 6) pending = -1;
                 if (lastTimerSupport == null || supported != lastTimerSupport ||
+                        pending != lastPending ||
                         timing.optInt("samples") > 0 || timing.optInt("discarded") > 0) {
                     JSONObject gpuTiming = row("event", now).put("name", "gpu_timing").put("supported", supported);
+                    if (pending >= 0) gpuTiming.put("pending", pending);
                     for (String key : new String[]{"samples", "discarded", "first_ms", "last_ms", "mean_ms", "max_ms"})
                         nullableNumber(timing, gpuTiming, key);
                     append(gpuTiming);
                     lastTimerSupport = supported;
+                    lastPending = pending;
                 }
             }
             long dropped = poll.optLong("dropped");
