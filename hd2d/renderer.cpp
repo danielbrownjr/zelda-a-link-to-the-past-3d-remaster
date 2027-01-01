@@ -1086,6 +1086,16 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
     const Hd2dPart &p = s.parts[i];
     if (between_rooms(p)) continue;
     if (s.deep_in && p.figure >= 0 && p.figure / 32 % 8 == kHd2dOwner_Link) continue;
+    // Before a door outside has opened, who comes out of it stands inside the wall: the game draws the door over all of him.
+    if (const int who = p.figure >= 0 ? p.figure / 32 % 8 : -1; !terrain_.indoors() && !p.in_air && (who == kHd2dOwner_Link || who == kHd2dOwner_Follower)) {
+      const int cx = (int)std::floor((p.foot_x - s.x0) / 8), cy = (int)std::floor((p.base_y - 1 - s.y0) / 8);
+      bool behind_door = cx > 0 && cx < s.w && cy > 0 && cy < s.h;
+      for (int k = 0; behind_door && k < 4; k++) {
+        const int at = (cy - k / 2) * s.w + cx - k % 2;
+        behind_door = (s.words[at] & 0x2000) && s.attr[at] >= 0x01 && s.attr[at] <= 0x03;
+      }
+      if (behind_door) continue;
+    }
     int ox = i % kCols * kCellPx, oy = i / kCols * kCellPx;
     if (p.stone >= 0) {
       const int room = p.stone == kHd2dCrown ? 64 : 32;
