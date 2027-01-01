@@ -100,6 +100,17 @@ class SummaryTest(unittest.TestCase):
         self.assertIn("mean n/a ms, maximum n/a ms", output)
         self.assertIn("GPU time is unknown", output)
 
+    def test_recovery_separates_patch_from_refusal_and_policy_from_presentation(self):
+        data = START
+        for name in ("resume_policy_ok", "resume_policy_failed", "resume_policy_ok", "floor_refused_22",
+                     "room_mesh", "room_patch", "resume_policy_other"):
+            data += row("event", 2501, name=name)
+        output = self.run_tool(data + row("recording_end", 2600, reason="stopped"))
+        self.assertIn("accepted 2, failed 1", output)
+        self.assertIn("Partial vertex uploads after full room construction  1", output)
+        self.assertIn("floor reuse 0, floor refusals 1, pot reuse 0", output)
+        self.assertIn("n/a FPS", output)
+
     def test_coverage_warnings(self):
         data = START + row("dropped", 3000, count=2) + row("dropped", 4000, count=3)
         output = self.run_tool(data + '{"kind":"recording_end"')

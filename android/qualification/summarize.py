@@ -52,6 +52,7 @@ def summarize(source):
     play_starts = play_crossings = unknown_starts = 0
     floor_reuse = pot_reuse = 0
     refusals = Counter()
+    recovery = Counter()
     pending, peak_pending = None, 0
     gpu_total = gpu_max = 0.0
     timing_seen = False
@@ -127,7 +128,9 @@ def summarize(source):
                 gpu_max = max(gpu_max, number(row, "max_ms"))
         elif kind == "event":
             name = row.get("name")
-            if name == "floor_reuse":
+            if name in ("resume_policy_ok", "resume_policy_failed", "room_patch"):
+                recovery[name] += 1
+            elif name == "floor_reuse":
                 floor_reuse += 1
             elif name == "pot_reuse":
                 pot_reuse += 1
@@ -150,6 +153,9 @@ def summarize(source):
         print(f"Swap gaps (>= 100 ms) across active play {active_gaps}, across boundaries {boundary_gaps}")
     if ongoing_gaps:
         print(f"Ongoing intervals observed at or above 1 second {ongoing_gaps}")
+    if recovery:
+        print(f"Resume interval requests  accepted {recovery['resume_policy_ok']}, failed {recovery['resume_policy_failed']}")
+        print(f"Partial vertex uploads after full room construction  {recovery['room_patch']}")
     if floor_reuse or pot_reuse or refusals:
         print(f"Room decisions  floor reuse {floor_reuse}, floor refusals {sum(refusals.values())}, "
               f"pot reuse {pot_reuse}")

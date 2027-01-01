@@ -1,7 +1,7 @@
 # Pocket Hyrule gameplay diagnostics
 
 [Quick Draw](../../docs/quick-draw.md) keeps the [standalone installation and save layout](../../docs/android-standalone.md).
-Update alpha.5.4 over the matching debug-signed alpha.5.3 installation. Stop on a signature mismatch
+Update alpha.5.5 over the matching debug-signed alpha.5.4 installation. Stop on a signature mismatch
 and keep the existing app and data. Continue uses the existing vanilla profile.
 The alpha.3 Android gameplay defaults remain in effect. They exchange A with B and X with Y relative to alpha.2.
 Explicit gamepad maps, keyboard controls, desktop defaults, launcher confirm and back,
@@ -144,7 +144,7 @@ test -z "$(git status --porcelain)"
 export QUALIFICATION_COMMIT="$(git rev-parse HEAD)"
 cd android
 ./gradlew --no-daemon --max-workers=2 -PqualificationBuild="$QUALIFICATION_COMMIT" :app:testDebugUnitTest :app:assembleDebug
-./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.5.3.apk
+./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.5.4.apk
 ```
 
 The Robolectric timestamp test writes a synthetic PNG and JSONL export to
@@ -199,3 +199,20 @@ Absence of a decision is inconclusive.
 The summary script accepts older v1 recordings. Its room and gap counts refer
 only to recorded observations. Inspect the raw JSONL around the operator's
 timestamp before attributing a stall.
+
+## Android resume and room uploads in alpha.5.5
+
+The first usable frame after a suspension, focus interruption or context
+recovery starts with a fresh draw deadline. The first swap requests the
+configured interval again, even if SDL retained its GL context. A recorded
+`resume_policy_ok` or `resume_policy_failed` describes SDL's return status.
+Neither the cached interval nor a successful request measures scanout.
+Check for context events separately. Keep the original recording clock when
+comparing windows on either side of the interruption.
+
+A `room_patch` event follows a full CPU rebuild when only a bounded span of
+the resident vertex buffer needed replacement. Count the mesh cost. A
+`floor_refused_22` can therefore precede a patch. This differs from
+`floor_reuse` and `pot_reuse`, which avoid construction. A pot removal
+still invalidates the previous floor dependency record. A later edit can
+require a full rebuild. These optional v1 events use the existing queue.

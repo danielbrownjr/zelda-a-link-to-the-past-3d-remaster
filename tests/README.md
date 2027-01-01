@@ -68,3 +68,20 @@ mesh stage has null duration. Diagnostic readback occurs only in this test.
 To compare with alpha.5.3, compile its unmodified engine with just the current
 tests/perf-render.cpp and supply that binary with --baseline. Timing results
 apply to the executing host and selected build flags.
+
+## Runtime recovery and room transfers
+
+From the repository root with the desktop build prerequisites and software
+GL and GLES drivers, run `make test-room-updates test-perf-render`, then
+`python3 tests/compare-recovery.py tests/perf-render`. The CPU test compares
+structural changes with fresh meshes. The rendering test uses synthetic tile
+art, falling bridge and pot logic, verifies transfer sizes and compares the
+result with forced reconstruction and the other graphics profile. See
+`python3 tests/compare-recovery.py --help` for a matched historical run.
+Build the same harness against both production trees. The measured times
+are host observations and the workload has no commercial room data.
+
+On Linux with the SDL2 development files and sanitizers, run
+`sh android/tests/run-session-lifecycle.sh` to exercise interruption, context
+ownership, deadline and swap policy. This drives Android lifecycle code with
+controlled SDL calls. Actual surface timing still needs device verification.

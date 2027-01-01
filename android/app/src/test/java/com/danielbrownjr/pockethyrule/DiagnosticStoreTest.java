@@ -131,7 +131,7 @@ public final class DiagnosticStoreTest {
         JSONObject gap = new JSONObject().put("start_phase", "play").put("phase", "transition")
                 .put("start_ms", 180).put("t_ms", 480).put("duration_ms", 300).put("complete", true);
         JSONArray decisions = new JSONArray();
-        for (String name : List.of("floor_reuse", "floor_refused_28", "pot_reuse", "floor_refused_99",
+        for (String name : List.of("floor_reuse", "floor_refused_28", "pot_reuse", "room_patch", "floor_refused_99",
                 "floor_refused_forbidden")) {
             decisions.put(new JSONObject().put("name", name).put("duration_ms", 0).put("t_ms", 470));
         }
@@ -144,9 +144,9 @@ public final class DiagnosticStoreTest {
         }
         store.close(510);
         List<String> lines = Files.readAllLines(latest);
-        assertEquals(10, lines.size());
+        assertEquals(11, lines.size());
         int index = 2;
-        for (String name : List.of("floor_reuse", "floor_refused_28", "pot_reuse")) {
+        for (String name : List.of("floor_reuse", "floor_refused_28", "pot_reuse", "room_patch")) {
             JSONObject decision = new JSONObject(lines.get(index++));
             assertEquals(name, decision.getString("name"));
             assertEquals(470, decision.getLong("t_ms"));
@@ -165,6 +165,24 @@ public final class DiagnosticStoreTest {
             assertEquals("gpu_timing", timing.getString("name"));
             assertEquals(pending, timing.getInt("pending"));
             assertTrue(timing.isNull("mean_ms"));
+        }
+    }
+
+    @Test public void exportsOnlyKnownResumeOutcomesOnTheSameTimeline() throws Exception {
+        DiagnosticStore store = DiagnosticStore.start(context, null, 100);
+        JSONArray events = new JSONArray();
+        for (String code : List.of("surface_active", "resume_policy_ok", "resume_policy_failed",
+                "resume_policy_driver_text"))
+            events.put(new JSONObject().put("name", code).put("t_ms", 500));
+        store.ingest(new JSONObject().put("t_ms", 510).put("events", events));
+        store.close(530);
+        List<String> lines = Files.readAllLines(latest);
+        assertEquals(6, lines.size());
+        int i = 2;
+        for (String code : List.of("surface_active", "resume_policy_ok", "resume_policy_failed")) {
+            JSONObject row = new JSONObject(lines.get(i++));
+            assertEquals(code, row.getString("name"));
+            assertEquals(500, row.getLong("t_ms"));
         }
     }
 

@@ -122,7 +122,7 @@ final class DiagnosticStore {
 
     private static boolean roomDecision(String name) {
         return switch (name) {
-            case "floor_reuse", "pot_reuse", "floor_refused_01", "floor_refused_21",
+            case "floor_reuse", "pot_reuse", "room_patch", "floor_refused_01", "floor_refused_21",
                     "floor_refused_22", "floor_refused_23", "floor_refused_24", "floor_refused_25",
                     "floor_refused_26", "floor_refused_27", "floor_refused_28", "floor_refused_29",
                     "floor_refused_30", "floor_refused_31", "floor_refused_32" -> true;
@@ -139,7 +139,8 @@ final class DiagnosticStore {
                     "surface_active", "surface_suspended", "focus_lost", "focus_gained",
                     "window_focus_lost", "window_focus_gained", "menu_open", "return_selected",
                     "input_released", "audio_pause", "audio_resume", "audio_closed", "swap_policy",
-                    "swap_policy_unavailable", "draw_without_swap", "render_device_reset",
+                    "swap_policy_unavailable", "resume_policy_ok", "resume_policy_failed",
+                    "draw_without_swap", "render_device_reset",
                     "context_loss", "gl_error", "context_recovery_failed", "context_created",
                     "context_readopted", "context_adopted", "hd2d_path", "flat_path",
                     "surface_unavailable", "room_mesh", "outdoor_mesh", "terrain_wait", "terrain_upload" -> true;

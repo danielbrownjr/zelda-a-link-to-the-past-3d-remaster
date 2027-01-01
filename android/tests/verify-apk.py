@@ -230,16 +230,16 @@ def payload(archive):
 
 
 def main(apk, reference=None):
-    badging, signer = signature(apk, 10, "0.1.0-alpha.5.4")
+    badging, signer = signature(apk, 11, "0.1.0-alpha.5.5")
     print("PASS v2 Android Debug signature, certificate SHA-256", signer)
     if reference:
         reference_sha = sha256(reference.read_bytes()).hexdigest()
-        require(reference_sha == "8c662f355074f9b8679985ee662ea9456a2807d6441a4827c2f2113e6a7daf1f",
-                "expected the reference alpha.5.3 APK")
-        require(signature(reference, 9, "0.1.0-alpha.5.3")[1] == signer ==
+        require(reference_sha == "746f370bd22fdc096a0f6e0f22e8652e5de02853703c5e426d577a8826e993a7",
+                "expected the reference alpha.5.4 APK")
+        require(signature(reference, 10, "0.1.0-alpha.5.4")[1] == signer ==
                 "8ac3abd6d440bc72e1e959de48bcf90669ab6f957625cd6fa8c5b39ab57f6201",
-                "alpha.5.3 signer mismatch")
-        print("PASS signer matches reference alpha.5.3 APK, APK SHA-256", reference_sha)
+                "alpha.5.4 signer mismatch")
+        print("PASS signer matches reference alpha.5.4 APK, APK SHA-256", reference_sha)
     else:
         print("No reference APK supplied. Local signing continuity unchecked.")
     xml = manifest(apk, badging)

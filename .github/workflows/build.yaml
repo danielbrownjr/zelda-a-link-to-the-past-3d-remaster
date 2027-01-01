@@ -16,6 +16,7 @@ on:
     - feat/hyrule-qa-02-royal-laboratory
     - feat/hyrule-perf-01-unstutter
     - feat/hyrule-perf-01-r1-selective-room
+    - feat/hyrule-perf-02-runtime-recovery
   pull_request:
   workflow_dispatch:
 
@@ -52,6 +53,21 @@ jobs:
         brew install sdl2 coreutils
     - name: Build
       run: make -j$(nproc) zelda3
+    - name: ROM-free CPU regressions on macOS
+      if: ${{ matrix.name == 'Mac' }}
+      run: |
+        # Mach-O lacks GNU objcopy's entry rename. Compile the same desktop
+        # source with only its entry renamed in a disposable translation unit.
+        sed 's/^int main(/int ZeldaDesktopMain(/' src/main.c > "$RUNNER_TEMP/main.c"
+        grep -q '^int ZeldaDesktopMain(' "$RUNNER_TEMP/main.c"
+        cc -O2 -Werror -I. -iquote src $(sdl2-config --cflags) -DSYSTEM_VOLUME_MIXER_AVAILABLE=0 \
+          -c "$RUNNER_TEMP/main.c" -o tests/main-under-test.o
+        make test-terrain test-room-updates
+        cc -std=c17 -O2 -Wall -Wextra -Werror -I. src/pacing.c tests/test-pacing.c -o "$RUNNER_TEMP/test-pacing"
+        "$RUNNER_TEMP/test-pacing"
+        cc -std=c17 -Wall -Wextra -Werror -I. tests/test-stick.c -o "$RUNNER_TEMP/test-stick"
+        "$RUNNER_TEMP/test-stick"
+        python3 android/tests/test-summary.py -v
     - name: ROM-free desktop regression
       if: ${{ matrix.name == 'Linux' }}
       run: |
@@ -62,6 +78,7 @@ jobs:
         python3 android/tests/test-summary.py -v
         make -j2 test-terrain test-rom-free test-quick-routing test-perf-render test-room-updates
         MESA_SHADER_CACHE_DIR="$HOME/.cache" python3 tests/compare-floor.py tests/perf-render
+        MESA_SHADER_CACHE_DIR="$HOME/.cache" python3 tests/compare-recovery.py tests/perf-render
         cc -std=c17 -I. -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-stick.c -o "$RUNNER_TEMP/test-stick"
         "$RUNNER_TEMP/test-stick"
         cc -std=c17 -I. $(sdl2-config --cflags) -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-gpu-timer.c src/gpu_timer.c -o "$RUNNER_TEMP/test-gpu-timer"
@@ -78,6 +95,40 @@ jobs:
         CFLAGS='-O0 -g -fno-omit-frame-pointer -fsanitize=address' make -j2 LDFLAGS=-fsanitize=address tests/hyrule-test test-perf-render
         python3 tests/run.py tests/hyrule-test ./zelda3 --suite terrain
 
+  build-windows:
+    name: Windows x64 compile and link
+    runs-on: windows-2022
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      env:
+        GIT_CONFIG_COUNT: '1'
+        GIT_CONFIG_KEY_0: core.autocrlf
+        GIT_CONFIG_VALUE_0: 'false'
+      with:
+        persist-credentials: false
+    - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+      with:
+        msystem: UCRT64
+        install: >-
+          make curl tar gzip mingw-w64-ucrt-x86_64-gcc
+          mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+    - name: Build the desktop target with static SDL2
+      shell: msys2 {0}
+      run: |
+        set -eo pipefail
+        # Match hd2d/package.sh's Windows toolchain without staging a release.
+        sh android/prepare-sdl.sh
+        work=$(mktemp -d)
+        cmake -S android/.deps/SDL2-2.32.10 -B "$work/build" -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$(cygpath -m "$work/sdl")" \
+          -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF
+        cmake --build "$work/build" --parallel 4
+        cmake --install "$work/build"
+        export PATH="$work/sdl/bin:$PATH"
+        test "$(sdl2-config --version)" = 2.32.10
+        make -j4 SDLFLAGS="-static $(sdl2-config --static-libs)" zelda3
+        objdump -f zelda3.exe | grep 'file format pei-x86-64'
+
   build-android:
     name: Android ARM64 debug
     if: >-
@@ -89,7 +140,8 @@ jobs:
       github.ref == 'refs/heads/feat/hyrule-05-r1-timestamp' ||
       github.ref == 'refs/heads/feat/hyrule-qa-02-royal-laboratory' ||
       github.ref == 'refs/heads/feat/hyrule-perf-01-unstutter' ||
-      github.ref == 'refs/heads/feat/hyrule-perf-01-r1-selective-room'
+      github.ref == 'refs/heads/feat/hyrule-perf-01-r1-selective-room' ||
+      github.ref == 'refs/heads/feat/hyrule-perf-02-runtime-recovery'
     # This hosted image includes the Android SDK and its command-line tools.
     runs-on: ubuntu-24.04
     steps:
