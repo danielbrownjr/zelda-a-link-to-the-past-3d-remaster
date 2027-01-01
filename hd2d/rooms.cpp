@@ -4317,9 +4317,16 @@ void Terrain::EmitThings(const Hd2dScene &s, const Hd2dRoom &room, const RoomPla
         }
       const uint8_t type = attr_[cell(t.cells[0] % N, t.cells[0] / N)];
       const bool shaped = rail || (t.cells.size() != mine.size() && !(type >= 0x70 && type < 0x80));
-      if (s.skulls && (type & 0xf0) == 0x70 && t.cells.size() == 4) {  // a pot of the dark world: only the skull, see EmitRoomPot
-        skull_pots_.push_back({ x0_ + (t.x0 + mx) * kCell, y0_ + (t.y0 + my) * kCell + foot, foot });
-        continue;
+      if (s.skulls && (type & 0xf0) == 0x70 && t.cells.size() == 4) {
+        // Hammer pegs share the pots' replacement slots. Keep their drawing, as in the light world.
+        const uint16_t *peg = Dungeon_ObjectTiles(0x96);
+        bool matches = wide == 16 && rows == 16;
+        for (int k = 0; matches && k < 4; k++)  // column order, ignoring the priority bit
+          matches = ((s.words[cell(t.x0 + k / 2, t.y0 + k % 2)] ^ peg[k]) & ~0x2000) == 0;
+        if (!matches) {
+          skull_pots_.push_back({ x0_ + (t.x0 + mx) * kCell, y0_ + (t.y0 + my) * kCell + foot, foot });
+          continue;
+        }
       }
       if (!shaped) EmitThing(false, on, wide, rows, type, (t.x0 + mx) * kCell, (t.y0 + my) * kCell, foot, type == 0x27 && std::min(wide, rows) <= 24 && std::max(wide, rows) >= 40 ? 8 : 0);
       // Rails and low walls that turn have their front at each of their lower edges: one body for all columns that end in the same row.
