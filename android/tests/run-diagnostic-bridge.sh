@@ -37,10 +37,12 @@ final class Bridge {
         start();
         steps();
         System.out.println(NativeDiagnostics.poll(false));
+        long before = NativeDiagnostics.sessionMillis();
         NativeDiagnostics.enable(true);
         steps();
         System.out.println(NativeDiagnostics.poll(false));
         System.out.println(NativeDiagnostics.poll(true));
+        if (NativeDiagnostics.sessionMillis() < before) throw new AssertionError();
         NativeDiagnostics.enable(false);
         steps();
         System.out.println(NativeDiagnostics.poll(false));
@@ -62,5 +64,5 @@ assert live['live']['presented'] == live['live']['steps'] == 80
 assert live['live']['intervals'] == 79 and live['gpu']['renderer'] == 'synthetic'
 assert len(live['history_ms']) == 32 and all(ms >= 0 for ms in live['history_ms'])
 assert stop['windows'] == [live['live']] and stop['live'] is None and stop['history_ms'] == []
-print('PASS host JVM -Xcheck:jni enable, live snapshot, bounded history, seal and disable')
+print('PASS host JVM -Xcheck:jni enable, session clock, live snapshot, bounded history, seal and disable')
 PY

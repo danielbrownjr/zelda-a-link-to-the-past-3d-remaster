@@ -8,6 +8,13 @@ Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_enable(JNIEnv *env, jclass
   Qual_Enable(active == JNI_TRUE);
 }
 
+JNIEXPORT jlong JNICALL
+Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_sessionMillis(JNIEnv *env, jclass type) {
+  (void)env;
+  (void)type;
+  return (jlong)Qual_SessionMillis();
+}
+
 JNIEXPORT jstring JNICALL
 Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_poll(JNIEnv *env, jclass type, jboolean finish) {
   (void)type;

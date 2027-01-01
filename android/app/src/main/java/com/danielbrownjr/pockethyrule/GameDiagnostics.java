@@ -21,15 +21,22 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** One gameplay session. The UI owns user choices. The worker owns JNI and file I/O. */
+/** One gameplay session. The UI owns user choices. Only the worker drains telemetry and writes files. */
 final class GameDiagnostics {
     enum Mode {
-        HIDDEN("Off"), COMPACT("Compact"), EXPANDED("Expanded");
+        HIDDEN("Hidden"), FULL("Full"), TIMESTAMP("Timestamp only");
         final String label;
         Mode(String label) { this.label = label; }
     }
 
+    enum Detail {
+        COMPACT("Compact"), EXPANDED("Expanded");
+        final String label;
+        Detail(String label) { this.label = label; }
+    }
+
     interface Probe {
+        long sessionMillis();
         void enable(boolean enabled);
         String poll(boolean finish);
     }
@@ -105,12 +112,16 @@ final class GameDiagnostics {
     }
 
     private final Overlay overlay;
+    final RecordingTimestamp timestamp;
+    private int recordingId;
+    private long recordingStart = -1;
     private final Context app;
     private final Probe probe;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1);
     private ScheduledFuture<?> timer;
-    private Mode mode = Mode.HIDDEN;
+    private volatile Mode mode = Mode.HIDDEN;
+    private volatile Detail detail = Detail.COMPACT;
     private volatile long segment;
     private boolean recording, resumed, closed;
     private String status = "Recording off";
@@ -124,6 +135,7 @@ final class GameDiagnostics {
 
     GameDiagnostics(Activity activity) {
         this(activity, new Probe() {
+            public long sessionMillis() { return NativeDiagnostics.sessionMillis(); }
             public void enable(boolean enabled) { NativeDiagnostics.enable(enabled); }
             public String poll(boolean finish) { return NativeDiagnostics.poll(finish); }
         });
@@ -148,9 +160,12 @@ final class GameDiagnostics {
                 -2, -2, Gravity.BOTTOM | Gravity.END);
         params.setMargins(pad, pad, pad, pad);
         activity.addContentView(overlay, params);
+        timestamp = new RecordingTimestamp(activity, pad, probe);
+        activity.addContentView(timestamp, new FrameLayout.LayoutParams(params));
     }
 
     Mode mode() { return mode; }
+    Detail detail() { return detail; }
     boolean recording() { return recording; }
     String status() { return status; }
     void onStatus(Runnable listener) { statusListener = listener; }
@@ -158,31 +173,50 @@ final class GameDiagnostics {
     void cycleOverlay() {
         if (closed) return;
         mode = switch (mode) {
-            case HIDDEN -> Mode.COMPACT;
-            case COMPACT -> Mode.EXPANDED;
-            case EXPANDED -> Mode.HIDDEN;
+            case HIDDEN -> Mode.FULL;
+            case FULL -> Mode.TIMESTAMP;
+            case TIMESTAMP -> Mode.HIDDEN;
         };
         overlay.setHistory(null);
-        overlay.setVisibility(mode == Mode.HIDDEN ? View.GONE : View.VISIBLE);
-        if (mode != Mode.HIDDEN) overlay.setText("Waiting for frames…");
-        configure(false);
+        overlay.setVisibility(mode == Mode.FULL ? View.VISIBLE : View.GONE);
+        if (mode == Mode.FULL) overlay.setText("Waiting for frames…");
+        updateTimestamp();
+        // The recording owns its sampling schedule. Never poll or reconfigure
+        // the recorder on a presentation change.
+        if (!recording) configure(false);
+    }
+
+    void toggleDetail() {
+        if (closed) return;
+        detail = detail == Detail.COMPACT ? Detail.EXPANDED : Detail.COMPACT;
+        overlay.setHistory(null);
+        if (!recording && mode == Mode.FULL) configure(false);
+    }
+
+    private void updateTimestamp() {
+        timestamp.showFrom(!closed && resumed && recording && mode == Mode.TIMESTAMP
+                ? recordingStart : -1);
     }
 
     void toggleRecording() {
         if (closed) return;
         recording = !recording;
+        ++recordingId;
+        recordingStart = -1;
+        updateTimestamp();
         status = recording ? "Starting recording…" : "Saving recording…";
         configure(recording);
     }
 
     private void configure(boolean startRecording) {
-        Mode chosen = mode;
+        int id = recordingId;
+        boolean full = mode == Mode.FULL;
         boolean save = recording;
         Display display = overlay.getDisplay();
         worker.execute(() -> {
             try {
                 currentDisplay = display;
-                if (!enabled && (chosen != Mode.HIDDEN || save)) {
+                if (!enabled && (full || save)) {
                     probe.enable(true);
                     enabled = true;
                 }
@@ -194,14 +228,19 @@ final class GameDiagnostics {
                         recordingFailed();
                         return;
                     }
+                    main.post(() -> {
+                        if (closed || !recording || id != recordingId) return;
+                        recordingStart = start;  // The exact recording_start.t_ms written above.
+                        updateTimestamp();
+                    });
                 } else if (!save && store != null) {
                     long stop = ingest(true).getLong("t_ms");
                     store.close(stop);
                     report(store.status(), false);
                     store = null;
                 }
-                if (chosen == Mode.HIDDEN && store == null) disable();
-                else sample(chosen);
+                if (!full && store == null) disable();
+                else sample();
             } catch (JSONException | RuntimeException | LinkageError failure) {
                 failed();
             }
@@ -211,12 +250,14 @@ final class GameDiagnostics {
 
     void resume() {
         resumed = true;
+        updateTimestamp();
         boundary("activity_resume");
         schedule();
     }
 
     void pause() {
         resumed = false;
+        updateTimestamp();
         schedule();
         boundary("activity_pause");
     }
@@ -224,10 +265,8 @@ final class GameDiagnostics {
     private void schedule() {
         if (timer != null) timer.cancel(false);
         timer = null;
-        if (!closed && resumed && (mode != Mode.HIDDEN || recording)) {
-            Mode chosen = mode;
-            timer = worker.scheduleWithFixedDelay(() -> sample(chosen), 1, 1, TimeUnit.SECONDS);
-        }
+        if (!closed && resumed && (mode == Mode.FULL || recording))
+            timer = worker.scheduleWithFixedDelay(this::sample, 1, 1, TimeUnit.SECONDS);
     }
 
     void event(String name) {
@@ -243,7 +282,7 @@ final class GameDiagnostics {
     }
 
     private void capture(String name, boolean seal) {
-        if (closed || (!recording && (!seal || mode == Mode.HIDDEN))) return;
+        if (closed || (!recording && (!seal || mode != Mode.FULL))) return;
         long when = SystemClock.uptimeMillis();
         Display display = overlay.getDisplay();
         worker.execute(() -> {
@@ -272,7 +311,7 @@ final class GameDiagnostics {
         return poll;
     }
 
-    private void sample(Mode chosen) {
+    private void sample() {
         if (!enabled) return;
         long activeSegment = segment;
         try {
@@ -283,11 +322,12 @@ final class GameDiagnostics {
             }
             boolean writing = store != null;
             if (writing) report(store.status(), true);
-            if (chosen == Mode.HIDDEN) return;
+            if (mode != Mode.FULL) return;
+            Detail chosen = detail;
             String text = format(poll, chosen, writing);
-            double[] samples = chosen == Mode.EXPANDED ? history(poll) : null;
+            double[] samples = chosen == Detail.EXPANDED ? history(poll) : null;
             main.post(() -> {
-                if (closed || mode != chosen || segment != activeSegment) return;
+                if (closed || mode != Mode.FULL || detail != chosen || segment != activeSegment) return;
                 overlay.setTextColor(overlay.getContext().getColor(
                         writing ? R.color.hyrule_focus : R.color.hyrule_text));
                 overlay.setText(text);
@@ -312,8 +352,10 @@ final class GameDiagnostics {
         main.post(() -> {
             if (closed) return;
             recording = false;
+            recordingStart = -1;
+            updateTimestamp();
             status = message;
-            if (mode == Mode.HIDDEN) configure(false);
+            if (mode != Mode.FULL) configure(false);
             if (statusListener != null) statusListener.run();
         });
     }
@@ -330,6 +372,8 @@ final class GameDiagnostics {
         main.post(() -> {
             if (closed) return;
             recording = false;
+            recordingStart = -1;
+            updateTimestamp();
             mode = Mode.HIDDEN;
             overlay.setVisibility(View.GONE);
             schedule();
@@ -342,10 +386,11 @@ final class GameDiagnostics {
     void close(boolean finishing) {
         if (closed) return;
         closed = true;
+        updateTimestamp();
         schedule();
         statusListener = null;
         overlay.setVisibility(View.GONE);
-        if (recording || mode != Mode.HIDDEN) worker.execute(() -> {
+        if (recording || mode == Mode.FULL) worker.execute(() -> {
             try {
                 if (store != null) {
                     JSONObject last = ingest(true);
@@ -368,7 +413,7 @@ final class GameDiagnostics {
         }
     }
 
-    static String format(JSONObject poll, Mode mode, boolean recording) {
+    static String format(JSONObject poll, Detail detail, boolean recording) {
         JSONObject live = poll.optJSONObject("live");
         String suffix = recording ? " • REC" : "";
         if (live == null || live.optLong("intervals") == 0)
@@ -378,7 +423,7 @@ final class GameDiagnostics {
                 live.optDouble("presented_per_sec", 0), live.optDouble("steps_per_sec", 0),
                 live.optDouble("mean_ms", 0), suffix, live.optDouble("p95_ms", 0),
                 live.optLong("long_frames"));
-        if (mode != Mode.EXPANDED) return header;
+        if (detail != Detail.EXPANDED) return header;
         JSONObject gpu = poll.optJSONObject("gpu");
         String renderer = gpu == null ? "" : gpu.optString("renderer", "").trim();
         if (renderer.isEmpty()) renderer = "Renderer unavailable";

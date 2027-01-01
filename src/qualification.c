@@ -32,6 +32,7 @@ typedef struct {
 static Report report;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_bool enabled;
+static _Atomic uint64_t session_origin;
 static QualPhase phase;
 static unsigned generation;
 
@@ -53,9 +54,16 @@ static uint64_t Millis(uint64_t ns, uint64_t origin) {
   return ns > origin ? (ns - origin) / 1000000 : 0;
 }
 
+// Read-only draw-time clock. No report lock, queue drain or window reset.
+uint64_t Qual_SessionMillis(void) {
+  uint64_t origin = atomic_load(&session_origin);
+  return Millis(Now(), origin);
+}
+
 void Qual_Start(void) {
   pthread_mutex_lock(&lock);
-  report = (Report){.origin = Now(), .device = {.swap_interval = -1, .audio = "unknown"}};
+  atomic_store(&session_origin, Now());
+  report = (Report){.device = {.swap_interval = -1, .audio = "unknown"}};
   phase = kQualUnknown;
   generation++;
   step.active = false;
@@ -268,7 +276,7 @@ bool Qual_Poll(char *out, size_t capacity, bool finish) {
   pthread_mutex_lock(&lock);
   if (finish) Seal();
   uint64_t now = Now();
-  r->origin = report.origin;
+  r->origin = atomic_load(&session_origin);
   r->device = report.device;
   r->current = report.current;
   r->window_count = report.window_count;

@@ -1,5 +1,27 @@
 // Synthetic world and inventory. Production SDL dispatch, HUD, item handler,
 // step recorder, snapshots and both renderers. No ROM or user's profile.
+// Substitute only the physical SDL device queries. Reported position is
+// independent of the event stream (a stationary axis sends no new event).
+struct TestPad {
+  Sint16 x, y;
+  bool attached, readable;
+};
+static TestPad pads[2] = {{0, 0, true, true}, {0, 0, true, true}};
+extern "C" SDL_GameController *__wrap_SDL_GameControllerFromInstanceID(SDL_JoystickID id) {
+  return id == 7 || id == 8 ? reinterpret_cast<SDL_GameController *>(&pads[id - 7]) : nullptr;
+}
+extern "C" SDL_bool __wrap_SDL_GameControllerGetAttached(SDL_GameController *pad) {
+  return reinterpret_cast<TestPad *>(pad)->attached ? SDL_TRUE : SDL_FALSE;
+}
+extern "C" SDL_bool __wrap_SDL_GameControllerHasAxis(SDL_GameController *pad, SDL_GameControllerAxis axis) {
+  return reinterpret_cast<TestPad *>(pad)->readable ? SDL_TRUE : SDL_FALSE;
+}
+extern "C" Sint16 __wrap_SDL_GameControllerGetAxis(SDL_GameController *pad, SDL_GameControllerAxis axis) {
+  auto *state = reinterpret_cast<TestPad *>(pad);
+  Require(axis == SDL_CONTROLLER_AXIS_RIGHTX || axis == SDL_CONTROLLER_AXIS_RIGHTY, "only right stick sampled");
+  return axis == SDL_CONTROLLER_AXIS_RIGHTX ? state->x : state->y;
+}
+
 static void QuickAxis(int axis, int value, Uint32 ticks, int id = 7) {
   SDL_Event event{};
   event.type = SDL_CONTROLLERAXISMOTION;
@@ -175,8 +197,20 @@ static void TestQuickDraw(const RendererFuncs *draw) {
     OpenWheel(6000);
     Aim(0, -26000);
     switch (i) {
-    case 0: QuickDraw_Cancel(); break;  // focus, surface or pause
-    case 1: QuickDraw_Disconnect(7); break;
+    case 0: {
+      SDL_Event lost{};
+      lost.type = SDL_WINDOWEVENT;
+      lost.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
+      ZeldaHandleControllerEvent(&lost);
+      break;
+    }
+    case 1: {
+      SDL_Event removed{};
+      removed.type = SDL_CONTROLLERDEVICEREMOVED;
+      removed.cdevice.which = 7;
+      ZeldaHandleControllerEvent(&removed);
+      break;
+    }
     case 2: Trigger(25000, 6300, 8); Trigger(0, 6310, 8); break;
     case 3: QuickAxis(SDL_CONTROLLER_AXIS_RIGHTX, 20000, 6320, 8); break;
     case 4: Hd2dSettings_Ask(); Hd2dSettings_CancelPending(); break;
@@ -216,6 +250,9 @@ static void TestQuickDraw(const RendererFuncs *draw) {
   QuickDraw_Reset();
   exercise_items = true;
   PatchCommand('k');
+#ifdef POCKET_MEASURE
+  Qual_Start();
+#endif
   uint64_t trace[8];
   for (int i = 0; i < 8; ++i) {
     if (i == 1) {
@@ -244,7 +281,13 @@ static void TestQuickDraw(const RendererFuncs *draw) {
     std::printf("TRACE %d %016llx\n", i, (unsigned long long)trace[i]);
     if (draw && QuickDraw_View()) {
       QuickFrame(*draw, false);
+#ifdef POCKET_MEASURE
+      uint64_t stamp = Qual_SessionMillis();
+#endif
       QuickFrame(*draw, true);
+#ifdef POCKET_MEASURE
+      Require(Qual_SessionMillis() >= stamp, "session clock across classic and HD draws");
+#endif
       Require(GameplayDigest() == trace[i], "draw leaves state unchanged");
     }
     const int expected[] = {2, 2, 24, 2, 2, 1, 2, 2};
@@ -273,4 +316,134 @@ static void TestQuickDraw(const RendererFuncs *draw) {
   ZeldaReset(true);
   Require(!QuickDraw_View(), "real engine reset drops ownership");
   std::puts("PASS Quick Draw full inventory, pages, equip-only, replay and snapshot");
+}
+
+static void TestQuickRefinement() {
+  InitSimulation(false);
+  ParseConfigFile("/dev/null");
+  auto step = [] { Require(!ZeldaRunFrame(0), "refinement live step"); };
+  auto equip = [&](int slot) {
+    hud_cur_item = slot;
+    Hud_UpdateEquippedItem();
+    step();
+  };
+  std::fill_n(&link_item_bow, 8, 1);
+  equip(1);
+  pads[1] = {25000, -25000, true, true};
+  for (int sector : {5, 1, 3, 7}) {
+    Sint16 x = sector > 4 ? -24000 : 24000;
+    Sint16 y = sector == 1 || sector == 7 ? -24000 : 24000;
+    for (int change = 0; change < 3; ++change) {
+      pads[0] = {x, y, true, true};
+      Aim(x, y);
+      QuickAxis(SDL_CONTROLLER_AXIS_RIGHTX, 25000, 900, 8);
+      Trigger(20000, 1000);
+      if (change == 1) QuickAxis(SDL_CONTROLLER_AXIS_RIGHTX, x + 200, 1100);
+      if (change == 2) QuickAxis(SDL_CONTROLLER_AXIS_RIGHTY, y - 200, 1100);
+      QuickDraw_Tick(1250);
+      Require(QuickDraw_View() && QuickDraw_View()->hot == sector, "AR-01 pre-deflected owner direction");
+      Trigger(0, 1300);
+      step();
+      Require(hud_cur_item == sector + 1 && !link_item_in_hand && !link_position_mode, "correct diagonal equip only");
+    }
+  }
+  g_hd2d_prefs.quick_draw = 1;
+  QuickAxis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 16000, 1400, 8);
+  QuickDraw_Tick(1650);
+  Require(QuickDraw_View() && QuickDraw_View()->hot == 1, "LT on second pad reads second stick");
+  SDL_Event remap{};
+  remap.type = SDL_CONTROLLERDEVICEREMAPPED;
+  remap.cdevice.which = 8;
+  ZeldaHandleControllerEvent(&remap);
+  Require(!QuickDraw_View(), "AR-03 remap cancels wheel");
+  QuickAxis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 0, 1700, 8);
+  step();
+  Require(hud_cur_item == 8, "reassignment cannot commit");
+  g_hd2d_prefs.quick_draw = 0;
+  for (bool attached : {false, true}) {
+    pads[0] = {-24000, 24000, attached, false};
+    OpenWheel(2000);
+    QuickAxis(SDL_CONTROLLER_AXIS_RIGHTX, -23000, 2300);
+    Require(QuickDraw_View()->hot == -1, "unknown axis must not default to zero");
+    Aim(-21000, 21000);
+    Require(QuickDraw_View()->hot == -1, "missing seed requires fresh neutral");
+    Aim(0, 0);
+    Aim(0, -23000);
+    Require(QuickDraw_View()->hot == 0, "fresh neutral-to-direction works");
+    SDL_Event unplug{};
+    unplug.type = SDL_CONTROLLERDEVICEREMOVED;
+    unplug.cdevice.which = 7;
+    ZeldaHandleControllerEvent(&unplug);
+    Require(!QuickDraw_View(), "AR-03 unplug cancels wheel");
+  }
+  pads[0] = {0, 0, true, true};
+  OpenWheel(2600);
+  Require(QuickDraw_View()->hot == -1, "no stale coordinates after disconnect");
+  Trigger(0, 3000);
+  step();
+  Require(hud_cur_item == 8, "neutral cancellation");
+  std::puts("PASS AR-01 all four stationary diagonals, X-only, Y-only, two pads, LT, neutral, unknown and detached");
+
+  std::fill_n(&link_item_bow, 20, 0);
+  player_is_indoors = 1;  // Use the synthetic room collision map.
+  link_item_ice_rod = 1;
+  for (int count : {1, 2}) {
+    QuickDraw_Reset();
+    link_item_bow = 1;
+    link_item_bombs = count;
+    equip(1);
+    equip(4);
+    // Consume through the engine's bomb allocator and ordinary HUD fallback.
+    std::fill_n(ancilla_type, 10, 0);
+    AncillaAdd_Bomb(7, 1);
+    Require(link_item_bombs == count - 1 && hud_cur_item == (count == 1 ? 7 : 4),
+            "ordinary bomb depletion and HUD refresh");
+    step();
+    Tap(3100);
+    step();
+    Require(hud_cur_item == 1 && link_item_bombs == count - 1, "AR-02 preserve still-owned bow");
+    Tap(3400);
+    step();
+    Require(hud_cur_item == (count == 1 ? 7 : 4), "two distinct live choices");
+  }
+  QuickDraw_Reset();
+  link_item_bombs = 1;
+  equip(1);
+  equip(4);
+  link_item_bow = 0;
+  std::fill_n(ancilla_type, 10, 0);
+  AncillaAdd_Bomb(7, 1);
+  step();
+  Tap(3700);
+  step();
+  Require(hud_cur_item == 7 && !link_item_bombs, "invalid previous item stays absent");
+  link_bottle_info[0] = link_bottle_info[1] = 2;
+  link_item_bottle_index = 1;
+  equip(16);
+  link_item_bottle_index = 2;
+  equip(16);
+  Tap(4000);
+  step();
+  Require(Hud_QuickItem() == 21, "distinct bottles with identical contents");
+  link_bottle_info[0] = 0;
+  equip(7);
+  Tap(4300);
+  step();
+  Require(Hud_QuickItem() == 22, "preserve remaining bottle across invalidated slot");
+  std::puts("PASS AR-02 last bomb, remaining ammo, lost prior, ice rod, bow and distinct bottles");
+  for (bool tap : {true, false}) {
+    if (tap) Tap(4600);
+    else {
+      OpenWheel(5000);
+      Aim(0, -24000);
+      Trigger(0, 5300);
+    }
+    Require(SetControlButton(12, kGamepadBtn_R2), "remap queued trigger to save");
+    step();
+    Require(Hud_QuickItem() == 22, "AR-03 remap cancels queued tap and selection");
+    ResetControlButtons();
+    step();
+    Require(Hud_QuickItem() == 22, "no action after binding restored");
+  }
+  std::puts("PASS AR-03 queued tap and wheel remaps, disconnect and reassignment");
 }

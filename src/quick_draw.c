@@ -1,5 +1,6 @@
 #include "quick_draw.h"
 #include "config.h"
+#include <SDL_gamecontroller.h>
 #include "hud.h"
 #include "variables.h"
 #include "hd2d/settings.h"
@@ -11,6 +12,7 @@ static uint8 current, previous;
 static bool live;
 static struct {
   bool held, open, need_center;
+  unsigned known_axes;
   int device, button, x, y;
   uint32_t start;
   QuickWheel wheel;
@@ -66,7 +68,10 @@ static void Observe(void) {
   uint8 equipped = Hud_QuickItem();
   if (previous && !Hud_CanEquipQuick(previous)) previous = 0;
   if (equipped != current) {
-    previous = Hud_CanEquipQuick(current) ? current : 0;
+    // Depletion may already have replaced the outgoing item in the HUD.
+    // Keep the older valid choice unless it is the replacement itself.
+    if (Hud_CanEquipQuick(current)) previous = current;
+    if (previous == equipped) previous = 0;
     current = equipped;
   }
 }
@@ -93,7 +98,23 @@ void QuickDraw_Step(int inputs, void (*record)(uint8 *, int)) {
   pending.count = 0;
 }
 
+// SDL emits one changed axis at a time. Read both at press, scoped to the
+// instance that owns this gesture. Never keep a controller handle across events.
+static void SeedStick(int device) {
+  SDL_GameController *pad = SDL_GameControllerFromInstanceID(device);
+  if (pad && SDL_GameControllerGetAttached(pad) &&
+      SDL_GameControllerHasAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX) &&
+      SDL_GameControllerHasAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY)) {
+    gesture.x = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
+    gesture.y = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
+    gesture.known_axes = 3;
+  } else {
+    gesture.need_center = true;
+  }
+}
+
 static void Highlight(void) {
+  if (gesture.known_axes != 3) return;
   QuickWheel *w = &gesture.wheel;
   double x = gesture.x, y = gesture.y, radius2 = x*x + y*y;
   if (radius2 < 10000.0 * 10000.0) {
@@ -127,7 +148,8 @@ void QuickDraw_Axis(int device, bool horizontal, int value) {
   }
   if (horizontal) gesture.x = value;
   else gesture.y = value;
-  if (gesture.open) Highlight();
+  gesture.known_axes |= horizontal ? 1 : 2;
+  if (gesture.open || gesture.need_center) Highlight();
 }
 
 static void Release(uint32_t ticks) {
@@ -188,6 +210,7 @@ bool QuickDraw_Button(int device, int button, bool pressed, uint32_t ticks, bool
       gesture.device = device;
       gesture.button = button;
       gesture.start = ticks;
+      SeedStick(device);
     }
   } else {
     QuickDraw_Cancel();

@@ -1,7 +1,7 @@
 # Pocket Hyrule gameplay diagnostics
 
-[Alpha.5](../../docs/quick-draw.md) keeps the [standalone installation and save layout](../../docs/android-standalone.md).
-Update over the matching debug-signed alpha.4.1 installation. Stop on a signature mismatch
+[Alpha.5.1](../../docs/quick-draw.md) keeps the [standalone installation and save layout](../../docs/android-standalone.md).
+Update over the matching debug-signed alpha.5 installation. Stop on a signature mismatch
 and keep the existing app and data. Continue uses the existing vanilla profile.
 The alpha.3 Android gameplay defaults remain in effect. They exchange A with B and X with Y relative to alpha.2.
 Explicit gamepad maps, keyboard controls, desktop defaults, launcher confirm and back,
@@ -11,18 +11,43 @@ and the separate graphics check retain their existing mappings.
 
 1. Open **Continue** and use your current file. Press **L3 + R3** together or use Android Back.
 2. Choose **Diagnostics**. Use the D-pad and the launcher's logical confirm and back buttons.
-   **Overlay** cycles Off, Compact, Expanded. **Start recording** works independently of the overlay.
-   Both start off in every new gameplay session.
+   **Overlay** cycles Hidden → Full → Timestamp only → Hidden. **Full detail** switches
+   between Compact and Expanded. **Start recording** and **Stop recording** are independent.
+   Each gameplay session starts hidden with compact detail selected and recording off.
 3. Choose **Back**, then **Resume**. The bottom-right overlay accepts no input.
    The expanded strip shows up to 32 recent intervals from the current window, newest on the right.
    The line marks 16.67 ms. Gold means at least two nominal frame budgets. Bars saturate at
-   50 ms. The numeric maximum retains the full value. The display updates about once per second.
+   50 ms. The numeric maximum retains the full value. Full updates about once per second.
 4. Play normally. Note the scene, time and symptom if anything looks or sounds wrong.
    Save in the game before choosing **Return to launcher**. Leaving recording on through
    a normal return captures shutdown. To finish early choose **Stop recording**.
 5. Open **Settings → Export latest recording** and choose a local destination.
    Android's system picker can also offer cloud providers. Only choose one if you intend
    to send the file there. Export the run before starting another recording.
+
+## Matching a screenshot to an export
+
+**Timestamp only** displays one small recording clock at the bottom right. Without an
+active recording it stays blank. Starting a file uses the exact integer in its
+`recording_start.t_ms` row. Stopping, reaching the limit or reporting a failure hides
+the clock. The next file gets its own origin. Hidden removes the entire overlay.
+Changing presentation while recording leaves the worker timer, queues and file alone.
+
+The Android view samples the native session clock on each UI draw over either
+renderer. Both it and the export use elapsed CLOCK_MONOTONIC nanoseconds since
+native game entry, floored to milliseconds **before** subtracting the exported
+recording start. Hours grow past 99. Add the displayed milliseconds to the
+recording start to recover the session timestamp. For example, 01:02:03.004 plus
+12,345 ms gives 3,735,349 ms. This falls in a window ending at 3,735,359 ms
+with duration 20 ms. Allow for integer timestamp rounding at window edges.
+
+Menus, ordinary pauses, awake background time and stalls count. Deep sleep does
+not. A paused Activity stops drawing. Resume and graphics context changes retain
+the file origin. On a stalled UI the last visible value remains until the next draw.
+The clock samples CPU-side UI draw time. Game frames, swap, compositing and scanout
+can differ. Gaps between gameplay windows can legitimately contain no frame samples.
+Java lifecycle markers retain their existing uptime conversion. Use the native
+timeline and the same file's recording start for correlation.
 
 ## What is timed
 
@@ -111,13 +136,18 @@ sh android/tests/run-diagnostic-bridge.sh
 sh android/tests/run-gamepad.sh
 sh android/tests/run-session-lifecycle.sh
 python3 android/tests/test-summary.py -v
-make -j2 test-terrain test-rom-free
+make -j2 test-terrain test-rom-free test-quick-routing
 test -z "$(git status --porcelain)"
 export QUALIFICATION_COMMIT="$(git rev-parse HEAD)"
 cd android
 ./gradlew --no-daemon --max-workers=2 -PqualificationBuild="$QUALIFICATION_COMMIT" :app:testDebugUnitTest :app:assembleDebug
-./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.4.1.apk
+./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.5.apk
 ```
+
+The Robolectric timestamp test writes a synthetic PNG and JSONL export to
+`android/app/build/timestamp-fixture/`. It uses a controlled session clock and
+an Android Canvas over a solid field. The Linux clock test separately verifies
+the shared native origin and millisecond conversion.
 
 A local build without the project property reports `local`. The verifier checks the embedded
 revision when QUALIFICATION_COMMIT is set. A host test cannot establish handheld performance.

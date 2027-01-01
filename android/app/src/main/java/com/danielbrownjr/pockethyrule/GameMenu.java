@@ -85,12 +85,12 @@ final class GameMenu {
     void dismiss() { dialog.dismiss(); }
 
     private void render() {
-        buttons[3].setVisibility(options ? View.GONE : View.VISIBLE);
         if (options) {
             message.setText("Diagnostics  ·  " + diagnostics.status() + "\nRecordings stay on this device.");
             buttons[0].setText("Overlay  ·  " + diagnostics.mode().label);
             buttons[1].setText(diagnostics.recording() ? "Stop recording" : "Start recording");
-            buttons[2].setText("Back");
+            buttons[2].setText("Full detail  ·  " + diagnostics.detail().label);
+            buttons[3].setText("Back");
         } else {
             message.setText("Leaving will lose unsaved progress. Resume to save in the game first.");
             buttons[0].setText("Resume");
@@ -104,6 +104,7 @@ final class GameMenu {
         if (options) {
             if (index == 0) diagnostics.cycleOverlay();
             else if (index == 1) diagnostics.toggleRecording();
+            else if (index == 2) diagnostics.toggleDetail();
             else options = false;
             render();
             if (!options) buttons[1].requestFocus();
@@ -129,7 +130,7 @@ final class GameMenu {
             case KeyEvent.KEYCODE_DPAD_DOWN:
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
                     int direction = key == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1;
-                    int count = options ? 3 : buttons.length;
+                    int count = buttons.length;
                     buttons[(focused + direction + count) % count].requestFocus();
                 }
                 return true;
@@ -143,7 +144,7 @@ final class GameMenu {
             case KeyEvent.KEYCODE_BACK:
             case KeyEvent.KEYCODE_ESCAPE:
                 if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-                    if (options) select(2);
+                    if (options) select(3);
                     else dismiss();
                 }
                 return true;

@@ -40,6 +40,7 @@ public final class GameDiagnosticsTest {
         volatile boolean enabled;
         boolean fail;
 
+        @Override public long sessionMillis() { return polls.get() * 1000L; }
         @Override public void enable(boolean active) { enabled = active; }
         @Override public String poll(boolean finish) {
             assertNotSame(Thread.currentThread(), Looper.getMainLooper().getThread());
@@ -116,7 +117,7 @@ public final class GameDiagnosticsTest {
         press(KeyEvent.KEYCODE_DPAD_DOWN);
         assertFocus("Diagnostics");
         press(KeyEvent.KEYCODE_BUTTON_A);
-        assertFocus("Overlay · Off");
+        assertFocus("Overlay · Hidden");
     }
 
     @Test public void controllerCyclesNonInteractiveOverlayAndBackResumesWithoutRecording()
@@ -125,7 +126,7 @@ public final class GameDiagnosticsTest {
         assertFalse(diagnostics.recording());
         assertEquals(0, probe.polls.get());
         press(KeyEvent.KEYCODE_BUTTON_A);
-        assertFocus("Overlay · Compact");
+        assertFocus("Overlay · Full");
         await(() -> overlayWith("58.0 fps") != null);
         TextView view = overlayWith("58.0 fps");
         assertFalse(view.isFocusable());
@@ -133,8 +134,11 @@ public final class GameDiagnosticsTest {
         assertTrue(view.getText().toString().contains("60.0 steps/s"));
         assertFalse(view.getText().toString().contains("GPU"));
         assertEquals(view.getPaddingTop(), view.getPaddingBottom());
+        press(KeyEvent.KEYCODE_DPAD_DOWN);
+        press(KeyEvent.KEYCODE_DPAD_DOWN);
+        assertFocus("Full detail · Compact");
         press(KeyEvent.KEYCODE_DPAD_CENTER);
-        assertFocus("Overlay · Expanded");
+        assertFocus("Full detail · Expanded");
         await(() -> view.getText().toString().contains("Synthetic GLES"));
         assertTrue(view.getText().toString().contains("GPU time unavailable"));
         assertTrue(view.getText().toString().contains("57 intervals · 8 over budget · 2 skips"));
@@ -144,8 +148,13 @@ public final class GameDiagnosticsTest {
         diagnostics.boundary("surface_destroyed");
         diagnostics.boundary("surface_created");
         diagnostics.boundary("window_focus_gained");
+        press(KeyEvent.KEYCODE_DPAD_UP);
+        press(KeyEvent.KEYCODE_DPAD_UP);
         press(KeyEvent.KEYCODE_BUTTON_A);
-        assertFocus("Overlay · Off");
+        assertFocus("Overlay · Timestamp only");
+        assertEquals(View.GONE, diagnostics.timestamp.getVisibility());
+        press(KeyEvent.KEYCODE_BUTTON_A);
+        assertFocus("Overlay · Hidden");
         await(() -> !probe.enabled);
         assertEquals(View.GONE, view.getVisibility());
         assertEquals(4, probe.boundaries.get());
@@ -172,6 +181,8 @@ public final class GameDiagnosticsTest {
 
         options();
         press(KeyEvent.KEYCODE_BUTTON_A);
+        press(KeyEvent.KEYCODE_DPAD_DOWN);
+        press(KeyEvent.KEYCODE_DPAD_DOWN);
         press(KeyEvent.KEYCODE_BUTTON_A);
         await(() -> overlayWith("Synthetic GLES") != null);
         var view = (GameDiagnostics.Overlay) overlayWith("Synthetic GLES");
@@ -200,8 +211,7 @@ public final class GameDiagnosticsTest {
 
     @Test public void firstPresentationHasNoIntervalAndCannotReportFrameTimes() throws Exception {
         JSONObject poll = new JSONObject("{\"live\":{\"intervals\":0,\"presented\":1}}");
-        for (GameDiagnostics.Mode mode : new GameDiagnostics.Mode[]{
-                GameDiagnostics.Mode.COMPACT, GameDiagnostics.Mode.EXPANDED}) {
+        for (GameDiagnostics.Detail mode : GameDiagnostics.Detail.values()) {
             String text = GameDiagnostics.format(poll, mode, true);
             assertTrue(text.contains("Waiting for frame intervals"));
             assertTrue(text.contains("REC"));
@@ -226,7 +236,8 @@ public final class GameDiagnosticsTest {
         assertFocus("Start recording");
         await(() -> probe.boundaries.get() == 4 && overlayWith("REC") == null);
         assertTrue(probe.enabled);
-        assertEquals(GameDiagnostics.Mode.COMPACT, diagnostics.mode());
+        assertEquals(GameDiagnostics.Mode.FULL, diagnostics.mode());
+        assertEquals(GameDiagnostics.Detail.COMPACT, diagnostics.detail());
         assertFalse(diagnostics.recording());
     }
 
@@ -295,7 +306,7 @@ public final class GameDiagnosticsTest {
         press(KeyEvent.KEYCODE_BUTTON_A);
         await(() -> diagnostics.status().contains("unavailable"));
         assertFalse(probe.enabled);
-        assertFocus("Overlay · Off");
+        assertFocus("Overlay · Hidden");
         press(KeyEvent.KEYCODE_BACK);
         assertFocus("Diagnostics");
         press(KeyEvent.KEYCODE_DPAD_DOWN);

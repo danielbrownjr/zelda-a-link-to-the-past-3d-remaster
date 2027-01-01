@@ -58,6 +58,8 @@ tests/test-app.o: tests/test-app.cpp $(wildcard tests/*.inc) $(wildcard hd2d/*.h
 tests/hyrule-test: tests/test-app.o tests/main-under-test.o $(filter-out src/main.o,$(OBJS))
 	$(CXX) $^ -o $@ $(LDFLAGS) -Wl,--wrap=Hd2dScene_Capture -Wl,--wrap=Hd2dStage_Capture -Wl,--wrap=SDL_GL_GetAttribute -Wl,--wrap=realloc \
 	  -Wl,--wrap=Hd2dScene_SetView -Wl,--wrap=Hd2dScene_Ahead -Wl,--wrap=Hd2dScene_CaptureAhead \
+	  -Wl,--wrap=SDL_GameControllerFromInstanceID -Wl,--wrap=SDL_GameControllerGetAttached \
+	  -Wl,--wrap=SDL_GameControllerHasAxis -Wl,--wrap=SDL_GameControllerGetAxis \
 	  -Wl,--wrap=Module_MainRouting -Wl,--wrap=Interrupt_NMI -Wl,--wrap=PpuBeginDrawing -Wl,--wrap=ppu_runLine \
 	  -Wl,--wrap=Overworld_DecompressAndDrawAllQuadrants -Wl,--wrap=Overworld_DecompressAndDrawOneQuadrant \
 	  -Wl,--wrap=Dungeon_LoadRoom -Wl,--wrap=Dungeon_LoadAttributeTable \
@@ -74,3 +76,16 @@ test-terrain: tests/terrain-test.out
 
 tests/terrain-test.out: tests/terrain-test.cpp hd2d/terrain.o hd2d/rooms.o hd2d/towers.o hd2d/grove.o hd2d/pipes.o
 	$(CXX) -std=c++17 $(CFLAGS) $^ -o $@ $(LDFLAGS)
+
+# Linux, SDL2 and JDK 17. Use the Android input path with the host engine.
+.PHONY: test-quick-routing
+test-quick-routing: $(filter-out src/main.o,$(OBJS))
+	@set -eu; work=$$(mktemp -d); trap 'rm -rf -- "$$work"' EXIT; \
+	jdk=$${JAVA_HOME:-$$(dirname "$$(dirname "$$(readlink -f "$$(command -v javac)")")")}; \
+	for unit in android/tests/quick-routing.c android/app/src/main/cpp/lifecycle.c; do \
+	  $(CC) $(CFLAGS) -D__ANDROID__ -DSDL_MAIN_HANDLED -ffunction-sections -iquote src \
+	    -Iandroid/app/src/main/cpp -I"$$jdk/include" -I"$$jdk/include/linux" \
+	    -c "$$unit" -o "$$work/$$(basename "$$unit").o"; \
+	done; \
+	$(CXX) "$$work/"*.o $^ -o "$$work/probe" $(LDFLAGS) -Wl,--gc-sections,--wrap=ZeldaRunFrame $(SDLFLAGS); \
+	cd "$$work"; ./probe

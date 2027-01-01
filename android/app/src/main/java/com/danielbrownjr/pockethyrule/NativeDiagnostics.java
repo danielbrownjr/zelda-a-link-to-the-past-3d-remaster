@@ -5,5 +5,6 @@ final class NativeDiagnostics {
     private NativeDiagnostics() {}
 
     static native void enable(boolean active);
+    static native long sessionMillis();
     static native String poll(boolean finish);
 }

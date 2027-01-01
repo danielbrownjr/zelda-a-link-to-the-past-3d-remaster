@@ -16,6 +16,7 @@ extern "C" {
 #include "src/config.h"
 #include "src/quick_draw.h"
 #include "src/hud.h"
+#include "src/ancilla.h"
 #include "src/player.h"
 void ZeldaHandleControllerEvent(const SDL_Event *event);
 #include "src/features.h"
@@ -2533,6 +2534,8 @@ int main(int argc, char **argv) {
     TestForest();
   else if (std::strcmp(argv[1], "season-replay") == 0)
     TestSeasonReplay();
+  else if (std::strcmp(argv[1], "quick-refinement") == 0)
+    TestQuickRefinement();
   else if (std::strcmp(argv[1], "quick-draw") == 0)
     TestQuickDraw(nullptr);
   else if (std::strcmp(argv[1], "view-policy") == 0)

@@ -14,6 +14,7 @@ typedef enum {
 } QualPhase;
 
 void Qual_Start(void);
+uint64_t Qual_SessionMillis(void);  // same t_ms as a poll, without draining it
 void Qual_Enable(bool active);
 bool Qual_Enabled(void);
 void Qual_Event(const char *name);  // Fixed, static event codes only. Never pass driver logs.

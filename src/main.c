@@ -102,6 +102,37 @@ static void ClearHeldInput(void) {
   memset(g_gamepad_last_cmd, 0, sizeof(g_gamepad_last_cmd));
   GamepadStick_Clear(&g_stick);
 }
+
+static bool AndroidInputFilter(PocketLifecycle *lifecycle, SDL_Event event) {
+  PocketLifecycle_Event(lifecycle, &event);
+  if (event.type == SDL_APP_WILLENTERBACKGROUND || event.type == SDL_APP_DIDENTERBACKGROUND ||
+      event.type == SDL_CONTROLLERDEVICEREMOVED ||
+      (event.type == SDL_WINDOWEVENT && (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
+       event.window.event == SDL_WINDOWEVENT_MINIMIZED || event.window.event == SDL_WINDOWEVENT_HIDDEN))) {
+    ClearHeldInput();
+    Qual_Event("input_released");
+  }
+  if (!lifecycle->foreground || !lifecycle->focused) {
+    // Drain only captured ups here. Never dispatch gameplay when suspended.
+    if (event.type == SDL_CONTROLLERBUTTONUP)
+      QuickDraw_Button(event.cbutton.which, RemapSdlButton(event.cbutton.button), false, 0, false);
+    if (event.type == SDL_CONTROLLERAXISMOTION && event.caxis.value < 12000 &&
+        (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT))
+      QuickDraw_Button(event.caxis.which, event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ?
+                       kGamepadBtn_L2 : kGamepadBtn_R2, false, 0, false);
+    if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP ||
+        event.type == SDL_CONTROLLERBUTTONDOWN || event.type == SDL_CONTROLLERBUTTONUP ||
+        event.type == SDL_CONTROLLERAXISMOTION)
+      return true;
+  }
+  return false;
+}
+
+static bool AndroidGameStep(int inputs, bool measure) {
+  if (PocketLifecycle_TakeQuickDrawInterrupt()) QuickDraw_Cancel();
+  if (measure) Qual_BeginStep(Qual_Classify(main_module_index, submodule_index));
+  return ZeldaRunFrame(inputs);
+}
 #endif
 
 void NORETURN Die(const char *error) {
@@ -678,46 +709,14 @@ int main(int argc, char** argv) {
   while(running) {
     while(SDL_PollEvent(&event)) {
 #ifdef __ANDROID__
-      PocketLifecycle_Event(&lifecycle, &event);
-      if (event.type == SDL_APP_WILLENTERBACKGROUND || event.type == SDL_APP_DIDENTERBACKGROUND ||
-          event.type == SDL_CONTROLLERDEVICEREMOVED ||
-          (event.type == SDL_WINDOWEVENT && (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
-           event.window.event == SDL_WINDOWEVENT_MINIMIZED || event.window.event == SDL_WINDOWEVENT_HIDDEN))) {
-        ClearHeldInput();
-        Qual_Event("input_released");
-      }
-      if (!lifecycle.foreground || !lifecycle.focused) {
-        // Drain only captured ups here. Never dispatch gameplay when suspended.
-        if (event.type == SDL_CONTROLLERBUTTONUP)
-          QuickDraw_Button(event.cbutton.which, RemapSdlButton(event.cbutton.button), false, 0, false);
-        if (event.type == SDL_CONTROLLERAXISMOTION && event.caxis.value < 12000 &&
-            (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT))
-          QuickDraw_Button(event.caxis.which, event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ?
-                           kGamepadBtn_L2 : kGamepadBtn_R2, false, 0, false);
-        if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP ||
-            event.type == SDL_CONTROLLERBUTTONDOWN || event.type == SDL_CONTROLLERBUTTONUP ||
-            event.type == SDL_CONTROLLERAXISMOTION)
-          continue;
-      }
+      if (AndroidInputFilter(&lifecycle, event)) continue;
 #endif
       switch(event.type) {
       case SDL_WINDOWEVENT:
-        if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
-            event.window.event == SDL_WINDOWEVENT_MINIMIZED || event.window.event == SDL_WINDOWEVENT_HIDDEN)
-          QuickDraw_Cancel();
-        break;
       case SDL_RENDER_DEVICE_RESET:
       case SDL_CONTROLLERDEVICEREMAPPED:
-        QuickDraw_Cancel();
-        break;
       case SDL_CONTROLLERDEVICEREMOVED:
-        QuickDraw_Disconnect(event.cdevice.which);
-        if (g_gamepad && SDL_GameControllerFromInstanceID(event.cdevice.which) == g_gamepad) SDL_GameControllerClose(g_gamepad), g_gamepad = NULL;
-        break;
       case SDL_CONTROLLERDEVICEADDED:
-        QuickDraw_Cancel();
-        OpenOneGamepad(event.cdevice.which);
-        break;
       case SDL_CONTROLLERAXISMOTION:
       case SDL_CONTROLLERBUTTONDOWN:
       case SDL_CONTROLLERBUTTONUP:
@@ -841,10 +840,10 @@ int main(int argc, char** argv) {
 #endif
     SDL_LockMutex(g_audio_mutex);
 #ifdef __ANDROID__
-    if (PocketLifecycle_TakeQuickDrawInterrupt()) QuickDraw_Cancel();
-    if (measure) Qual_BeginStep(Qual_Classify(main_module_index, submodule_index));
-#endif
+    bool is_replay = AndroidGameStep(inputs, measure);
+#else
     bool is_replay = ZeldaRunFrame(inputs);
+#endif
     Hd2dDrama_Frame();
     Hd2dSound_Frame();
     int rumble_ms;
@@ -1155,12 +1154,34 @@ static int RemapSdlButton(int button) {
 
 // SDL events carry a monotonic timestamp even when several arrive in one step.
 void ZeldaHandleControllerEvent(const SDL_Event *event) {
-  if (event->type == SDL_CONTROLLERAXISMOTION) {
+  switch (event->type) {
+  case SDL_WINDOWEVENT:
+    if (event->window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
+        event->window.event == SDL_WINDOWEVENT_MINIMIZED || event->window.event == SDL_WINDOWEVENT_HIDDEN)
+      QuickDraw_Cancel();
+    break;
+  case SDL_RENDER_DEVICE_RESET:
+  case SDL_CONTROLLERDEVICEREMAPPED:
+    QuickDraw_Cancel();
+    break;
+  case SDL_CONTROLLERDEVICEREMOVED:
+    QuickDraw_Disconnect(event->cdevice.which);
+    if (g_gamepad && SDL_GameControllerFromInstanceID(event->cdevice.which) == g_gamepad) SDL_GameControllerClose(g_gamepad), g_gamepad = NULL;
+    break;
+  case SDL_CONTROLLERDEVICEADDED:
+    QuickDraw_Cancel();
+    OpenOneGamepad(event->cdevice.which);
+    break;
+  case SDL_CONTROLLERAXISMOTION:
     HandleGamepadAxisInput(event->caxis.which, event->caxis.axis, event->caxis.value, event->caxis.timestamp);
-  } else if (event->type == SDL_CONTROLLERBUTTONDOWN || event->type == SDL_CONTROLLERBUTTONUP) {
+    break;
+  case SDL_CONTROLLERBUTTONDOWN:
+  case SDL_CONTROLLERBUTTONUP: {
     int b = RemapSdlButton(event->cbutton.button);
     if (b >= 0)
       HandleGamepadInput(event->cbutton.which, b, event->type == SDL_CONTROLLERBUTTONDOWN, event->cbutton.timestamp);
+    break;
+  }
   }
 }
 

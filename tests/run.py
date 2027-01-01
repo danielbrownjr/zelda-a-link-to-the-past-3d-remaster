@@ -240,7 +240,7 @@ def main():
             test_word_definitions()
             run([harness, "packed-words"], work, env)
             run([harness, "persistence"], work, env)
-            for feature in ("states", "forest", "season-replay", "preferences"):
+            for feature in ("states", "forest", "season-replay", "preferences", "quick-refinement"):
                 profile = work / feature
                 (profile / "saves").mkdir(parents=True)
                 run([harness, feature], profile, env)

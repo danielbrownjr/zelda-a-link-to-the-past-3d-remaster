@@ -37,11 +37,25 @@ static void Frame(bool draw) {
 
 static void Dump(bool close) {
   assert(Qual_Poll(json, sizeof(json), close));
+  char prefix[64];
+  snprintf(prefix, sizeof(prefix), "{\"t_ms\":%llu,", (unsigned long long)Qual_SessionMillis());
+  assert(strncmp(json, prefix, strlen(prefix)) == 0);
   puts(json);
 }
 
 static void Fixture(void) {
   synthetic = true;
+  now = 1000000000;
+  Qual_Start();
+  now += 12345999999ULL;
+  const uint64_t start = Qual_SessionMillis();
+  assert(start == 12345);
+  now += 3723004000000ULL;
+  for (int i = 0; i < 1000; ++i) assert(Qual_SessionMillis() - start == 3723004);
+  assert(Qual_Poll(json, sizeof(json), false));
+  assert(strstr(json, "\"t_ms\":3735349,") && !Qual_Enabled());
+  now += 1;
+  assert(Qual_SessionMillis() == 3735350);
   now = 1000000000;
   Qual_Start();
   assert(!Qual_Enabled());
@@ -60,7 +74,9 @@ static void Fixture(void) {
   Frame(true);
   Dump(false);
   Qual_Boundary(kQualSuspended);
+  const uint64_t before = Qual_SessionMillis();
   now += UINT64_C(300000000000);
+  assert(Qual_SessionMillis() == before + 300000);
   Qual_Boundary(kQualSuspended);
   Frame(true);
   Dump(false);
