@@ -15,6 +15,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import org.json.JSONObject;
@@ -110,6 +111,32 @@ public final class RecordingTimestampTest {
             }
         });
         return result.toString();
+    }
+
+    @Test public void labBadgeIsIndependentOfRecordingAndDoesNotOwnInput() throws Exception {
+        Activity activity = controller.get();
+        EngineActivity.addLabBadge(activity);
+        java.util.ArrayList<View> badges = new java.util.ArrayList<>();
+        activity.getWindow().getDecorView().findViewsWithText(badges, "QA MODE", View.FIND_VIEWS_WITH_TEXT);
+        assertEquals(1,badges.size());
+        View badge = badges.get(0);
+        assertFalse(badge.isClickable() || badge.isFocusable());
+        assertEquals(View.VISIBLE,badge.getVisibility());
+        diagnostics.resume();
+        start();
+        diagnostics.cycleOverlay();
+        diagnostics.cycleOverlay();
+        assertEquals(View.VISIBLE,stamp.getVisibility());
+        shadowOf(Looper.getMainLooper()).idleFor(50, TimeUnit.MILLISECONDS);
+        assertTrue(badge.getWidth()>0 && stamp.getWidth()>0 && badge.getRight()<stamp.getLeft());
+        diagnostics.pause();
+        diagnostics.resume();
+        assertTrue(diagnostics.recording());
+        assertEquals(View.VISIBLE,stamp.getVisibility());
+        diagnostics.cycleOverlay();
+        assertEquals(View.GONE,stamp.getVisibility());
+        stop();
+        assertEquals(View.VISIBLE,badge.getVisibility());
     }
 
     @Test public void displayChangesDoNotDrainOrSplitAndNextRecordingRestarts() throws Exception {

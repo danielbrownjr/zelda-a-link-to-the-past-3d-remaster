@@ -63,10 +63,18 @@ int PocketHyrule_RunGame(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
-  assert(argc == 2);
+  assert(argc >= 2);
   scenario = argv[1];
   files = realpath("files", NULL);
   assert(files);
+  if (strcmp(scenario, "reject") == 0) {
+    assert(argc > 2);
+    assert(SDL_main(argc - 1, argv + 1) != 0);
+    assert(!game_calls && !diagnostic_calls);
+    free(files);
+    return 0;
+  }
+  assert(argc == 2);
   const bool check = strcmp(scenario, "diagnostic") == 0;
   char *args[] = {"probe", check ? "--graphics-check" : "--mute", NULL};
   const int result = SDL_main(2, args);

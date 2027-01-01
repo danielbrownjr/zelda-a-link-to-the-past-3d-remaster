@@ -129,6 +129,50 @@ def main():
         print("PASS synthetic diagnostic snapshot persists independently of game logs")
         print("PASS shared data selection and per-adventure SRAM read, write and backup")
 
+        # A rejected QA request must never reach either gameplay or graphics,
+        # even when vanilla is present, readable and would start successfully.
+        def reject(*params):
+            subprocess.run([probe, "reject", *params], cwd=work, check=True)
+            assert (saves / "sram.dat").read_bytes() == b"\x3b" * 8192
+            assert shared.read_bytes() == valid
+
+        reject("--qa-field")
+        reject("--qa-routes")
+        reject("--qa-unknown")
+        reject("--qa-field/../vanilla")
+        reject("--mute", "--qa-routes", "--qa-field")
+        reject("--graphics-check", "--qa-field")
+        reject("--qa-field", "--graphics-check")
+        path = profile.parent / "qa-field"
+        path.symlink_to(profile)
+        reject("--qa-field")
+        path.unlink()
+        path.mkdir()
+        identity = path / "adventure.json"
+        receipt = ('{"schemaVersion":1,"kind":"qa-01","id":"qa-field","sha256":"'
+                   '8c0b24de7b0aca33f798eb179d54c530f46f274a06f0ac4682af916c8417f24d"}\n')
+        identity.write_text(receipt)
+        (path / "saves").symlink_to(saves)
+        reject("--qa-field")
+        (path / "saves").unlink()
+        (path / "saves").mkdir()
+        bank = path / "saves/sram.dat"
+        bank.write_bytes(bytes(8191))
+        reject("--qa-field")
+        bank.write_bytes(bytes(8192))
+        identity.write_text(receipt.replace("qa-field", "qa-routes"))
+        reject("--qa-field")
+        identity.write_text(receipt + " ")
+        reject("--qa-field")
+        identity.write_text(receipt)
+        settings = path / "saves/hd2d_settings.txt"
+        settings.symlink_to(saves / "sram.dat")
+        reject("--qa-field")
+        settings.unlink()
+        os.link(saves / "sram.dat", settings)
+        reject("--qa-field")
+        print("PASS invalid session arguments, missing banks, mismatched receipts, short SRAM and links fail closed")
+
 
 if __name__ == "__main__":
     main()

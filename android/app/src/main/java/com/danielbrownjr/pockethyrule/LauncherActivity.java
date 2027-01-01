@@ -8,7 +8,10 @@ import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.hardware.input.InputManager;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -26,7 +29,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class LauncherActivity extends Activity {
-    private static final int PICK = 1, SESSION = 2, CREATE_REPORT = 3;
+    private static final int PICK = 1, SESSION = 2, CREATE_REPORT = 3, PICK_LAB = 4, LAB_SESSION = 5;
+    private static final int LAB_IMPORT = View.generateViewId(), FIELD = View.generateViewId();
+    private static final int ROUTES = View.generateViewId();
     private static final int PLAY = View.generateViewId(), IMPORT = View.generateViewId();
     private static final int SETTINGS = View.generateViewId(), AUDIO = View.generateViewId();
     private static final int GRAPHICS = View.generateViewId(), BACK = View.generateViewId();
@@ -34,6 +39,7 @@ public final class LauncherActivity extends Activity {
     private static final String MUTE = "mute";
     private final ExecutorService transfers = Executors.newSingleThreadExecutor();
     private final ArrayList<Button> actions = new ArrayList<>();
+    private final LabGesture secret = new LabGesture(new Handler(Looper.getMainLooper()), this::openLab);
     private LauncherWork work;
     private SharedPreferences settings;
     private LinearLayout content;
@@ -67,6 +73,8 @@ public final class LauncherActivity extends Activity {
         int side = dp(narrow ? 52 : 104);
         ImageView mark = new ImageView(this);
         mark.setImageResource(getApplicationInfo().icon);
+        mark.setOnClickListener(v -> { if (home()) secret.tap(); });
+        mark.setFocusable(false);
         brand.addView(mark, side, side);
         TextView title = label("Pocket Hyrule", narrow ? 19 : 26, R.color.hyrule_text);
         title.setTypeface(Typeface.SERIF, Typeface.BOLD);
@@ -92,12 +100,15 @@ public final class LauncherActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        getSystemService(InputManager.class).registerInputDeviceListener(secret, null);
         if (!launching && !picking) work.check();
         render();
     }
 
     @Override protected void onPause() {
         resumed = false;
+        secret.reset();
+        getSystemService(InputManager.class).unregisterInputDeviceListener(secret);
         super.onPause();
     }
 
@@ -118,15 +129,40 @@ public final class LauncherActivity extends Activity {
         super.onDestroy();
     }
 
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused) secret.reset();
+    }
+
+    private boolean home() {
+        return resumed && !launching && !picking && !preferences && !work.laboratory &&
+                !exporting && work.stage == null && work.labJob == null;
+    }
+
+    private void openLab() {
+        if (!home()) return;
+        work.laboratory = true;
+        work.labMessage = null;
+        nextFocus = LAB_IMPORT;
+        render();
+    }
+
+    private void exitLab() {
+        work.laboratory = false;
+        work.labMessage = null;
+        nextFocus = work.status == AppStorage.AssetStatus.READY ? PLAY : IMPORT;
+        render();
+    }
+
     private void pick() {
-        if (picking || launching || work.stage != null || work.checking) return;
+        if (picking || launching || work.stage != null || work.labJob != null || work.checking) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
                 .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         picking = true;
         notice = null;
         work.result = null;
         try {
-            startActivityForResult(intent, PICK);
+            startActivityForResult(intent, work.laboratory ? PICK_LAB : PICK);
         } catch (ActivityNotFoundException | SecurityException error) {
             picking = false;
             notice = "Android’s file picker is unavailable. Enable the Files app and try again.";
@@ -192,7 +228,15 @@ public final class LauncherActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == PICK) {
+        if (request == PICK_LAB) {
+            picking = false;
+            // Never send a late lab result to the game-data importer.
+            if (!work.laboratory) return;
+            nextFocus = LAB_IMPORT;
+            Uri selection = result == RESULT_OK && data != null ? data.getData() : null;
+            if (selection == null) work.labMessage = "Import cancelled. No saves changed.";
+            else work.importLab(selection);
+        } else if (request == PICK) {
             picking = false;
             Uri selection = result == RESULT_OK && data != null ? data.getData() : null;
             if (selection == null) {
@@ -207,6 +251,13 @@ public final class LauncherActivity extends Activity {
             Uri destination = result == RESULT_OK && data != null ? data.getData() : null;
             if (destination == null) exportMessage = "Export cancelled. Your private recording is unchanged.";
             else writeRecording(destination);
+        } else if (request == LAB_SESSION) {
+            launching = false;
+            work.laboratory = false;
+            notice = result == EngineActivity.LAB_REJECTED
+                    ? "Laboratory unavailable. Reopen the lab and check the selected bank." : null;
+            returned = notice == null;
+            nextFocus = PLAY;
         } else if (request == SESSION) {
             launching = false;
             returned = true;
@@ -215,21 +266,63 @@ public final class LauncherActivity extends Activity {
     }
 
     private void startEngine(boolean graphicsCheck) {
+        startEngine(graphicsCheck, null);
+    }
+
+    private void startEngine(boolean graphicsCheck, LabBank bank) {
+        if (work.labJob != null || work.laboratory != (bank != null) ||
+                (bank != null && (!work.ready(bank) || graphicsCheck))) return;
+        secret.reset();
         if (launching || picking || work.stage != null || work.checking ||
                 (!graphicsCheck && work.status != AppStorage.AssetStatus.READY)) return;
         launching = true;
         work.result = null;
         notice = null;
         Intent intent = new Intent(this, EngineActivity.class)
+                .putExtra(EngineActivity.ADVENTURE, bank == null ? "vanilla" : bank.id)
                 .putExtra(EngineActivity.GRAPHICS_CHECK, graphicsCheck)
                 .putExtra(EngineActivity.MUTE, settings.getBoolean(MUTE, false));
         try {
-            startActivityForResult(intent, SESSION);
+            startActivityForResult(intent, bank == null ? SESSION : LAB_SESSION);
         } catch (ActivityNotFoundException | SecurityException error) {
             launching = false;
+            work.laboratory = false;
             notice = "Could not start the native session. Check the app installation.";
             render();
         }
+    }
+
+    private void labPage() {
+        text("Royal Laboratory", 24, R.color.hyrule_text);
+        text("QA MODE   ·   Separate saves and game settings", 15, R.color.hyrule_focus);
+        if (work.labJob != null) {
+            text(work.cancelling() ? "Cancelling…" : "Checking the QA-01 bank…", 16, R.color.hyrule_text);
+            if (!work.cancelling()) action(BACK, "Cancel import", work::cancel);
+            return;
+        }
+        if (work.labMessage != null) text(work.labMessage, 15, R.color.hyrule_focus);
+        if (work.checking) text("Checking private storage…", 16, R.color.hyrule_muted);
+        else {
+            action(LAB_IMPORT, "Import QA save bank", this::pick);
+            text("Choose one original QA-01 sram.dat from the unpacked kit. Existing banks stay intact.",
+                    14, R.color.hyrule_muted);
+            boolean ready = work.status == AppStorage.AssetStatus.READY;
+            if (!ready) text("Set up game data on the vanilla launcher before playing.", 15, R.color.hyrule_focus);
+            for (LabBank bank : LabBank.values()) {
+                if (ready && work.ready(bank)) {
+                    action(bank == LabBank.FIELD ? FIELD : ROUTES, "Launch " + bank.title,
+                            () -> startEngine(false, bank));
+                } else {
+                    text(bank.title + (work.ready(bank) ? "   ·   Installed" : "   ·   Unavailable"),
+                            16, R.color.hyrule_text);
+                }
+                text(bank == LabBank.FIELD
+                        ? "QAALL · 23 choices    QALAST · last bomb    QATWO · two bombs"
+                        : "QALAMP · lantern    QAFOG · forest    Route starts only",
+                        14, R.color.hyrule_muted);
+            }
+        }
+        action(BACK, "Return to vanilla", this::exitLab);
     }
 
     private void render() {
@@ -256,6 +349,8 @@ public final class LauncherActivity extends Activity {
             content.addView(progress, -1, dp(24));
             if (!work.cancelling() && work.stage != GameImport.Stage.INSTALLING)
                 action(BACK, "Cancel import", work::cancel);
+        } else if (work.laboratory) {
+            labPage();
         } else if (preferences) {
             text("Settings", 24, R.color.hyrule_text);
             boolean muted = settings.getBoolean(MUTE, false);
@@ -317,12 +412,19 @@ public final class LauncherActivity extends Activity {
     }
 
     private void showSettings(boolean open) {
+        secret.reset();
         preferences = open;
         nextFocus = open ? AUDIO : SETTINGS;
         render();
     }
 
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (home()) secret.motion(event);
+        return super.dispatchGenericMotionEvent(event);
+    }
+
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (home()) secret.key(event);
         int key = event.getKeyCode();
         if (key == KeyEvent.KEYCODE_BUTTON_A || key == KeyEvent.KEYCODE_BUTTON_B ||
                 key == KeyEvent.KEYCODE_ESCAPE) {
@@ -338,7 +440,8 @@ public final class LauncherActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (work.stage != null) work.cancel();
+        if (work.stage != null || work.labJob != null) work.cancel();
+        else if (work.laboratory) exitLab();
         else if (preferences) showSettings(false);
         else super.onBackPressed();
     }

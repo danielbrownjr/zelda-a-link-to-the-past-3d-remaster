@@ -16,6 +16,9 @@ final class LauncherWork {
     private CancellationSignal signal;
     Runnable render;
     boolean checking, hasSave;
+    boolean laboratory, field, routes;
+    String labMessage;
+    LabBank.Import labJob;
     String session = "", graphics = "";
     AppStorage.AssetStatus status = AppStorage.AssetStatus.CHECKING;
     GameImport.Stage stage;
@@ -28,7 +31,7 @@ final class LauncherWork {
     }
 
     void check() {
-        if (checking || stage != null) return;
+        if (checking || stage != null || labJob != null) return;
         checking = true;
         executor.execute(() -> load(null));
     }
@@ -36,11 +39,16 @@ final class LauncherWork {
     private void load(GameImport.Result outcome) {
         AppStorage.AssetStatus current = storage.validate();
         boolean saved = storage.hasSave();
+        boolean fieldReady = storage.installed(LabBank.FIELD);
+        boolean routesReady = storage.installed(LabBank.ROUTES);
         String log = storage.lastSession();
         String report = storage.graphicsResult();
         ui.post(() -> {
             status = current;
             hasSave = saved;
+            field = fieldReady;
+            routes = routesReady;
+            labJob = null;
             session = log;
             graphics = report;
             if (outcome != null) result = outcome;
@@ -51,8 +59,27 @@ final class LauncherWork {
         });
     }
 
+    boolean ready(LabBank bank) { return bank == LabBank.FIELD ? field : routes; }
+
+    void importLab(Uri selection) {
+        if (!laboratory || stage != null || labJob != null || checking) return;
+        LabBank.Import job = new LabBank.Import();
+        CancellationSignal stop = new CancellationSignal();
+        labJob = job;
+        signal = stop;
+        refresh();
+        executor.execute(() -> {
+            importer = Thread.currentThread();
+            String message = storage.importLab(selection, job, stop);
+            importer = null;
+            Thread.interrupted();
+            ui.post(() -> labMessage = message);
+            load(null);
+        });
+    }
+
     void install(Uri selection) {
-        if (stage != null) return;
+        if (stage != null || labJob != null) return;
         result = null;
         stage = GameImport.Stage.READING;
         CancellationSignal job = new CancellationSignal();
@@ -74,6 +101,7 @@ final class LauncherWork {
 
     void cancel() {
         if (signal == null || stage == GameImport.Stage.INSTALLING) return;
+        if (labJob != null && !labJob.cancel()) return;
         signal.cancel();
         Thread thread = importer;
         if (thread != null) thread.interrupt();

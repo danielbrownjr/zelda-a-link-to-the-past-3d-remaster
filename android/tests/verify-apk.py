@@ -230,16 +230,16 @@ def payload(archive):
 
 
 def main(apk, reference=None):
-    badging, signer = signature(apk, 7, "0.1.0-alpha.5.1")
+    badging, signer = signature(apk, 8, "0.1.0-alpha.5.2")
     print("PASS v2 Android Debug signature, certificate SHA-256", signer)
     if reference:
         reference_sha = sha256(reference.read_bytes()).hexdigest()
-        require(reference_sha == "84ed23acefa65a39ef3d8819dfb28609aac2dd3092e3dd9631efce0351b36093",
-                "expected the reference alpha.5 APK")
-        require(signature(reference, 6, "0.1.0-alpha.5")[1] == signer ==
+        require(reference_sha == "c6fb696f85ac5f22d26e75e051afd08b3deed3723a1302d63ffd5dd4ecf7f2d6",
+                "expected the reference alpha.5.1 APK")
+        require(signature(reference, 7, "0.1.0-alpha.5.1")[1] == signer ==
                 "8ac3abd6d440bc72e1e959de48bcf90669ab6f957625cd6fa8c5b39ab57f6201",
-                "alpha.5 signer mismatch")
-        print("PASS signer matches reference alpha.5 APK, APK SHA-256", reference_sha)
+                "alpha.5.1 signer mismatch")
+        print("PASS signer matches reference alpha.5.1 APK, APK SHA-256", reference_sha)
     else:
         print("No reference APK supplied. Local signing continuity unchecked.")
     xml = manifest(apk, badging)
@@ -250,7 +250,8 @@ def main(apk, reference=None):
         icons(apk, archive, xml)
         dex = [archive.read(n) for n in archive.namelist() if re.fullmatch(r"classes\d*\.dex", n)]
         for cls in ("EngineActivity", "LauncherActivity", "NativeDiagnostics", "GameDiagnostics",
-                    "RecordingTimestamp", "GameMenu", "ThumbButtons", "DiagnosticStore", "GameImport", "AdventureStore"):
+                    "RecordingTimestamp", "GameMenu", "ThumbButtons", "DiagnosticStore", "GameImport", "AdventureStore",
+                    "LabBank", "LabGesture"):
             name = f"L{PACKAGE.replace('.', '/')}/{cls};".encode()
             require(any(name in data for data in dex), f"missing {cls}")
         revision = os.environ.get("QUALIFICATION_COMMIT")

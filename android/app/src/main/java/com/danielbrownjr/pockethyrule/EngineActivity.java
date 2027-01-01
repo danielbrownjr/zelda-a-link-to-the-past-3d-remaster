@@ -1,5 +1,7 @@
 package com.danielbrownjr.pockethyrule;
 
+import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,6 +24,9 @@ import org.libsdl.app.SDLControllerManager;
 public final class EngineActivity extends SDLActivity implements SurfaceHolder.Callback {
     static final String GRAPHICS_CHECK = "graphicsCheck";
     static final String MUTE = "mute";
+    static final String ADVENTURE = "adventure";
+    static final int LAB_REJECTED = RESULT_FIRST_USER;
+    private String[] arguments;
 
     private boolean graphicsCheck;
     private TextView diagnostic;
@@ -36,12 +41,23 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
 
     @Override
     protected void onCreate(Bundle savedState) {
-        graphicsCheck = getIntent().getBooleanExtra(GRAPHICS_CHECK, false);
+        // Freeze the selection for this SDL thread. Never restore a QA launch
+        // from a task left in Recents after the engine process died.
+        arguments = argumentsFor(getIntent(), savedState != null);
+        graphicsCheck = arguments != null && arguments.length == 1 && "--graphics-check".equals(arguments[0]);
         super.onCreate(savedState);
+        if (arguments == null) {
+            setResult(LAB_REJECTED);
+            finish();
+            return;
+        }
         if (mBrokenLibraries) return; // SDL presents its startup error.
         mSurface.getHolder().addCallback(this);
         if (graphicsCheck) addDiagnostics();
-        else gameplay = new GameDiagnostics(this);
+        else {
+            gameplay = new GameDiagnostics(this);
+            if (LabBank.named(getIntent().getStringExtra(ADVENTURE)) != null) addLabBadge(this);
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = this::requestReturn;
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -58,8 +74,34 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
 
     @Override
     protected String[] getArguments() {
-        if (graphicsCheck) return new String[]{"--graphics-check"};
-        return getIntent().getBooleanExtra(MUTE, false) ? new String[]{"--mute"} : new String[0];
+        return arguments == null ? new String[]{"--invalid-session"} : arguments.clone();
+    }
+
+    static String[] argumentsFor(Intent intent, boolean restoring) {
+        String id = intent.getStringExtra(ADVENTURE);
+        boolean muted = intent.getBooleanExtra(MUTE, false);
+        if ("vanilla".equals(id)) {
+            if (intent.getBooleanExtra(GRAPHICS_CHECK, false)) return new String[]{"--graphics-check"};
+            return muted ? new String[]{"--mute"} : new String[0];
+        }
+        LabBank bank = LabBank.named(id);
+        if (restoring || bank == null || intent.getBooleanExtra(GRAPHICS_CHECK, false)) return null;
+        String action = "--" + bank.id;
+        return muted ? new String[]{"--mute", action} : new String[]{action};
+    }
+
+    static void addLabBadge(Activity activity) {
+        TextView badge = new TextView(activity);
+        int unit = Math.round(4 * activity.getResources().getDisplayMetrics().density);
+        badge.setText("QA MODE");
+        badge.setTextSize(12);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setTextColor(0xffffdf90);
+        badge.setBackgroundColor(0xdd072f2c);
+        badge.setPadding(unit * 2, unit, unit * 2, unit);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+        params.setMargins(3 * unit, 0, 0, 3 * unit);
+        activity.addContentView(badge, params);
     }
 
     private void enterImmersive() {

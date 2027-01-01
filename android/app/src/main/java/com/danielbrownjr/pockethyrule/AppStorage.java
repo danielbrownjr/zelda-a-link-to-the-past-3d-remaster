@@ -67,6 +67,16 @@ final class AppStorage {
         });
     }
 
+    boolean installed(LabBank bank) { return bank.ready(files); }
+
+    String importLab(Uri uri, LabBank.Import job, CancellationSignal signal) {
+        if (!"content".equals(uri.getScheme())) return "Choose a document from Android Files.";
+        return job.run(files, () -> {
+            ParcelFileDescriptor file = app.getContentResolver().openFileDescriptor(uri, "r", signal);
+            return file == null ? null : new ParcelFileDescriptor.AutoCloseInputStream(file);
+        });
+    }
+
     boolean hasSave() {
         return AdventureStore.hasSave(files);
     }
