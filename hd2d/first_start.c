@@ -8,6 +8,9 @@
 #include "hd2d/settings.h"
 #include "src/assets.h"
 #ifdef _WIN32
+// Keep the engine accessors out of Win32 callback declarations.
+#undef WORD
+#undef DWORD
 #include <windows.h>
 #include <io.h>
 #include <fcntl.h>
