@@ -198,7 +198,8 @@ final class DiagnosticStore {
                 JSONObject item = gaps.optJSONObject(i);
                 if (item == null) continue;
                 String phase = item.optString("phase");
-                JSONObject gap = row("gap", item.optLong("t_ms", now))
+                JSONObject gap = row("event", item.optLong("t_ms", now))
+                        .put("name", "presentation_gap")
                         .put("phase", eventCode(phase) ? phase : "unknown")
                         .put("complete", item.optBoolean("complete"));
                 for (String key : new String[]{"start_ms", "duration_ms", "render_ms", "swap_ms"})
@@ -210,7 +211,7 @@ final class DiagnosticStore {
                 boolean supported = timing.optBoolean("supported");
                 if (lastTimerSupport == null || supported != lastTimerSupport ||
                         timing.optInt("samples") > 0 || timing.optInt("discarded") > 0) {
-                    JSONObject gpuTiming = row("gpu_timing", now).put("supported", supported);
+                    JSONObject gpuTiming = row("event", now).put("name", "gpu_timing").put("supported", supported);
                     for (String key : new String[]{"samples", "discarded", "first_ms", "last_ms", "mean_ms", "max_ms"})
                         nullableNumber(timing, gpuTiming, key);
                     append(gpuTiming);

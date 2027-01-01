@@ -63,9 +63,9 @@ class SummaryTest(unittest.TestCase):
         self.assertIn("Worst per-window percentiles only (ms)  P95 50.000, P99 60.000", output)
 
     def test_additive_long_gaps_and_unavailable_gpu(self):
-        data = START + row("gap", 3100, phase="play", start_ms=2700, duration_ms=400)
-        data += row("gap", 3700, phase="focus_lost", start_ms=3100, duration_ms=600)
-        data += row("gpu_timing", 3701, samples=0, discarded=3, mean_ms=None, max_ms=None)
+        data = START + row("event", 3100, name="presentation_gap", phase="play", start_ms=2700, duration_ms=400)
+        data += row("event", 3700, name="presentation_gap", phase="focus_lost", start_ms=3100, duration_ms=600)
+        data += row("event", 3701, name="gpu_timing", samples=0, discarded=3, mean_ms=None, max_ms=None)
         output = self.run_tool(data + row("recording_end", 3702, reason="stopped"))
         self.assertIn("across active play 1, across boundaries 1", output)
         self.assertIn("sampled 0, discarded 3, mean n/a ms, maximum n/a ms", output)

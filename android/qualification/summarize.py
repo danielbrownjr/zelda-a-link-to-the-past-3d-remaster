@@ -88,7 +88,7 @@ def summarize(source):
                 worst95 = max(worst95, number(row, "p95_ms"))
                 worst99 = max(worst99, number(row, "p99_ms"))
                 maximum = max(maximum, number(row, "max_ms"))
-        elif kind == "gap":
+        elif kind == "event" and row.get("name") == "presentation_gap":
             if number(row, "start_ms", integer=True) > stamp or number(row, "duration_ms") < 100:
                 raise ValueError
             if row.get("complete") is False:
@@ -97,7 +97,7 @@ def summarize(source):
                 active_gaps += 1
             else:
                 boundary_gaps += 1
-        elif kind == "gpu_timing":
+        elif kind == "event" and row.get("name") == "gpu_timing":
             timing_seen = True
             count = number(row, "samples", integer=True)
             gpu_discarded += number(row, "discarded", integer=True)

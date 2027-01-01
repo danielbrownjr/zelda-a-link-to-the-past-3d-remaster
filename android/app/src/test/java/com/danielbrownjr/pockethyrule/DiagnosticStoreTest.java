@@ -97,6 +97,34 @@ public final class DiagnosticStoreTest {
         assertEquals("stopped", new JSONObject(lines.get(7)).getString("reason"));
     }
 
+    @Test public void exportsGapAndGpuTimingAsVersionOneEvents() throws Exception {
+        DiagnosticStore store = DiagnosticStore.start(context, null, 100);
+        JSONObject gap = new JSONObject().put("t_ms", 1250).put("start_ms", 150)
+                .put("phase", "focus_lost").put("duration_ms", 1100).put("complete", true)
+                .put("renderer_path", "forbidden");
+        JSONObject timer = new JSONObject().put("supported", false).put("samples", 0).put("discarded", 1);
+        store.ingest(new JSONObject().put("t_ms", 1250).put("gaps", new JSONArray().put(gap))
+                .put("gpu_timing", timer));
+        store.ingest(new JSONObject().put("t_ms", 1260)
+                .put("gpu_timing", new JSONObject().put("supported", false).put("samples", 0)));
+        store.close(1300);
+        List<String> lines = Files.readAllLines(latest);
+        assertEquals(5, lines.size());
+        JSONObject savedGap = new JSONObject(lines.get(2));
+        assertEquals("event", savedGap.getString("kind"));
+        assertEquals("presentation_gap", savedGap.getString("name"));
+        assertEquals("focus_lost", savedGap.getString("phase"));
+        assertEquals(1100, savedGap.getInt("duration_ms"));
+        assertTrue(savedGap.getBoolean("complete"));
+        assertTrue(savedGap.isNull("swap_ms"));
+        assertFalse(savedGap.has("renderer_path"));
+        JSONObject savedTimer = new JSONObject(lines.get(3));
+        assertEquals("event", savedTimer.getString("kind"));
+        assertEquals("gpu_timing", savedTimer.getString("name"));
+        assertEquals(1, savedTimer.getInt("discarded"));
+        assertTrue(savedTimer.isNull("mean_ms"));
+    }
+
     @Test public void stopsAtByteLimitAndRotatesOnlyTheThreePrivateRecordings() throws Exception {
         DiagnosticStore full = DiagnosticStore.start(context, null, 0);
         JSONObject window = new JSONObject();
