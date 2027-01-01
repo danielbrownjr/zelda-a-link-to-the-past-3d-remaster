@@ -2576,6 +2576,11 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   }
   float win[4] = { std::max(window_[0], limit_[0]), std::max(window_[1], limit_[1]), std::min(window_[2], limit_[2]), std::min(window_[3], limit_[3]) };
   if (!s.open_world) memcpy(win, window_, sizeof(win));
+  // The pit east of the upper chamber in room 72 of the castle ends with the room: one does not look further north.
+  for (int k = 0; s.indoors && k < s.num_rooms; k++) {
+    const float left = s.x0 + s.rooms[k].x * 8.0f, top = s.y0 + s.rooms[k].y * 8.0f;
+    if (s.rooms[k].number == 0x72 && s.focus_x >= left && s.focus_x < left + 512 && s.focus_y >= top && s.focus_y < top + 512) win[1] = std::max(win[1], top);
+  }
   // Where a way leads on only at the two ends of a long border, the camera need not look across it in between.
   static const struct { int x0, x1, y0, y1, south; } kStops[] = {
     { 3240, 3940, 2432, 2560, 2538 },  // south of the Eastern Palace, above the desert
@@ -2880,6 +2885,9 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
     // The chamber he leaves stands aside and may reach into this one's room, where the drawing is not its own.
     if (s.chamber_x) box[s.chamber_x > 0 ? 0 : 2] = left + 256;
     if (s.chamber_y) box[s.chamber_y > 0 ? 1 : 3] = top + 256;
+    // Below the room he scrolls into only the half next to the old one is there, the other one would show that again.
+    if (s.cover_behind && s.late_x) box[s.late_x > 0 ? 2 : 0] = left + 256;
+    if (s.cover_behind && s.late_y) box[s.late_y > 0 ? 3 : 1] = top + 256;
     scene_sh_->Set("uCoverBox", box);
   }
   scene_sh_->Set("uDark", !s.dark || !terrain_.indoors() ? 0.0f : s.lamp ? 2.0f : 1.0f);

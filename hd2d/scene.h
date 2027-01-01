@@ -258,6 +258,7 @@ typedef struct Hd2dScene {
   bool room_scroll;           // walking between rooms through a doorway or an open passage
   bool cover_loading;         // and the drawing over or behind the next one is not all there yet
   int chamber_x, chamber_y;   // on the walk into another chamber of the same room: which way, else 0
+  int late_x, late_y;         // on a scroll into another room: that half of it still holds the old picture below, else 0
   float jump_x, jump_y;       // from this frame on all places are this much further, nothing has moved: the camera goes along
   bool in_mouth;              // he climbs into a pipe or out of it,
   bool caped;                 // he wears the magic cape

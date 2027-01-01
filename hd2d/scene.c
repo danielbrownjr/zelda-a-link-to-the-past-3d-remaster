@@ -920,10 +920,10 @@ static void CaptureRoom(Hd2dScene *s) {
   }
   if (inner) group = other_group = now->group = inner_group;
 
-  // So far the Desert Palace is shown by areas.
+  // So far Hyrule Castle and the Desert Palace are shown by areas, "Dungeon 1" and "Dungeon 3" in the title.
   static Area area, left_area;
   static bool two_areas;  // he walks from one into the other
-  const bool by_area = s->indoors && (uint8)cur_palace_index_x2 == 6 && now->number >= 0 && group >= 0;  // shown as "Dungeon 3"
+  const bool by_area = s->indoors && ((uint8)cur_palace_index_x2 == 2 || (uint8)cur_palace_index_x2 == 6) && now->number >= 0 && group >= 0;
   if (!moving) two_areas = false;
   if (!by_area) area.count = 0;
   else if (!moving) {
@@ -968,7 +968,10 @@ static void CaptureRoom(Hd2dScene *s) {
       const RoomData *r = (data); \
       const bool old = (both && r == before) || carry; \
       const bool beside = old && inner;  /* the other chamber of the same room, it stands one room back */ \
-      const int col = (r->number & 15) - (beside ? before_dx : 0), row = (r->number >> 4) - (beside ? before_dy : 0); \
+      /* one that lies elsewhere in the dungeon stands where he comes from, as if it lay beside */ \
+      const bool away = old && !inner && before_far; \
+      const int col = (r->number & 15) - (beside ? before_dx : 0) + (away ? (now->number & 15) - before_dx - (before->number & 15) : 0); \
+      const int row = (r->number >> 4) - (beside ? before_dy : 0) + (away ? (now->number >> 4) - before_dy - (before->number >> 4) : 0); \
       bool fits = num < (inner || areas ? kHd2dMaxRooms : 4) && IntMax(col1, col) - IntMin(col0, col) < wide && IntMax(row1, row) - IntMin(row0, row) < tall; \
       for (int i = 0; i < num; i++) fits &= (shown[i]->number != r->number || (old && inner)) && (cols[i] != col || rows[i] != row); \
       if (fits) col0 = IntMin(col0, col), col1 = IntMax(col1, col), row0 = IntMin(row0, row), row1 = IntMax(row1, row), shown[num] = r, cols[num] = col, rows[num] = row, goes[num] = old, groups[num++] = (part); \
@@ -3018,6 +3021,10 @@ static const Hd2dScene *Capture(void) {
   s.in_pipe = s.indoors && link_visibility_status == 12 && s.rooms[s.here].num_mouths;
   s.room_scroll = s.indoors && main_module_index == 7 && (submodule_index == 1 || submodule_index == 2);
   s.cover_loading = s.indoors && main_module_index == 7 && submodule_index == 2 && subsubmodule_index < 8;  // then it scrolls
+  // The far half of the picture below the next room only comes after the scroll, in steps 9 to 11.
+  const bool late = s.indoors && main_module_index == 7 && submodule_index == 2 && subsubmodule_index >= 8 && subsubmodule_index < 12;
+  s.late_x = !late || overworld_screen_transition < 2 ? 0 : overworld_screen_transition == 2 ? 1 : -1;
+  s.late_y = !late || overworld_screen_transition >= 2 ? 0 : overworld_screen_transition == 0 ? 1 : -1;
   s.chamber_x = s.indoors && g_way.on && g_way.chamber ? g_way.dx : 0, s.chamber_y = s.indoors && g_way.on && g_way.chamber ? g_way.dy : 0;
   s.in_mouth = s.deep_in = false, s.caped = g_cape_first >= 0 && link_cape_mode;
   for (int k = 0; k < 16; k++)
