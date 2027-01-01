@@ -695,6 +695,7 @@ int main(int argc, char** argv) {
   uint32 curTick = 0;
   uint32 frameCtr = 0;
   bool audiopaused = true;
+  static int skipped;
 
   if (g_config.autosave)
     HandleCommand(kKeys_Load + 0, true);
@@ -759,7 +760,7 @@ int main(int argc, char** argv) {
 
 #ifdef __ANDROID__
     if (!running) break;
-    const PocketFrameState frame = PocketLifecycle_Frame(&lifecycle, window);
+    const PocketFrameState frame = PocketLifecycle_Frame(&lifecycle, window, &lastTick, &skipped);
     if (frame == kPocketFrameFailed) {
       graphics_failed = true;
       break;
@@ -865,7 +866,6 @@ int main(int argc, char** argv) {
 
     // One game step belongs to one picture. If drawing cannot keep up, leave out
     // pictures instead of slowing down the game.
-    static int skipped;
     bool draw = g_config.disable_frame_delay || (int)(SDL_GetTicks() - lastTick) < 17 || skipped >= 3;
     skipped = draw ? 0 : skipped + 1;
     uint64 draw_start = SDL_GetPerformanceCounter();

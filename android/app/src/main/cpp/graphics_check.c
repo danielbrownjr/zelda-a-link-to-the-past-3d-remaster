@@ -81,7 +81,7 @@ int PocketHyrule_CheckGraphics(void) {
     }
     if (!running) break;
 
-    const PocketFrameState frame = PocketLifecycle_Frame(&lifecycle, window);
+    const PocketFrameState frame = PocketLifecycle_Frame(&lifecycle, window, NULL, NULL);
     if (frame == kPocketFrameFailed) {
       PocketGraphics_Result("FAIL", "Context recovery failed. Reopen the graphics check.");
       result = 1;

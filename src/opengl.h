@@ -12,6 +12,7 @@ bool OpenGLRenderer_BeforePreview(void);
 bool OpenGLRenderer_PreviewError(void);
 
 #ifdef __ANDROID__
+void OpenGLRenderer_ResumePresentation(void);
 struct Hd2dScene;
 void OpenGLRenderer_SetDiagnosticScene(const struct Hd2dScene *scene);
 bool OpenGLRenderer_DiagnosticRendered(void);

@@ -45,6 +45,8 @@ void PocketLifecycle_Event(PocketLifecycle *state, const SDL_Event *event) {
   case SDL_APP_DIDENTERBACKGROUND:
     if (state->foreground) PocketHyrule_Log("Activity backgrounded");
     Qual_Boundary(kQualSuspended);
+    // SDL can deliver both sides of an interruption in one event drain.
+    if (state->active) state->resume_pending = true;
     state->foreground = false;
     break;
   case SDL_APP_DIDENTERFOREGROUND:
@@ -60,6 +62,7 @@ void PocketLifecycle_Event(PocketLifecycle *state, const SDL_Event *event) {
     switch (event->window.event) {
     case SDL_WINDOWEVENT_FOCUS_LOST:
       Qual_Boundary(kQualFocus);
+      if (state->active) state->resume_pending = true;
       state->focused = false;
       break;
     case SDL_WINDOWEVENT_FOCUS_GAINED:
@@ -76,7 +79,7 @@ void PocketLifecycle_Event(PocketLifecycle *state, const SDL_Event *event) {
   }
 }
 
-PocketFrameState PocketLifecycle_Frame(PocketLifecycle *state, SDL_Window *window) {
+PocketFrameState PocketLifecycle_Frame(PocketLifecycle *state, SDL_Window *window, Uint32 *deadline, int *skipped) {
   int width = 0, height = 0;
   SDL_GL_GetDrawableSize(window, &width, &height);
   const Uint32 flags = SDL_GetWindowFlags(window);
@@ -90,15 +93,24 @@ PocketFrameState PocketLifecycle_Frame(PocketLifecycle *state, SDL_Window *windo
       PocketHyrule_LogSdlError("Graphics recovery failed. Reopen the session to try again.");
       return kPocketFrameFailed;
     }
-    state->redraw = true;
+    state->redraw = state->resume_pending = true;
     PocketHyrule_Log("Graphics context rebuilt");
   }
   const bool active = visible && OpenGLRenderer_ContextIsCurrent(window);
   if (active != state->active) {
     Qual_Event(active ? "surface_active" : "surface_suspended");
     PocketHyrule_Log(active ? "Surface active" : "Surface suspended");
+    if (!active) state->resume_pending = true;
     state->redraw = active;
     state->active = active;
+  }
+  if (active && state->resume_pending) {
+    // The Android event pump may have blocked long after the last paused
+    // iteration. Time spent suspended is not missed gameplay work.
+    if (deadline) *deadline = SDL_GetTicks();
+    if (skipped) *skipped = 0;
+    OpenGLRenderer_ResumePresentation();
+    state->resume_pending = false;
   }
   if (!active)
     Qual_Boundary(!state->foreground ? kQualSuspended : !state->focused ? kQualFocus : kQualSurface);

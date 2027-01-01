@@ -33,6 +33,7 @@ static int g_swap_interval = -1;
 static bool g_was_3d;
 static bool g_context_lost;
 #ifdef __ANDROID__
+static bool g_resume_policy;
 static const struct Hd2dScene *g_diagnostic_scene;
 static bool g_diagnostic_rendered;
 #endif
@@ -88,6 +89,12 @@ static void SwapWindow(void) {
     const int result = SDL_GL_SetSwapInterval(g_swap_interval = wanted);
 #ifdef POCKET_MEASURE
     Qual_SwapPolicy(result == 0 ? SDL_GL_GetSwapInterval() : -1, !g_config.disable_frame_delay);
+#ifdef __ANDROID__
+    if (g_resume_policy) {
+      Qual_Event(result == 0 ? "resume_policy_ok" : "resume_policy_failed");
+      g_resume_policy = false;
+    }
+#endif
 #else
     (void)result;
 #endif
@@ -393,6 +400,9 @@ static void OpenGLRenderer_Release(bool current) {
   g_screen_buffer_size = 0;
   g_draw_width = g_draw_height = 0;
   g_swap_interval = -1;
+#ifdef __ANDROID__
+  g_resume_policy = false;
+#endif
   g_was_3d = false;
   g_context_lost = false;
 }
@@ -438,6 +448,14 @@ bool OpenGLRenderer_ContextIsCurrent(SDL_Window *window) {
 }
 
 #ifdef __ANDROID__
+// SDL can bind our existing context to a new EGL surface. Its swap interval
+// getter is cached, so reapply the current preference on the first real draw.
+// A failed request is reported and retried on the next resume or policy change.
+void OpenGLRenderer_ResumePresentation(void) {
+  g_swap_interval = -1;
+  g_resume_policy = true;
+}
+
 void OpenGLRenderer_SetDiagnosticScene(const struct Hd2dScene *scene) {
   g_diagnostic_scene = scene;
 }
