@@ -12,7 +12,8 @@ void main() { world = aPos; uv = aUv; color = aColor; gl_Position = uViewProj * 
 // that spot / 100, negative where it has to fade out before the ground. 2: that spot, uv is the place from its middle.
 static const char kSheetFs[] = R"(#version 330 core
 in vec3 world; in vec2 uv; in vec4 color; layout(location=0) out vec4 o;
-uniform vec3 uTint = vec3(1); uniform float uTime, uKind, uStrength, uStorm; uniform vec3 uLink; uniform vec4 uRect;
+uniform vec3 uTint = vec3(1); uniform float uUnlit;  // 1: a dark room, for the haze of a dungeon
+uniform float uTime, uKind, uStrength, uStorm; uniform vec3 uLink; uniform vec4 uRect;
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3 - 2 * f);
@@ -34,7 +35,9 @@ void paint() {
     a = smoothstep(0.42, 0.80, a);
     vec2 in_rect = min(q - uRect.xy, uRect.zw - q);
     a *= clamp(min(in_rect.x, in_rect.y) / 40.0, 0.0, 1.0);
-    a *= 0.25 + 0.75 * smoothstep(22.0, 80.0, distance(world.xz, uLink.xz));  // Link and what is close to him stay clear
+    float far = distance(world.xz, uLink.xz);
+    // In the light Link and what is close to him stay clear. In the dark it is only seen where his lamp reaches.
+    a *= uUnlit > 0.5 ? 1.0 - smoothstep(60.0, 130.0, far) : 0.25 + 0.75 * smoothstep(22.0, 80.0, far);
     a = floor(a * 5.0 + 0.5) / 5.0;
   } else if (uKind > 3.5) {  // 4: mist that lies low over the swamp. color: how much of it, layer
     vec2 q = floor(uv), wind = vec2(uTime * 4.0, uTime * 0.9);

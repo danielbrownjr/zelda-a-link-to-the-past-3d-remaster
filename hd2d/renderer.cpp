@@ -590,6 +590,7 @@ private:
   int built_steep_ = 0;          // the wall angle the ground was built with
   Ground *fades_ = nullptr;      // the ground of the area he has just left, how far the new one has taken its place, and how much lower it counts its heights
   float new_share_ = 1, fades_level_ = 0;
+  int cover_room_x_ = 0, cover_room_y_ = 0;  // the room the drawing over or behind the map belongs to
   float cover_share_ = 0, rain_share_ = 0;  // the drawing over everything and the rain come and go slowly on the open overworld
   struct { float mix, x, y, fixed[3]; bool figures; } cover_ = {};
   int drift_mood_ = 0;
@@ -615,6 +616,7 @@ private:
   float dot_[24][4];
   float lamp_[kLamps][4], lamp_colour_[kLamps][3], lamp_at_[kLamps][2], cast_[kCasts][4], casts_top_ = 0;
   uint8_t lamp_seen_[kLamps][Terrain::kSeen * Terrain::kSeen];
+  int lamp_wall_[kLamps] = {};
   int lamp_cell_[kLamps][3] = {};
   GLuint lamp_tex_ = 0;
   DayLight day_{ { 1, 1, 1 }, 1, { -0.62f, 1, 0.38f }, 1, 0 };
@@ -1217,7 +1219,7 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
     // Also a little before the door, and behind it as long as one is still in this room: some doorways go on below the lintel.
     for (int back = -16; walks && back <= 64 && !at_sill; back += 8) {
       float e = 0;
-      if (terrain_.DoorAt(p.foot_x, p.base_y - back, &e) == Terrain::kSouth && (int)p.base_y >> 9 == (int)e >> 9) sill_edge = e, at_sill = terrain_.SillAt(s, p.foot_x, e, &sill);
+      if (terrain_.DoorAt(p.foot_x, p.base_y - back, &e) == Terrain::kSouth && (int)p.base_y >> 9 == (int)e >> 9 && p.base_y - e <= 64) sill_edge = e, at_sill = terrain_.SillAt(s, p.foot_x, e, &sill);
     }
     if (at_sill) front = std::max(front, sill.z + 4);
     if (p.glows) {  // on the face of a cliff it burns before the rock
@@ -1555,7 +1557,7 @@ void Renderer::DrawSprites(bool scene) {
 }
 
 void Renderer::GatherLamps(const Hd2dScene &s, float time, float dt) {
-  struct Lamp { Hd2dLight l; float z, far; bool torch; bool bowl = false; float fire_z = 0; };
+  struct Lamp { Hd2dLight l; float z, far; bool torch; bool bowl = false; float fire_z = 0; bool wall = false; };
   std::vector<Lamp> all;
   num_lamps_ = 0, link_x_ = s.focus_x, link_z_ = s.focus_y;
   const bool room = terrain_.indoors();
@@ -1564,7 +1566,7 @@ void Renderer::GatherLamps(const Hd2dScene &s, float time, float dt) {
     for (int i = 0; i < s.num_lights; i++) all.push_back({ s.lights[i], 0, 0, false });
     if (Hd2d_Shows(kHd2dFx_Lamps)) for (const Terrain::Fire &f : terrain_.fires()) {
       const float ground = terrain_.GroundAt(f.x, f.z - f.high + 10), up = f.high - ground;
-      if (f.kind == Terrain::kBurns) { all.push_back({ { f.x, f.z - ground, up, 112, 1.6f, 1.0f, 0.44f, true }, 0, 0, true, up < 13, f.z }); continue; }
+      if (f.kind == Terrain::kBurns) { all.push_back({ { f.x, f.z - ground, up, 112, 1.6f, 1.0f, 0.44f, true }, 0, 0, true, up < 13, f.z, f.wall }); continue; }
       if (day_.evening <= 0) continue;
       const float e = day_.evening, high = std::max(f.high - terrain_.GroundAt(f.x, f.z - f.high + 14), 4.0f);
       if (f.kind == Terrain::kLampLight) all.push_back({ { f.x, f.z - f.high + 14, high, 118, 1.5f * e, 1.05f * e, 0.55f * e, true }, 0, 0, true });
@@ -1583,6 +1585,7 @@ void Renderer::GatherLamps(const Hd2dScene &s, float time, float dt) {
   for (const Lamp &a : all) {
     if (num_lamps_ == kLamps || a.far > 380) break;
     const int i = num_lamps_++;
+    lamp_wall_[i] = a.wall;
     // Each fire flickers in its own time. It also moves a little, and with it the shadows.
     const float own = a.torch ? a.l.x * 0.37f + a.l.y * 0.23f : i * 1.9f, t = std::fmod(time, 1000.0f);
     float power = a.l.flickers ? 0.92f + 0.05f * std::sin(t * 11 + own) + 0.05f * std::sin(t * 17.3f + own * 2) + 0.03f * std::sin(t * 5.1f + own * 3) : 1;
@@ -1612,7 +1615,7 @@ void Renderer::SetLamps(const Shader &sh) {
   for (int i = 0; i < num_lamps_; i++)
     for (int k = 0; k < num_casts_; k++)
       if (std::hypot(cast_[k][0] - lamp_[i][0], cast_[k][2] - lamp_[i][2]) < lamp_[i][3]) near_it[i] |= 1 << k;
-  sh.Set1("uLampCasts", near_it, num_lamps_);
+  sh.Set1("uLampCasts", near_it, num_lamps_), sh.Set1("uLampWall", lamp_wall_, num_lamps_);
   sh.Set("uDots", num_dots_), sh.Set4("uDot", dot_[0], num_dots_);
   // What shines by itself in the evening, the closest ones.
   float pane[12][4];
@@ -2440,7 +2443,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
       if (!turned && !leaned && !s.crossing) fades_ = ahead_.Take(s, ground_, pitch), new_share_ = 0;
       if (!fades_) ahead_.Wait(), terrain_.SetLeafPitch(pitch), terrain_.Build(s), ground_.sent = 0, ground_.Send();
     }
-    before = terrain_.GroundAt(s.focus_x, s.focus_y, s.below) - before;
+    before = s.room_scroll ? 0 : terrain_.GroundAt(s.focus_x, s.focus_y, s.below) - before;  // there it keeps its height
     smooth_ground_ += before, link_h_ += before, fades_level_ = before;
     if (!s.open_world) fades_ = nullptr;
     }
@@ -2452,7 +2455,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   ground_.map.Update(s, terrain_.spare(), terrain_.painted());  // after the terrain, which knows the spare cells
   ground_.map.Flow(s, time);
   UploadHud(s);
-  if ((s.cover_on || s.cover_behind) && !s.cover_stays) UploadCover(s);
+  if ((s.cover_on || s.cover_behind) && !s.cover_stays && !s.cover_loading) UploadCover(s);
 
   // Camera: looks at the centre of the original view, so the game's own scrolling is kept.
   if (s.jump.on && have_ground_) {  // in the air his height changes evenly, whatever lies below him
@@ -2465,12 +2468,14 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   }
   // The picture starts and stops a little later than Link. Another place far away is there at once.
   float view_x = s.view_x, view_y = s.view_y;
+  soft_x_ += s.jump_x, soft_y_ += s.jump_y;  // see scene.c, the walk through a door
   if (have_ground_ && !instant_ && !in_land_ && g_hd2d_prefs.soft && s.white < 1 && std::hypot(view_x - soft_x_, view_y - soft_y_) < 120) {
     const float t = 1 - std::exp(-std::min(dt, 0.1f) / 0.11f);
     view_x = soft_x_ + (view_x - soft_x_) * t, view_y = soft_y_ + (view_y - soft_y_) * t;
   }
   soft_x_ = view_x, soft_y_ = view_y;
-  float ground = link_h_;
+  // On the walk into the next room the camera keeps its height: on the way Link passes over walls and ceiling.
+  float ground = s.room_scroll && have_ground_ ? smooth_ground_ : link_h_;
   smooth_ground_ = have_ground_ && !instant_ && s.white < 1 ? smooth_ground_ + (ground - smooth_ground_) * std::min(dt * 5, 1.0f) : ground;
   have_ground_ = true;
   // The camera never shows what lies beyond the area. When Link walks into the next one, the
@@ -2664,6 +2669,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   }
   seen.y1 = cy + low + 140;
   Hd2dFar_SetView(&seen);
+  g_hd2d_sight[0] = far_end * half_w, g_hd2d_sight[1] = reach(up, kBelow);  // for the walk through a door, see scene.c
   if (getenv("KAMERA")) printf("kam %d sub %d v %.1f %.1f f %.1f %.1f at %.1f %.1f %.1f d %.1f s %.3f u %.3f g %.1f win %.0f %.0f %.0f %.0f t %.2f\n", g_hd2d_dev_tick, s.map_version, s.view_x, s.view_y, s.focus_x, s.focus_y, at.x, at.y, at.z, dist, side, up, smooth_ground_, window_[0], window_[1], window_[2], window_[3], window_time_);
   Mat4 view = LookAt(eye, at + lens, { 0, 1, 0 });
   Mat4 vp = Mul(Perspective(g_tan_half, aspect, 40, 1600 * g_hd2d_dev_zoom * (g_distance / kDistance), side, up), view);
@@ -2867,8 +2873,13 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   scene_sh_->Set("uCoverBehind", s.cover_behind ? 1.0f : 0.0f);
   scene_sh_->Set("uCoverFixed", Vec3{ cover_.fixed[0], cover_.fixed[1], cover_.fixed[2] });
   {  // indoors that picture is as large as the room: in the rooms beyond it would only show up once more
-    const float left = s.indoors ? (float)(s.x0 + s.rooms[0].x * 8) : -1e6f, top = s.indoors ? (float)(s.y0 + s.rooms[0].y * 8) : -1e6f, size = s.indoors ? 512.0f : 2e6f;
-    const float box[4] = { left, top, left + size, top + size };
+    // On the walk into the next room the game is at that room before it has loaded its picture.
+    if (!s.cover_loading) cover_room_x_ = s.x0 + s.rooms[0].x * 8, cover_room_y_ = s.y0 + s.rooms[0].y * 8;
+    const float left = s.indoors ? (float)cover_room_x_ : -1e6f, top = s.indoors ? (float)cover_room_y_ : -1e6f, size = s.indoors ? 512.0f : 2e6f;
+    float box[4] = { left, top, left + size, top + size };
+    // The chamber he leaves stands aside and may reach into this one's room, where the drawing is not its own.
+    if (s.chamber_x) box[s.chamber_x > 0 ? 0 : 2] = left + 256;
+    if (s.chamber_y) box[s.chamber_y > 0 ? 1 : 3] = top + 256;
     scene_sh_->Set("uCoverBox", box);
   }
   scene_sh_->Set("uDark", !s.dark || !terrain_.indoors() ? 0.0f : s.lamp ? 2.0f : 1.0f);

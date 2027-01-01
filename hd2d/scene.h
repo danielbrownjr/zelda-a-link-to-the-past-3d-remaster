@@ -121,6 +121,9 @@ enum { kHd2dMaxLooks = 64, kHd2dMovingTile = 448, kHd2dMovingTiles = 32 };
 enum { kHd2dPipe_Mouth = 1, kHd2dMaxMouths = 16 };
 
 // A room of 64 x 64 cells within the cells of the scene.
+enum { kHd2dMaxRooms = 5 };  // two by two, and one more on the walk between two chambers
+enum { kHd2dCutAtEdge = 1 };  // Hd2dRoom cut_x, cut_y: keeps everything from cell 0 on
+
 typedef struct Hd2dRoom {
   int x, y;              // its first cell
   int number;
@@ -133,6 +136,9 @@ typedef struct Hd2dRoom {
   uint16_t mouths[kHd2dMaxMouths];  // upper left cell: x | y << 6 | way << 12, it opens to the 0 north, 1 south, 2 west, 3 east
   int num_bars;
   uint16_t bars[4];  // the iron bars in front of a cell, from the upper layer: left end of their upper beam, x | y << 6
+  // Two copies of one room lie over each other, see scene.c: only the cells from here on (> 0) or up to here
+  // (< 0) belong to this one. 0: all of them.
+  int cut_x, cut_y;
 } Hd2dRoom;
 
 enum { kHd2dMood_None, kHd2dMood_WoodsFog, kHd2dMood_WoodsClear, kHd2dMood_Falls, kHd2dMood_Village, kHd2dMood_Graves, kHd2dMood_Chapel, kHd2dMood_Flute, kHd2dMood_Lake, kHd2dMood_Peak, kHd2dMood_DarkPeak, kHd2dMood_Meadow, kHd2dMood_Swamp, kHd2dMood_Desert,
@@ -185,7 +191,7 @@ typedef struct Hd2dScene {
   bool grove;                 // the clearing of the Master Sword: 256 x 512 pixels, around it only woods
   uint8_t mood;               // what is in the air there, see effects.h
   bool indoors;               // a room of 64 x 64 cells in the middle of the map, see rooms.cpp
-  Hd2dRoom rooms[4];  // the one Link is in, and the one before it or the neighbours behind open ways
+  Hd2dRoom rooms[kHd2dMaxRooms];  // the one Link is in, and the one before it or the neighbours behind open ways
   int num_rooms;
   uint16_t words[kHd2dMaxCells * kHd2dMaxCells];  // tilemap words
   uint8_t attr[kHd2dMaxCells * kHd2dMaxCells];    // collision type of each cell
@@ -249,6 +255,9 @@ typedef struct Hd2dScene {
   float focus_x, focus_y;     // Link's feet
   bool below;                 // he walks on the lower floor of a room, below its bridges
   bool room_scroll;           // walking between rooms through a doorway or an open passage
+  bool cover_loading;         // and the drawing over or behind the next one is not all there yet
+  int chamber_x, chamber_y;   // on the walk into another chamber of the same room: which way, else 0
+  float jump_x, jump_y;       // from this frame on all places are this much further, nothing has moved: the camera goes along
   bool in_mouth;              // he climbs into a pipe or out of it,
   bool caped;                 // he wears the magic cape
   uint8_t walks[16];          // which enemies and people go on their feet over the ground: 1 small, 2 like Link, 3 large
@@ -305,11 +314,16 @@ void Hd2dFar_WakeUp(void);                    // starts the ones that are close 
 bool Hd2dFar_Moves(int k);                    // sprite k can be seen, so it acts although it is outside of the 2D picture
 bool Hd2dFar_MakeRoom(int last);              // frees one of the sprites 0..last for one close by
 
+// How far the 3D camera sees from the middle of the picture, sideways and up or down, in pixels of the map.
+extern float g_hd2d_sight[2];
 extern float g_hd2d_dev_zoom;  // for whole rooms in one picture: the camera is this much further away, and all parts of a room are visible
 extern float g_hd2d_dev_hidden;  // for checks: how much of Link is hidden, 0..1. Below 0 nothing is measured
 extern int g_hd2d_dev_tick;     // for films: the number of the picture instead of the clock, -1 for the clock
 int Hd2dRoom_Group(const uint16_t *words, const uint8_t *attr, const uint8_t *low, int x, int y, int far);  // the part of a room at a cell, -1: none; 64 x 64 cells
 void Hd2dRoom_GroupMap(const uint16_t *words, const uint8_t *attr, const uint8_t *low, int16_t *groups);  // the same for all 64 x 64 cells
+// A room of the game can hold rooms that stand apart from each other, with nothing between them. Sets hide for the
+// cells of those that have neither of the two |parts|, and updates these to their numbers without the hidden cells.
+void Hd2dRoom_Apart(const uint16_t *words, const uint8_t *attr, const uint8_t *low, int *part, int *part2, uint8_t *hide, uint16_t *around);  // around: the 4 x 2 tiles that lie around the room
 // Barrels and shelves count as wall in the game. Marks those that stand in the room as things (2).
 void Hd2dRoom_Furniture(const uint16_t *words, uint8_t *attr, int stride);
 const Hd2dScene *Hd2dScene_Capture(void);

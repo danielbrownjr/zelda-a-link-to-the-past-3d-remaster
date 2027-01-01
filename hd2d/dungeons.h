@@ -123,7 +123,7 @@
   void Haze(const Tint &c, float strength, float own = 0.13f) {
     const float ground = link_.y / kStretch;
     Layer(ground + 4, c, own), Layer(ground + 10, { c.r * 0.9f, c.g * 0.9f, c.b * 0.9f }, own + 0.31f);
-    sheet_->Set("uKind", 0.0f), sheet_->Set("uStrength", strength_ * strength * (dark_ ? 0.35f : 1.0f));
+    sheet_->Set("uKind", 0.0f), sheet_->Set("uStrength", strength_ * strength * (dark_ ? 0.6f : 1.0f)), sheet_->Set("uUnlit", dark_ ? 1.0f : 0.0f);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), Flush(faces_);
   }
   void PalaceHaze(int palace) {

@@ -145,6 +145,7 @@ uniform float uLampRoom; uniform sampler2D uLampSeen;
 uniform vec4 uDay; uniform float uSunPower;  // the light of the time of day, how colourful it is; how strong the shadows of sun or moon are
 uniform int uPanes; uniform vec4 uPane[12]; uniform float uEvening;  // doors, windows and lanterns that shine at night: place and kind
 uniform int uLampCasts[10];  // which figures are close to it, one bit for each
+uniform int uLampWall[10];  // 1: set into a wall; it throws most of its light down on the floor
 uniform int uDots; uniform vec4 uDot[24];  // inside: the round shadows below the figures, their middle and radius
 uniform vec4 uCast[12]; uniform float uCastTop;  // figures: feet (x, height, z); their outlines lie from that row of uSprites on, 4 x 3 of them
 )" HD2D_KEYS_GLSL R"(
@@ -507,6 +508,8 @@ vec3 lamps(vec3 p, vec3 n, bool figure) {
     if (!figure) a *= clamp(0.50 + 0.70 * dot(n, normalize(to + vec3(0, 6, 0))), 0.0, 1.0);
     if (a < 0.01) continue;
     if (!figure && uLampCasts[i] != 0) a *= unshaded(p, uLamp[i].xyz, uLampCasts[i], 0.12, 12.0, 52.0);
+    // A floor is dark and seen from the side of such a lamp: without this hardly anything of it arrives there.
+    if (!figure && uLampWall[i] != 0 && n.y > 0.9) a *= 3.0;
     sum += uLampColour[i] * a;
   }
   return sum / (1.0 + 0.40 * max(sum.r, max(sum.g, sum.b)));  // many fires together do not burn the colours out
@@ -653,6 +656,9 @@ void main() {
     fire = heat < 3.0 ? vec3(1.0, 0.97, 0.80) : heat < 6.5 ? vec3(0.98, 0.82, 0.25) : heat < 9.5 ? vec3(0.95, 0.53, 0.13) : vec3(0.82, 0.28, 0.10);
   }
   bool pool = mat > 2.5 && mat < 3.5;
+  // Slanted shores: a cell of water also holds rock, rim or grass. Out there only what is more blue than red is water,
+  // else the ripples and the reflection run up the stone.
+  if (pool && uRoom < 0.5 && t.b <= t.r + 0.02) pool = false;
   vec2 surface = world.xz;
   bool lid = mat > 0.14 && mat < 0.16;  // water and fog are inside of the room
   float mirror = 0.0;  // how much this place reflects, see kMirrorFs
@@ -718,7 +724,7 @@ void main() {
   }
   t.rgb = max(t.rgb - uNight, vec3(0));
   if (lawn && snowed < 0.98) t.rgb = min(mix(shortGrass(t.rgb, floor(spot + 0.01) + 0.5, ivec2(floor(uv))), t.rgb, snowed), vec3(1));
-  if (lying > 0.0 && mat > 1.0 && !pool) t.rgb = min(mix(t.rgb, t.rgb * mix(vec3(1.50, 1.29, 1.18), vec3(1.12), max(snowed, uSeason.y)), lying), vec3(1));  // trodden blades show their pale side
+  if (lying > 0.0 && mat > 1.0 && mat < 2.5 && !pool) t.rgb = min(mix(t.rgb, t.rgb * mix(vec3(1.50, 1.29, 1.18), vec3(1.12), max(snowed, uSeason.y)), lying), vec3(1));  // trodden blades show their pale side
   if (earth) t.rgb = min(sandy(t.rgb, floor(spot + 0.01) + 0.5), vec3(1));
   if (uTracks > 0 && mat < 0.01 && n.y > 0.8 && all(greaterThan(spot, uTrod.xy)) && all(lessThan(spot, uTrod.zw))) t.rgb = min(t.rgb * trodden(spot), vec3(1));
   if (uMeadow > 0.0 && (mat < 1.5 || mat > 2.5)) {
@@ -803,15 +809,17 @@ void main() {
     t.rgb = mix(t.rgb, dusk, uGloom * (figure ? 0.55 : 1.0));
   }
   vec3 lit_up = vec3(0), ambient = uAmbient;
+  // The ceiling of a room (0.003) is lit by nothing that shines in it: the light ends at its edge.
+  bool ceiling = mat > 0.002 && mat < 0.004;
   bool shines = (mat > 2.06 && mat < 2.1) || (mat > 1.35 && mat < 1.45);
   if (shines) ambient = vec3(1);
-  else if (uLamps > 0 && !(mat > 0.01 && mat < 0.03) && !(mat > 0.1 && mat < 0.35) && !(uDark > 0.5 && mat > 1.5 && mat < 2.1 && uCoverFigures < 0.5)) {
+  else if (uLamps > 0 && !ceiling && !(mat > 0.01 && mat < 0.03) && !(mat > 0.1 && mat < 0.35) && !(uDark > 0.5 && mat > 1.5 && mat < 2.1 && uCoverFigures < 0.5)) {
     bool figure = mat > 1.5 && mat < 2.1;
     lit_up = lamps(texelMiddle(figure), n, figure);
   }
   vec3 falls = lit_up;  // the light of lamps, windows, weapons and magic
   vec3 glow = pow(t.rgb, vec3(2.2)) * lit_up;  // also of what the dark hides
-  if (uKeys + uScorches + uWaves > 0 && !shines && !(mat > 0.01 && mat < 0.03) && !(mat > 0.1 && mat < 0.35)) {
+  if (uKeys + uScorches + uWaves > 0 && !shines && !ceiling && !(mat > 0.01 && mat < 0.03) && !(mat > 0.1 && mat < 0.35)) {
     bool figure = mat > 1.5 && mat < 2.1;
     vec3 p = texelMiddle(figure), own = pow(t.rgb, vec3(2.2)), grey = vec3(dot(own, vec3(0.30, 0.59, 0.11)));
     vec3 k = uKeys > 0 ? keys(p, n, figure) : vec3(0);
@@ -873,7 +881,7 @@ void main() {
     glow *= 1.0 - 0.6 * spot_dark;
   }
   if (uDark > 0.5) {
-    bool figure = mat > 1.5 && mat < 2.5, beyond = mat > 0.1 && mat < 0.28;
+    bool figure = mat > 1.5 && mat < 2.5, beyond = ceiling || (mat > 0.1 && mat < 0.28);
     vec3 dim = max(t.rgb - uCoverFixed, vec3(0));
     if (uDark > 1.5 && !beyond) dim = max(dim, t.rgb * lamp(figure) * (figure ? 1.0 : unshaded(texelMiddle(false), vec3(uLinkAt.x, uLinkAt.y + 12.0, uLinkAt.y + uLinkAt.z), 0xffe, 0.42, 5.0, 42.0)) * (uFilters > 0.5 ? vec3(1.12, 0.98, 0.78) : vec3(1)));
     if (!figure || uCoverFigures > 0.5) t.rgb = dim;

@@ -6,6 +6,7 @@
 #include "src/assets.h"
 #include "src/dungeon.h"
 #include "src/load_gfx.h"
+#include "src/player.h"
 #include "hd2d/teleport.h"
 
 // The rooms of this dungeon in the order of its map, floor by floor.
@@ -107,6 +108,7 @@ void Hd2dRooms_Step(int by, char *to, int size) {
   for (int i = 0; i < 400 && (i < 10 || submodule_index != 0); i++) ZeldaRunFrame(0);
   InitializeTilesets();
   PutLink();
+  CacheCameraProperties();  // where he comes back after falling into a pit
   link_health_current = link_health_capacity, link_incapacitated_timer = 0, countdown_for_blink = 90;
   for (int k = 0; k < 4; k++) ZeldaRunFrame(0);
   snprintf(to, size, "Dungeon %d - Raum %02X (%d von %d)", (uint8)cur_palace_index_x2 >> 1, rooms[at], at + 1, count);

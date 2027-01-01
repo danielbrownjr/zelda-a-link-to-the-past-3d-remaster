@@ -31,7 +31,7 @@ namespace hd2d {
 // kMatCrown: the same, and Link can be seen behind it like behind the other trees
 // kMatHollow, kMatJamb: the back and the sides of a doorway, darker the deeper one looks; still ground or a wall in the south
 // Below 0 it is ground that sways in the wind, the more the further below: the leaves of bushes.
-constexpr float kMatGround = 0, kMatSouth = 0.02f, kMatHollow = 0.006f, kMatJamb = 0.008f, kMatHollowSouth = 0.022f, kMatJambSouth = 0.024f, kMatPlatform = 0.06f, kMatSheer = 0.07f, kMatLid = 0.15f, kMatSky = 0.25f, kMatAbyss = 0.3f, kMatObject = 1, kMatBlade = 1.25f, kMatFlame = 1.4f, kMatSprite = 2, kMatLoose = 2.25f, kMatCrown = 2.4f, kMatWater = 3, kMatLawn = 4;
+constexpr float kMatGround = 0, kMatCeil = 0.003f, kMatSouth = 0.02f, kMatHollow = 0.006f, kMatJamb = 0.008f, kMatHollowSouth = 0.022f, kMatJambSouth = 0.024f, kMatPlatform = 0.06f, kMatSheer = 0.07f, kMatLid = 0.15f, kMatSky = 0.25f, kMatAbyss = 0.3f, kMatObject = 1, kMatBlade = 1.25f, kMatFlame = 1.4f, kMatSprite = 2, kMatLoose = 2.25f, kMatCrown = 2.4f, kMatWater = 3, kMatLawn = 4;
 
 struct Spot { float x, y, z; };
 
@@ -172,7 +172,7 @@ public:
   bool open_sky() const { return open_sky_; }  // the balcony of Agahnim
   bool indoors() const { return room_; }
   enum { kBurns, kDoorLight, kWindowLight, kLampLight };
-  struct Fire { float x, high, z; int kind; };  // in the 3D world, but high in pixels of the map
+  struct Fire { float x, high, z; int kind; bool wall = false; };  // wall: a lamp or flame set into a wall  // in the 3D world, but high in pixels of the map
   const std::vector<Fire> &fires() const { return fires_; }  // the burning torches and bowls of a room; outside what shines in the evening
   enum { kSeen = 32 };
   void SeenFrom(float wx, float wy, uint8_t *cells) const;  // kSeen x kSeen cells around a place in a room: 255 where its light gets to, walls included
@@ -217,6 +217,7 @@ private:
   void BuildGrove(const Hd2dScene &s);  // the clearing of the Master Sword, see grove.cpp
   void BuildRoom(const Hd2dScene &s);
   void BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room);
+  std::function<void()> lid_found_;  // told as soon as a room knows how high its walls are, others wait for it
   float edge_lid_ = 0;  // the height of the ceiling beside the room being built, 0: as its own
   // An open doorway: where its drawing lies on the map and which way it leads. The wall there is pressed in like a tub.
   struct Tub {

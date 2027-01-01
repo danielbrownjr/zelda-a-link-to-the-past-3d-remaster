@@ -6,6 +6,10 @@
 #include "hd2d/terrain.h"
 #include "hd2d/settings.h"
 
+#include <memory>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <algorithm>
 #include <map>
 #include <set>
@@ -81,6 +85,30 @@ void RoomPlan::Make(const uint16_t *words, const uint8_t *attr, const uint8_t *l
     const int x = i % kN, y = i / kN;
     const uint8_t a = at(x, y);
     kind[i] = a == kHd2dAttr_Rock ? kOut : a == 1 && word(x, y) == word(out_x + (x & 3), out_y + (y & 1)) ? kOut : WallType(a) || Ledge(a) ? kWall : Track(a) ? kFloor : Passage(a) ? kDoor : Thing(a) ? kThing : Steps(a) ? kSteps : Slope(a) ? kSlope : kFloor;
+  }
+  // Cells that are drawn nowhere, they look like what lies beyond the walls, with no floor or door that leads to them,
+  // are left over from the building of the room. Their height would go on through all of the ceiling around them and
+  // dig a trench into it.
+  {
+    std::vector<uint8_t> seen(kN * kN, 0);
+    std::vector<int> piece;
+    auto undrawn = [&](int x, int y) { return kind[y * kN + x] != kOut && word(x, y) == word(out_x + (x & 3), out_y + (y & 1)); };
+    for (int first = 0; first < kN * kN; first++) {
+      if (seen[first] || !undrawn(first % kN, first / kN)) continue;
+      piece.assign(1, first), seen[first] = 1;
+      bool led_to = false;
+      for (size_t q = 0; q < piece.size(); q++) {
+        led_to |= kind[piece[q]] == kDoor;
+        for (int k = 0; k < 4; k++) {
+          const int x = piece[q] % kN + (k == 0) - (k == 1), y = piece[q] / kN + (k == 2) - (k == 3);
+          if (!in(x, y) || kind[y * kN + x] == kOut) continue;
+          if (!undrawn(x, y)) led_to |= kind[y * kN + x] != kWall;
+          else if (!seen[y * kN + x]) seen[y * kN + x] = 1, piece.push_back(y * kN + x);
+        }
+      }
+      if (!led_to)
+        for (int c : piece) kind[c] = kOut;
+    }
   }
   // The two balconies of Agahnim: around them is the open sky, which counts as floor.
   int sky_cells = 0;
@@ -690,27 +718,120 @@ void Terrain::BuildRoom(const Hd2dScene &s) {
     }
     return false;
   };
-  float lids[4] = { 0, 0, 0, 0 };
+  // Half of a room alone would choose another height of walls than the whole of it, and they would jump on the walk.
+  static float whole_lid[320];
+  float lids[kHd2dMaxRooms] = {}, known[kHd2dMaxRooms] = {};
+  bool together = s.num_rooms > 1;
   for (int k = 0; k < s.num_rooms; k++) {
-    verts_.clear();
-    tubs_.clear();
-    // A room behind a door keeps its own height of walls, as when one stands in it. Otherwise the height of the first
-    // room tears dents into its ceiling.
-    edge_lid_ = 0;
+    const Hd2dRoom &r = s.rooms[k];
+    if (r.cut_x || r.cut_y) known[k] = whole_lid[r.number % 320];
+    // The drawings of floors below bridges are numbered in the order of the rooms.
+    for (int c = 0; c < 64 * 64 && together; c++) together = !r.under[c];
+    // One of them may need the height that another one has just found.
+    for (int i = 0; i < k; i++)
+      together &= s.rooms[i].number != r.number || (!s.rooms[i].cut_x && !s.rooms[i].cut_y) == (!r.cut_x && !r.cut_y);
+  }
+  // A room behind a door keeps its own height of walls, as when one stands in it. Otherwise the height of the first
+  // room tears dents into its ceiling. One with an open way to a room before it takes that one's.
+  auto before = [&](int k) {
+    for (int i = 0; i < k; i++)
+      if (open_way(s.rooms[i], s.rooms[k])) return i;
+    return -1;
+  };
+  auto build = [&](Terrain &t, int k, std::vector<std::vector<Vertex>> *out) {
+    const int from = k ? before(k) : -1;
+    t.verts_.clear();
+    t.tubs_.clear();
+    t.edge_lid_ = 0;
     if (k) {
-      lid_h_ = 0;
-      for (int i = 0; i < k && lid_h_ == 0; i++)
-        if (open_way(s.rooms[i], s.rooms[k])) lid_h_ = lids[i];
-      if (lid_h_ == 0) edge_lid_ = lids[0];
+      t.lid_h_ = from < 0 ? 0 : lids[from];
+      if (from < 0) t.edge_lid_ = lids[0];
     }
-    BuildOneRoom(s, s.rooms[k]);
-    lids[k] = lid_h_;
-    LeanTubs();
-    for (const Vertex &p : verts_) around_h_ = std::min(around_h_, p.y - 2);
+    if (known[k]) t.lid_h_ = known[k], t.edge_lid_ = 0;
+    t.BuildOneRoom(s, s.rooms[k]);
+    // The tops of the walls lie in the ceiling and look like it: nothing shines on them either.
+    for (size_t i = 0; i + 2 < t.verts_.size() && !s.camp; i += 3) {
+      Vertex *v = &t.verts_[i];
+      if (v[0].material == kMatGround && std::min({ v[0].y, v[1].y, v[2].y }) > t.lid_h_ - 0.5f && std::max({ v[0].y, v[1].y, v[2].y }) < t.lid_h_ + 0.5f)
+        v[0].material = v[1].material = v[2].material = kMatCeil;
+    }
+    t.LeanTubs();
+    for (const Vertex &p : t.verts_) t.around_h_ = std::min(t.around_h_, p.y - 2);
     for (int layer = 0; layer < 2; layer++)
       for (int y = 0; y < h_; y++)
-        PressTubs(&rows[layer][y], verts_.data() + row_start_[layer + 1][y], verts_.data() + row_start_[layer + 1][y + 1]);
+        t.PressTubs(&out[layer][y], t.verts_.data() + t.row_start_[layer + 1][y], t.verts_.data() + t.row_start_[layer + 1][y + 1]);
+  };
+  if (!together) {
+    for (int k = 0; k < s.num_rooms; k++) {
+      const Hd2dRoom &r = s.rooms[k];
+      if (r.cut_x || r.cut_y) known[k] = whole_lid[r.number % 320];
+      build(*this, k, rows);
+      lids[k] = lid_h_;
+      if (!r.cut_x && !r.cut_y) whole_lid[r.number % 320] = lid_h_;
+    }
+  } else {
+    // Each room is built on a core of its own, into a copy of what there is so far.
+    struct Part {
+      std::unique_ptr<Terrain> t;
+      std::vector<std::vector<Vertex>> rows[2];
+      std::thread thread;
+    } parts[kHd2dMaxRooms];
+    verts_.clear();
+    const Terrain empty = *this;
+    std::mutex lock;
+    std::condition_variable found;
+    int around = -1;
+    auto work = [&](int k) {
+      Part &part = parts[k];
+      part.t.reset(new Terrain(empty));
+      for (auto &r : part.rows) r.resize(h_);
+      // The first room says where the pattern around lies and how high walls are. It does so early, then the others start.
+      if (k) {
+        const int from = before(k);
+        std::unique_lock<std::mutex> held(lock);
+        found.wait(held, [&] { return lids[0] != 0 && (from < 0 || lids[from] != 0); });
+        part.t->around_ = around;
+      }
+      auto tell = [&, k] {
+        std::lock_guard<std::mutex> held(lock);
+        if (lids[k] != 0) return;
+        lids[k] = part.t->lid_h_;
+        if (!k) around = part.t->around_;
+        found.notify_all();
+      };
+      part.t->lid_found_ = tell;
+      build(*part.t, k, part.rows);
+      tell();
+    };
+    for (int k = 1; k < s.num_rooms; k++) parts[k].thread = std::thread(work, k);
+    work(0);
+    for (int k = 1; k < s.num_rooms; k++) parts[k].thread.join();
+    // Put together in the order of the rooms, as one after the other would have written it. Where two halves of a room lie
+    // over each other, the later one has the last word: floor heights and doors it says for its whole square.
+    auto take = [](auto &to, const auto &now, const auto &was) {
+      for (size_t i = 0; i < to.size(); i++)
+        if (now[i] != was[i]) to[i] = now[i];
+    };
+    for (int k = 0; k < s.num_rooms; k++) {
+      const Terrain &t = *parts[k].t;
+      take(attr_, t.attr_, empty.attr_), take(kind_, t.kind_, empty.kind_), take(open_, t.open_, empty.open_);
+      take(room_under_, t.room_under_, empty.room_under_);
+      const Hd2dRoom &r = s.rooms[k];
+      for (int y = r.y; y < r.y + 64; y++)
+        for (int i = I(r.x, y); i < I(r.x, y) + 64; i++)
+          room_door_[i] = t.room_door_[i], room_step_[i] = t.room_step_[i], room_high_[i] = t.room_high_[i], room_low_[i] = t.room_low_[i];
+      fires_.insert(fires_.end(), t.fires_.begin() + empty.fires_.size(), t.fires_.end());
+      skull_pots_.insert(skull_pots_.end(), t.skull_pots_.begin() + empty.skull_pots_.size(), t.skull_pots_.end());
+      open_sky_ |= t.open_sky_;
+      around_h_ = std::min(around_h_, t.around_h_);
+      for (int layer = 0; layer < 2; layer++)
+        for (int y = 0; y < h_; y++) rows[layer][y].insert(rows[layer][y].end(), parts[k].rows[layer][y].begin(), parts[k].rows[layer][y].end());
+    }
+    around_ = parts[0].t->around_;
+    row_start_[0] = parts[s.num_rooms - 1].t->row_start_[0];
   }
+  for (int k = 0; k < s.num_rooms; k++)
+    if (!s.rooms[k].cut_x && !s.rooms[k].cut_y) whole_lid[s.rooms[k].number % 320] = lids[k];
   verts_.clear();
   if (s.num_rooms) lid_h_ = lids[0];
   // Around the rooms lies the pattern that the game draws there, below everything else.
@@ -735,10 +856,19 @@ void Terrain::BuildRoom(const Hd2dScene &s) {
     }
   }
   // Floor and walls may be drawn higher than built, see the wall angle in the settings. Things keep their shape.
-  for (size_t i = 0; i + 2 < verts_.size(); i += 3) {
-    const float m = verts_[i].material;
-    if (verts_[i].own == 0 && (m < 0 || (m >= kMatObject && m < kMatSprite))) KeepShape(&verts_[i], 3);
-  }
+  // That takes long and each triangle is on its own, so several cores share it.
+  auto shape = [&](size_t begin, size_t end) {
+    for (size_t i = begin; i + 2 < end; i += 3) {
+      const float m = verts_[i].material;
+      if (verts_[i].own == 0 && (m < 0 || (m >= kMatObject && m < kMatSprite))) KeepShape(&verts_[i], 3);
+    }
+  };
+  const size_t cores = std::max(1u, std::min(std::thread::hardware_concurrency(), 8u));
+  const size_t share = (verts_.size() / 3 / cores + 1) * 3;
+  std::vector<std::thread> helpers;
+  for (size_t at = share; at < verts_.size(); at += share) helpers.emplace_back(shape, at, std::min(at + share, verts_.size()));
+  shape(0, std::min(share, verts_.size()));
+  for (std::thread &t : helpers) t.join();
 }
 
 // One ground for each triangle, or a rail at the edge of a bridge would be torn down to the floor below: the higher one.
@@ -1048,20 +1178,47 @@ void Terrain::PressTubs(std::vector<Vertex> *out, const Vertex *begin, const Ver
 
 extern "C" const uint16_t *Dungeon_ObjectTiles(int idx);
 
-void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
+void Terrain::BuildOneRoom(const Hd2dScene &all, const Hd2dRoom &room) {
   const size_t first_vert = verts_.size(), first_fire = fires_.size();
   float mid_x = 0, mid_z = 0;  // the middle of the floor, under or over it lies the point the walls run to
   const int mx = room.x, my = room.y, N = RoomPlan::kN;
   RoomPlan plan;
+  // Of a room that is cut only its side counts. The rest is as empty as the ceiling around it, for everything that
+  // reads the drawing: or the pillars and lamps of the other side would stand in it a second time.
+  auto side = [&](int x, int y) {
+    auto keeps = [](int cut, int at) { return !cut || (cut > 0 ? at >= (cut == kHd2dCutAtEdge ? 0 : cut) : at < -cut); };
+    return keeps(room.cut_x, x) && keeps(room.cut_y, y);
+  };
+  // The pattern around the rooms has to be found with all of this room: in the part that is cut away it would be found
+  // where the texture shows the walls of the other chamber, and they would be drawn all over the ground.
+  if (around_ < 0 && (room.cut_x || room.cut_y)) {
+    RoomPlan whole;
+    whole.Make(all.words + my * w_ + mx, all.attr + my * w_ + mx, room.low, w_);
+    around_ = (my + whole.out_y) * w_ + mx + whole.out_x;
+  }
+  std::unique_ptr<Hd2dScene> half;
+  if (room.cut_x || room.cut_y) {
+    half.reset(new Hd2dScene(all));
+    for (int y = 0; y < N; y++)
+      for (int x = 0; x < N; x++) {
+        if (side(x, y)) continue;
+        const int at = (y + my) * w_ + x + mx;
+        half->words[at] = around_ >= 0 ? all.words[around_ + (y & 1) * w_ + (x & 3)] : 0;
+        half->attr[at] = 1;
+      }
+  }
+  const Hd2dScene &s = half ? *half : all;
   plan.Make(s.words + my * w_ + mx, s.attr + my * w_ + mx, room.low, w_);
 
   auto cell = [&](int x, int y) { return (y + my) * w_ + x + mx; };
-  auto in = [&](int x, int y) { return x >= 0 && y >= 0 && x < N && y < N; };
+  auto in = [&](int x, int y) { return x >= 0 && y >= 0 && x < N && y < N && side(x, y); };
   for (const auto &d : plan.dams)
     for (int k = 0; k < 40; k++) attr_[cell(d.first + k % 10, d.second + k / 10)] = attr_[cell(d.first + k % 10, d.second - 2 + (k / 10 & 1))];
   auto kind = [&](int x, int y) { return in(x, y) ? plan.kind[y * N + x] : (uint8_t)RoomPlan::kOut; };
   
-  auto shown_area = [&](int a) { return a >= 0 && (plan.group[a] == room.group || plan.group[a] == room.group2 || g_hd2d_dev_zoom > 1); };
+  // Of a cut room only one side is left, and what does not belong there is gone already. Its parts are counted anew, so
+  // the numbers of the whole room would not fit: the chamber he leaves would lose what stands in it.
+  auto shown_area = [&](int a) { return a >= 0 && (half || plan.group[a] == room.group || plan.group[a] == room.group2 || g_hd2d_dev_zoom > 1); };
 
   const float tall_top = 4;  // height of such a platform in cells
   if (getenv("PLAN")) {
@@ -1678,6 +1835,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
     lid_h_ = (std::max_element(high.begin(), high.end()) - high.begin()) * kCell;
     if (lid_h_ == 0) lid_h_ = tall * kCell;
   }
+  if (lid_found_) lid_found_();
   // High walls in the south lean out more, or they would hide too much of the floor.
   const float south_lean = std::max(kLeanOut, 1.15f - 24 / lid_h_);
 
@@ -3541,15 +3699,41 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
       int left = mx, top_ = my, right = mx + N, bottom = my + N;
       for (int k = 0; k < s.num_rooms; k++)
         left = std::min(left, s.rooms[k].x), right = std::max(right, s.rooms[k].x + N), top_ = std::min(top_, s.rooms[k].y), bottom = std::max(bottom, s.rooms[k].y + N);
+      // On the walk through a door the two rooms can stand apart, see scene.c. Then the ceiling lies between them as well.
+      const bool apart = s.num_rooms == 2 && (std::abs(s.rooms[0].x - s.rooms[1].x) > N || std::abs(s.rooms[0].y - s.rooms[1].y) > N);
       auto mine = [&](int x, int y) {  // this cell of the map outside every room is for this one
-        if (x >= left && x < right && y >= top_ && y < bottom) return false;
+        if (room.cut_x || room.cut_y) {  // of two cut ones each has its side
+          // Rooms that go with the same chamber share a side: none over another one, and only the first beyond them.
+          // A whole room along the way keeps all of its square.
+          // `s` can be the cut copy of the scene, so a room is told apart by where it stands.
+          auto me = [&](const Hd2dRoom &r) { return r.x == room.x && r.y == room.y; };
+          bool first = true;
+          for (int k = 0; k < s.num_rooms && !me(s.rooms[k]); k++) first &= s.rooms[k].cut_x != room.cut_x || s.rooms[k].cut_y != room.cut_y;
+          for (int k = 0; k < s.num_rooms; k++) {
+            const Hd2dRoom &r = s.rooms[k];
+            if (!me(r) && ((!r.cut_x && !r.cut_y) || (r.cut_x == room.cut_x && r.cut_y == room.cut_y)) && x >= r.x && x < r.x + N && y >= r.y && y < r.y + N) return false;
+          }
+          return (first || in(x - mx, y - my)) && side(x - mx, y - my);
+        }
         const int cx = std::min(std::max(x, left), right - 1), cy = std::min(std::max(y, top_), bottom - 1);
-        int owner = 0;
-        for (int k = 0; k < s.num_rooms; k++)
-          if (cx >= s.rooms[k].x && cx < s.rooms[k].x + N && cy >= s.rooms[k].y && cy < s.rooms[k].y + N) owner = k;
+        int owner = 0, near = 1 << 30;
+        bool missing = !apart && x >= left && x < right && y >= top_ && y < bottom;  // the fourth of four rooms
+        for (int k = 0; k < s.num_rooms; k++) {
+          const int rx = s.rooms[k].x, ry = s.rooms[k].y;
+          if (apart) {  // the nearer one
+            const int d = std::max({ rx - x, x - (rx + N - 1), 0 }) + std::max({ ry - y, y - (ry + N - 1), 0 });
+            if (!d) return false;
+            if (d < near) near = d, owner = k;
+          } else if (cx >= rx && cx < rx + N && cy >= ry && cy < ry + N) {
+            owner = k;
+            if (x >= rx && x < rx + N && y >= ry && y < ry + N) missing = false;
+          }
+        }
+        // A corner without a room gets ceiling as well, from the first room, or one would look at a black hole.
+        if (!apart && x >= left && x < right && y >= top_ && y < bottom) return missing && &room == &s.rooms[0];
         return &room == &s.rooms[owner];
       };
-      const int more = &room == &s.rooms[0] && s.num_rooms > 1 ? N + 48 : 48;
+      const int more = (&room == &s.rooms[0] || room.cut_x || room.cut_y) && s.num_rooms > 1 ? N + 48 : 48;
       auto top = [&](int px, int py) { return high[std::min(std::max(py / kStep, 0), G - 1) * G + std::min(std::max(px / kStep, 0), G - 1)]; };
       for (int y = -more; y < N + more; y++)
         for (int x = -more; x < N + more; x++) {
@@ -3583,7 +3767,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
                   const float m = kind_[std::min(std::max(y + my, 0), h_ - 1) * w_ + std::min(std::max(x + mx, 0), w_ - 1)] == kWater ? kMatWater : kMatGround;
                   return Vertex{ x0_ + mx * kCell + X, h, y0_ + my * kCell + Y + h, ou + px + dx, ov + py + dy, 0, 1, 0, m, 0, ou, ov, ou + 8, ov + 8 };
                 }
-                return Vertex{ x0_ + mx * kCell + X, h, y0_ + my * kCell + Y + h, u, v, 0, 1, 0, kMatGround, 0, au, av, au + 32, av + 16 };
+                return Vertex{ x0_ + mx * kCell + X, h, y0_ + my * kCell + Y + h, u, v, 0, 1, 0, kMatCeil, 0, au, av, au + 32, av + 16 };
               };
               const Vertex q[4] = { at(0, 0), at(0, size), at(size, size), at(size, 0) };
               const int turned = std::fabs(q[1].y - q[3].y) < std::fabs(q[0].y - q[2].y);  // as on the walls
@@ -4101,7 +4285,7 @@ void Terrain::EmitThings(const Hd2dScene &s, const Hd2dRoom &room, const RoomPla
       const int flip = side ? 0x4000 : 0, floor = side ? x - 1 : x + 1;
       if (word(x, y) != (0x103 | flip) || word(x, y + 1) != (0x8103 | flip) || word(side ? x + 1 : x - 1, y) != (0x1c7 | flip) || floor < 0 || floor >= N) continue;
       const float g = level[y * N + floor];
-      fires_.push_back({ (float)x0_ + (floor + mx) * kCell + 4, g + 14, (float)y0_ + (y + 1 + my) * kCell + g, kBurns });
+      fires_.push_back({ (float)x0_ + (floor + mx) * kCell + 4, g + 14, (float)y0_ + (y + 1 + my) * kCell + g, kBurns, true });
     }
   }
   for (int i = 0; i + N + 1 < N * N; i++) {  // and the two flames in the northern and southern walls
@@ -4112,7 +4296,7 @@ void Terrain::EmitThings(const Hd2dScene &s, const Hd2dRoom &room, const RoomPla
     while (to > 0 && to < N - 1 && std::abs(to - y) < 6 && !inside[to * N + x]) to += north ? 1 : -1;
     if (!inside[to * N + x]) continue;
     const float g = level[to * N + x];
-    fires_.push_back({ (float)x0_ + (x + 1 + mx) * kCell, g + 15, (float)y0_ + (to + my) * kCell + (north ? 12 : 4) + g, kBurns });
+    fires_.push_back({ (float)x0_ + (x + 1 + mx) * kCell, g + 15, (float)y0_ + (to + my) * kCell + (north ? 12 : 4) + g, kBurns, true });
   }
   for (int i = 0; i < N * N; i++) {  // water that falls out of the mouth of a face in the wall
     const int x = i % N, y = i / N;
@@ -4252,11 +4436,12 @@ void Terrain::EmitThings(const Hd2dScene &s, const Hd2dRoom &room, const RoomPla
     for (; next < items.size() && items[next].y0 <= y; next++) {
       const Item &t = items[next];
       keep();
-      const int under = !t.form ? (t.cells.empty() ? t.y0 * N + t.x0 : *std::max_element(t.cells.begin(), t.cells.end()))
-                                : (t.form == kBarrel ? t.like + 2 : t.form == kTorch || t.form == kPedestal || (t.form >= kFigure && t.form <= kSkullBowl) ? t.y0 + 3 : t.y0) * N + t.x0;
+      // What is tall stands on the floor under its lowest row, its upper rows are drawn over the wall behind it.
+      const int stand_row = t.form == kBarrel ? t.like + 2 : t.form == kTorch || t.form == kPedestal || (t.form >= kFigure && t.form <= kSkullBowl) ? t.y0 + 3 : t.form == kKnight ? t.y0 + 2 : t.y0;
+      const int under = !t.form ? (t.cells.empty() ? t.y0 * N + t.x0 : *std::max_element(t.cells.begin(), t.cells.end())) : stand_row * N + t.x0;
       stands.push_back({ verts_.size(), level[under] });
       if (t.form) {
-        const float g = level[(t.form == kBarrel ? t.like + 2 : t.form == kTorch || t.form == kPedestal || (t.form >= kFigure && t.form <= kSkullBowl) ? t.y0 + 3 : t.y0) * N + t.x0];
+        const float g = level[stand_row * N + t.x0];
         if (getenv("FURN")) fprintf(stderr, "FURN %d %d,%d %dx%d\n", t.form, t.x0, t.y0, t.x1 - t.x0, t.y1 - t.y0);
         EmitFurniture(t.form, (t.x1 - t.x0) * kCell, (t.y1 - t.y0) * kCell, x0_ + (t.x0 + mx) * kCell, y0_ + (t.y0 + my) * kCell + g, (t.from + mx) * kCell, (t.like + my) * kCell, g);
         continue;
@@ -4360,9 +4545,11 @@ void Terrain::SeenFrom(float wx, float wy, uint8_t *cells) const {
   for (int i = 0; i < kSeen * kSeen; i++) {
     const int dx = i % kSeen - kSeen / 2, dy = i / kSeen - kSeen / 2, n = std::max(std::max(std::abs(dx), std::abs(dy)) * 2, 1);
     int walls = 0;
-    bool open = true;
+    bool open = true, own = true;  // still in the wall that the lamp itself is set into, which hides nothing from it
     for (int k = 1; k <= n && open; k++) {
       const int x = cx + (int)std::floor(dx * (float)k / n + 0.5f), y = cy + (int)std::floor(dy * (float)k / n + 0.5f), what = kind(x, y);
+      own = own && what >= 2 && k <= 12;  // half cells: up to six cells of wall
+      if (own) continue;
       if (what >= 2) walls++;
       open = what == 3 || what == 2 ? walls <= 14 : !walls;  // it shines onto a wall, but not on what is behind it
     }
@@ -4447,6 +4634,89 @@ int Hd2dRoom_Group(const uint16_t *words, const uint8_t *attr, const uint8_t *lo
     plan.Make(words, a.data(), low, 64);
   }
   return plan.GroupAt(x, y, far);
+}
+
+void Hd2dRoom_Apart(const uint16_t *words, const uint8_t *attr, const uint8_t *low, int *part, int *part2, uint8_t *hide, uint16_t *around) {
+  static hd2d::RoomPlan plan;
+  std::vector<uint8_t> a(attr, attr + 4096), seen(4096, 0);
+  Hd2dRoom_Furniture(words, a.data(), 64);
+  plan.Make(words, a.data(), low, 64);
+  memset(hide, 0, 4096);
+  for (int i = 0; i < 8; i++) around[i] = words[(plan.out_y + (i >> 2)) * 64 + plan.out_x + (i & 3)];
+  std::vector<int> piece;
+  for (int i = 0; i < 4096; i++) {
+    if (seen[i] || plan.kind[i] == hd2d::RoomPlan::kOut) continue;
+    piece.assign(1, i), seen[i] = 1;
+    bool floor = false, wanted = false;
+    for (size_t q = 0; q < piece.size(); q++) {
+      const int x = piece[q] & 63, y = piece[q] >> 6, n = plan.area[piece[q]];
+      if (n >= 0) floor = true, wanted |= plan.group[n] == *part || plan.group[n] == *part2;
+      for (int k = 0; k < 4; k++) {
+        const int nx = x + (k == 0) - (k == 1), ny = y + (k == 2) - (k == 3), j = ny * 64 + nx;
+        if (nx >= 0 && ny >= 0 && nx < 64 && ny < 64 && !seen[j] && plan.kind[j] != hd2d::RoomPlan::kOut) seen[j] = 1, piece.push_back(j);
+      }
+    }
+    if (floor && !wanted)
+      for (int c : piece) hide[c] = 1;
+  }
+  // Two chambers on the two sides of the middle of a room, with a door through the dark between them: to the game
+  // one room, in the picture two. Only the one he is in is there, as with two rooms.
+  {
+    auto door = [&](int c) { return (a[c] >= 0x80 && a[c] <= 0x8f) || a[c] >= 0xf0; };
+    struct Chamber { int x0 = 64, x1 = -1, y0 = 64, y1 = -1; bool floor = false, wanted = false; std::vector<int> cells; };
+    std::vector<Chamber> chambers;
+    Chamber here;  // around all he is in
+    std::fill(seen.begin(), seen.end(), 0);
+    for (int i = 0; i < 4096; i++) {
+      if (seen[i] || door(i) || plan.kind[i] == hd2d::RoomPlan::kOut) continue;
+      Chamber c;
+      c.cells.assign(1, i), seen[i] = 1;
+      for (size_t q = 0; q < c.cells.size(); q++) {
+        const int x = c.cells[q] & 63, y = c.cells[q] >> 6, n = plan.area[c.cells[q]];
+        c.x0 = std::min(c.x0, x), c.x1 = std::max(c.x1, x), c.y0 = std::min(c.y0, y), c.y1 = std::max(c.y1, y);
+        if (n >= 0) c.floor = true, c.wanted |= plan.group[n] == *part || plan.group[n] == *part2;
+        for (int k = 0; k < 4; k++) {
+          const int nx = x + (k == 0) - (k == 1), ny = y + (k == 2) - (k == 3), j = ny * 64 + nx;
+          if (nx >= 0 && ny >= 0 && nx < 64 && ny < 64 && !seen[j] && !door(j) && plan.kind[j] != hd2d::RoomPlan::kOut) seen[j] = 1, c.cells.push_back(j);
+        }
+      }
+      if (c.wanted) here.x0 = std::min(here.x0, c.x0), here.x1 = std::max(here.x1, c.x1), here.y0 = std::min(here.y0, c.y0), here.y1 = std::max(here.y1, c.y1);
+      chambers.push_back(std::move(c));
+    }
+    bool off[4] = {};  // halves with another chamber: left, right, upper, lower
+    for (const Chamber &c : chambers) {
+      if (here.x1 < 0 || !c.floor || c.wanted) continue;
+      const bool side[4] = { c.x1 < 32 && here.x0 >= 32, c.x0 >= 32 && here.x1 < 32, c.y1 < 32 && here.y0 >= 32, c.y0 >= 32 && here.y1 < 32 };
+      if (!side[0] && !side[1] && !side[2] && !side[3]) continue;
+      for (int k = 0; k < 4; k++) off[k] |= side[k];
+      for (int i : c.cells) hide[i] = 1;
+    }
+    // So do the bits of wall that the doors cut off from it.
+    for (const Chamber &c : chambers)
+      if (!c.floor && ((off[0] && c.x1 < 32) || (off[1] && c.x0 >= 32) || (off[2] && c.y1 < 32) || (off[3] && c.y0 >= 32)))
+        for (int i : c.cells) hide[i] = 1;
+    for (int i = 0; i < 4096; i++) {  // its doors go with it
+      const int x = i & 63, y = i >> 6;
+      if (door(i) && ((off[0] && x < 32) || (off[1] && x >= 32) || (off[2] && y < 32) || (off[3] && y >= 32))) hide[i] = 1;
+    }
+  }
+  // The parts are numbered in the order they are found, so with some of them gone the others can have new numbers.
+  int at = -1, at2 = -1;
+  for (int i = 0; i < 4096; i++) {
+    if (plan.area[i] < 0) continue;
+    if (at < 0 && plan.group[plan.area[i]] == *part) at = i;
+    if (at2 < 0 && plan.group[plan.area[i]] == *part2) at2 = i;
+  }
+  std::vector<uint16_t> w(words, words + 4096);
+  std::vector<uint8_t> b(attr, attr + 4096);
+  bool any = false;
+  for (int i = 0; i < 4096; i++)
+    if (hide[i]) any = true, w[i] = around[(i >> 6 & 1) * 4 + (i & 3)], b[i] = 1;
+  if (!any) return;
+  Hd2dRoom_Furniture(w.data(), b.data(), 64);
+  plan.Make(w.data(), b.data(), low, 64);
+  if (at >= 0 && plan.area[at] >= 0) *part = plan.group[plan.area[at]];
+  if (at2 >= 0 && plan.area[at2] >= 0) *part2 = plan.group[plan.area[at2]];
 }
 
 void Hd2dRoom_GroupMap(const uint16_t *words, const uint8_t *attr, const uint8_t *low, int16_t *groups) {
