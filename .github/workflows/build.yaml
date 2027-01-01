@@ -17,6 +17,7 @@ on:
     - feat/hyrule-perf-01-unstutter
     - feat/hyrule-perf-01-r1-selective-room
     - feat/hyrule-perf-02-runtime-recovery
+    - feat/hyrule-perf-02-r1-outdoor
   pull_request:
   workflow_dispatch:
 
@@ -141,7 +142,8 @@ jobs:
       github.ref == 'refs/heads/feat/hyrule-qa-02-royal-laboratory' ||
       github.ref == 'refs/heads/feat/hyrule-perf-01-unstutter' ||
       github.ref == 'refs/heads/feat/hyrule-perf-01-r1-selective-room' ||
-      github.ref == 'refs/heads/feat/hyrule-perf-02-runtime-recovery'
+      github.ref == 'refs/heads/feat/hyrule-perf-02-runtime-recovery' ||
+      github.ref == 'refs/heads/feat/hyrule-perf-02-r1-outdoor'
     # This hosted image includes the Android SDK and its command-line tools.
     runs-on: ubuntu-24.04
     steps:

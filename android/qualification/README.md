@@ -1,8 +1,11 @@
 # Pocket Hyrule gameplay diagnostics
 
 [Quick Draw](../../docs/quick-draw.md) keeps the [standalone installation and save layout](../../docs/android-standalone.md).
-Update alpha.5.5 over the matching debug-signed alpha.5.4 installation. Stop on a signature mismatch
-and keep the existing app and data. Continue uses the existing vanilla profile.
+Update alpha.5.6 (code 13) over the matching debug-signed alpha.5.5 performance build (code 11).
+The separate ART-02 candidate uses code 12 and the same package ID. If ART-02 is installed,
+pause and coordinate the test track first. This build excludes ART-02 and a normal return
+to a lower code can be blocked. Stop on a signature mismatch and keep the existing app and data.
+Continue uses the existing vanilla profile.
 The alpha.3 Android gameplay defaults remain in effect. They exchange A with B and X with Y relative to alpha.2.
 Explicit gamepad maps, keyboard controls, desktop defaults, launcher confirm and back,
 and the separate graphics check retain their existing mappings.
@@ -24,6 +27,22 @@ and the separate graphics check retain their existing mappings.
 5. Open **Settings → Export latest recording** and choose a local destination.
    Android's system picker can also offer cloud providers. Only choose one if you intend
    to send the file there. Export the run before starting another recording.
+
+## Identifying an export
+
+The picker proposes a name such as
+`PocketHyrule-alpha.5.6-20270101T182214Z-a02bcbe87f1418cb-diagnostics.jsonl`.
+It uses the recording's version, UTC start time to the second and a random tag generated once
+per file. This distinguishes starts within one second. The writer samples the device wall clock
+when it starts. Clock errors affect that label. Later clock, time zone or language changes
+leave the proposed name unchanged. For older files without that time, `exported-` marks
+the UTC time of the export request. A missing tag uses the first 16 hex digits of the
+SHA-256 of the complete exported rows. Historical bytes stay unchanged.
+
+The launcher holds one bounded copy of those rows while the picker is open. Each export
+uses a fresh [Create document](https://developer.android.com/training/data-storage/shared/documents-files#create-file)
+request. Android can append a number before the extension for duplicate names. Cancel to
+leave the private recording untouched. If the app process ends, start a new export.
 
 ## Matching a screenshot to an export
 
@@ -94,7 +113,7 @@ origin. Rows from the worker and the game can arrive out of timestamp order.
 
 | Kind | Fields and interpretation |
 |---|---|
-| recording_start | model, android, sdk, version_name, version_code, build, optional display. Capture starts at this timestamp. |
+| recording_start | model, android, sdk, version_name, version_code, build, optional display. t_ms is the overlay origin. Optional start_utc_ms (Unix epoch milliseconds) and recording_id (16 hex digits) label the file only. |
 | display | display with width, height, mode_hz, refresh_hz. These describe the display and can differ from the render surface. |
 | gpu | gpu with vendor, renderer, gles, float, indexed, targets, buffers, texture, swap_interval, manual_limit and audio state. Changes emit new rows. |
 | event | name from a fixed allowlist. session_start at zero records only the time origin. play, loading, transition, interface, paused, settings and suspended indicate phases. Other codes mark surface, focus, activity, input release, audio, menu, renderer path, errors, recovery and shutdown. |
@@ -144,7 +163,7 @@ test -z "$(git status --porcelain)"
 export QUALIFICATION_COMMIT="$(git rev-parse HEAD)"
 cd android
 ./gradlew --no-daemon --max-workers=2 -PqualificationBuild="$QUALIFICATION_COMMIT" :app:testDebugUnitTest :app:assembleDebug
-./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.5.4.apk
+./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.5.5.apk
 ```
 
 The Robolectric timestamp test writes a synthetic PNG and JSONL export to
@@ -200,7 +219,7 @@ The summary script accepts older v1 recordings. Its room and gap counts refer
 only to recorded observations. Inspect the raw JSONL around the operator's
 timestamp before attributing a stall.
 
-## Android resume and room uploads in alpha.5.5
+## Android resume and room uploads in alpha.5.6
 
 The first usable frame after a suspension, focus interruption or context
 recovery starts with a fresh draw deadline. The first swap requests the
@@ -210,9 +229,21 @@ Neither the cached interval nor a successful request measures scanout.
 Check for context events separately. Keep the original recording clock when
 comparing windows on either side of the interruption.
 
+This includes loss of focus or backgrounding before the first active frame, even if
+both events arrive together. The deadline waits for a usable drawable and a valid
+current context. This addresses initial skip debt. Sustained slowdown after returning
+with the default policy still needs handheld measurements.
+
 A `room_patch` event follows a full CPU rebuild when only a bounded span of
 the resident vertex buffer needed replacement. Count the mesh cost. A
 `floor_refused_22` can therefore precede a patch. This differs from
 `floor_reuse` and `pot_reuse`, which avoid construction. A pot removal
 still invalidates the previous floor dependency record. A later edit can
 require a full rebuild. These optional v1 events use the existing queue.
+
+The earlier bridge upload reduction applied to the doorway-free fixture. A patch
+requires a single eligible room with no open doorway, a fully resident previous mesh
+of at most 32 MiB, matching rebuilt size and a nonempty changed span no larger than
+half the mesh. Ineligible bridge edits take the full reconstruction and upload path.
+A `floor_refused_22` without a recorded `room_patch` provides no evidence of a partial
+upload. Check the event window and any dropped records before drawing conclusions.
