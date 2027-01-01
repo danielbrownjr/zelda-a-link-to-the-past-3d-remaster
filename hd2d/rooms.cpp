@@ -779,7 +779,12 @@ void Terrain::BuildRoom(const Hd2dScene &s, std::pair<int, int> *patch) {
       verts_.clear();
     }
   }
-  verts_.reserve(total);
+  // Successive lifts can grow a shared mesh by a few hundred vertices.
+  // Keep 120 KiB of headroom on growth when the next assembly can reuse it.
+  if (total > verts_.capacity()) {
+    constexpr size_t kSlack = 2048;
+    verts_.reserve(!direct && total <= verts_.max_size() - kSlack ? total + kSlack : total);
+  }
   size_t offset = 0, first = verts_.size(), end = 0;
   auto append = [&](std::vector<Vertex> &source, size_t begin, size_t limit) {
     if (begin == limit) return;
