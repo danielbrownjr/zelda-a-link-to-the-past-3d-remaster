@@ -51,6 +51,33 @@ void SetCapture(int cells, int left, int top, bool dark) {
     }
 }
 
+void TestPerchSupport() {
+  SetCapture(64, 0, 0, false);
+  std::fill_n(scene.words, 64 * 64, 0x81);
+  const int t = 32 * 64 + 32;
+  scene.words[t] = 0x2012;
+  scene.words[t + 1] = 0x6012;
+  hd2d::Terrain terrain;
+  terrain.Build(scene);
+  hd2d::Terrain::Perch p;
+  for (int x : {248, 280}) {
+    Check(terrain.PerchAt(x, 249, false, &p), "missing crown flank");
+    Check(std::fabs(p.height - 39.665f) < 0.01f, "expected local crown height, not tip");
+    Check(!terrain.PerchAt(x, 273, false, &p), "outside upper crown");
+  }
+  // This row would also fit the narrow cap if the species check were lost.
+  Check(terrain.PerchAt(264, 265, false, &p) && !terrain.PerchAt(264, 265, true, &p), "wrong species");
+  scene.words[t + 4] = 0x2012;
+  scene.words[t + 5] = 0x6012;
+  terrain.Build(scene);
+  Check(terrain.PerchAt(264, 257, false, &p) && terrain.PerchAt(296, 257, false, &p), "adjacent crowns");
+  Check(!terrain.PerchAt(280, 257, false, &p), "ambiguous support");
+  SetCapture(64, 0, 0, false);
+  terrain.Build(scene);
+  Check(!terrain.PerchAt(264, 257, false, &p), "stale support");
+  std::puts("PASS perch support");
+}
+
 bool IsLarge(int area) {
   // The eight 2-by-2 area heads shared by both worlds.
   constexpr int heads[] = {0x00, 0x03, 0x05, 0x18, 0x1b, 0x1e, 0x30, 0x35};
@@ -125,4 +152,5 @@ int main(int argc, char **argv) {
   TestModel("Model clipped at bottom edge", 40, 40, false);
   TestModel("Model with only its anchor in the capture", 1, 1, false);
   std::puts("PASS terrain model bounds");
+  TestPerchSupport();
 }

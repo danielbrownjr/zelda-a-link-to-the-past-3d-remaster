@@ -62,6 +62,7 @@ typedef struct Hd2dPart {
   uint8_t leafy;    // 1 leaves, 2 high grass, 3 an apple: they take the colours of the season
   bool cactus;      // the vulture perches on a cactus, the raven on a tree
   bool old;         // came along from the last area, whose tiles and colours it still needs
+  float perch_x, perch_y;  // actor centre and resting feet, independent of clipped pieces
   float perch;      // share of the perch height left during takeoff, zero in flight
   int sheet;        // not 0: it stands in a neighbouring area and is drawn with sheets[sheet - 1]
 } Hd2dPart;

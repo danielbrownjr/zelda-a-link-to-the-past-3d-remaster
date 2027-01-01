@@ -2236,6 +2236,8 @@ void AppendRound(std::vector<Vertex> &out, const Ring *ring, int count, float x,
   }
 }
 
+const Ring kCactusCap[] = { { 5.8f, -0.5f, 19.8f, 5.6f, 3, false }, { 6.8f, 3, 17.5f, 6.6f, 3, false }, { 7.2f, 8, 12.8f, 6.8f, 3, false }, { 6.8f, 13, 8, 6.7f, 3, false }, { 6, 15.2f, 5, 6.4f, 4.2f, false },
+  { 4, 16.8f, 4.8f, 4.2f, 3.2f, true }, { 0, 17.4f, 4.8f, 0, 0, true } };
 const Ring kBigCrown[] = { { 15, 17, 55.5f, 2, 0, true }, { 29, 17.5f, 55.5f, 3, 0, true }, { 29, 17.5f, 27.5f, 31.3f, 27.3f, true }, { 31, 22, 27.3f, 28.5f, 25, true }, { 29.5f, 28, 26.5f, 25, 21.5f, true },
   { 25.5f, 33.5f, 25, 20.5f, 17, true }, { 19, 38.5f, 22.5f, 14.5f, 11.5f, true }, { 10.5f, 41.8f, 20.5f, 7.5f, 6, true }, { 0, 43, 19.5f, 0, 0, true } };
 
@@ -3312,7 +3314,7 @@ void Terrain::EmitProp(int x, int y, int shape) {
   style.material = kMatObject, style.u0 = u, style.v0 = v, style.u1 = u + 16, style.v1 = v + 16;
   auto round = [&](const Ring *ring, int n, float px, float py, float up, float lobe = 0, bool octagon = false) {  // px, py: the centre of its foot in the drawing
     float g = std::max(GroundAt(wx + px, wy + py), GroundAt(wx + px, wy + py + ring[0].r));  // where the ground falls away its front stays visible
-    if (shape == kCactus) perches_.push_back({ wx + px, wy + ring[n - 1].v, wy + py + g, g, ring[n - 1].h, true });
+    if (shape == kCactus) perches_.push_back({ wx + px, wy, wy + py + g, g, true });
     AppendRound(verts_, ring, n, wx + px, wy + py + g, g + up, u + px, v, style, lobe, octagon);
   };
   if (shape == kRoot) {  // it swells from its outline towards the middle, across the borders of its cells
@@ -3481,9 +3483,7 @@ void Terrain::EmitProp(int x, int y, int shape) {
     round(kRings, 7, 8, 18, 0);
   } else if (shape == kCactus) {  // a thick barrel with a flower on top
     style.v1 = v + 24;
-    static const Ring kRings[] = { { 5.8f, -0.5f, 19.8f, 5.6f, 3, false }, { 6.8f, 3, 17.5f, 6.6f, 3, false }, { 7.2f, 8, 12.8f, 6.8f, 3, false }, { 6.8f, 13, 8, 6.7f, 3, false }, { 6, 15.2f, 5, 6.4f, 4.2f, false },
-      { 4, 16.8f, 4.8f, 4.2f, 3.2f, true }, { 0, 17.4f, 4.8f, 0, 0, true } };
-    round(kRings, 7, 8, 16, 0);
+    round(kCactusCap, 7, 8, 16, 0);
   } else if (shape == kStoneHead) {
     const bool big = (from_[I(x, y)] % 512) > 30 && (from_[I(x, y)] % 512) < 42, tongue = from_[I(x, y)] % 512 > 50;
     const int wide = big ? 64 : 48, rows = big || tongue ? 64 : 56, mouth = big ? 56 : 48, left = x * 8 - (big ? 16 : 8), top = y * 8;
@@ -4440,17 +4440,38 @@ void Terrain::EmitBigTree(const BigTree &t) {
   uint32_t own = (uint32_t)(int)x * 0x9E3779B1u ^ (uint32_t)(int)y * 0x85EBCA77u;
   own ^= own >> 15, own *= 0x2C1B3C6Du, own ^= own >> 13;
   if ((own & 15) < 7) style.material = kMatObject + 0.02f + 0.01f * ((own >> 8) % 3);
-  perches_.push_back({ x, y0_ + t.y * kCell + kBigCrown[8].v, y + g, g, kBigCrown[8].h, false });
+  perches_.push_back({ x, y0_ + t.y * kCell + kBigCrown[8].v, y + g, g, false });
   AppendRound(verts_, kBigCrown, 9, x, y + g, g, u + 32, v, style, 0.05f);
 }
 
-// The top of the round model must be under the bird in the original drawing.
-// Allow half a 16-pixel spawn cell on the broad crown, less on the cactus.
-const Terrain::Perch *Terrain::PerchAt(const Hd2dPart &p) const {
-  for (const Perch &at : perches_)
-    if (p.cactus == at.cactus && std::fabs(p.foot_x - at.x) <= (at.cactus ? 4 : 8) && std::fabs(p.foot_y - 8 - at.row) <= 8)
-      return &at;
-  return nullptr;
+// Match where the feet meet the original drawing, then sample the actual
+// model along the horizontal diameter. Both profiles end at radius zero.
+bool Terrain::PerchAt(float x, float feet, bool cactus, Perch *out) const {
+  bool found = false;
+  for (const Support &at : perches_) {
+    if (cactus != at.cactus) continue;
+    const float r = std::fabs(x - at.x), dy = feet - at.row;
+    if (cactus) {
+      // Only the flower's width, from the top row to the stem axis.
+      if (r > kCactusCap[5].r || dy < 0 || feet > at.z - at.ground + 1) continue;
+    } else {
+      // The upper crown, within one spawn cell vertically. The feet in
+      // the picture include the extra scan line used by CaptureSprites.
+      const float radius = kBigCrown[6].r + 1;
+      if (r > kBigCrown[6].r || std::fabs(dy) > 16 || r * r + dy * dy > radius * radius) continue;
+    }
+    if (found) return false;  // ambiguous overlap: keep ordinary occlusion
+    const Ring *tip = cactus ? &kCactusCap[6] : &kBigCrown[8];
+    if (!cactus && r > tip[-1].r) --tip;
+    const Ring &side = tip[-1];
+    const float t = (r - tip->r) / (side.r - tip->r);
+    const float h = tip->h + t * (side.h - tip->h);
+    // At a clipped edge the picture can still overlap the camera-facing
+    // side of this ring. Keep the alternative depth on the same cap.
+    *out = { at.z, at.ground, h, std::sqrt(side.r * side.r - r * r), h - side.h };
+    found = true;
+  }
+  return found;
 }
 
 bool Terrain::TreeBefore(float x, float y, int dir, Treetop *out) const {

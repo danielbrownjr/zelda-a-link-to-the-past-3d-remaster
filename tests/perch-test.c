@@ -79,7 +79,7 @@ static void Start(int bird, int y) {
 }
 
 static void Tick(int dx) {
-  link_x_coord = 256 + dx;
+  link_x_coord = Sprite_GetX(0) + dx;
   link_y_coord = Sprite_GetY(0);
   frame_counter++;
   memset(bytewise_extended_oam, 0, 128);
@@ -87,7 +87,7 @@ static void Tick(int dx) {
   Oam_ResetRegionBases();
   Hd2d_BeginFrame();
   Sprite_ExecuteSingle(0);
-  Require(sprite_state[0] == 9, "active bird");
+
 }
 
 // The control gives the very same OAM to a different owner during capture.
@@ -98,7 +98,7 @@ static int Visible(bool control) {
   scene.num_parts = scene.num_stones = scene.num_lights = 0;
   CaptureSprites(&scene, -1, 0);
   sprite_type[0] = bird;
-  Require(scene.num_parts == bird + 1, "sprite pieces");
+  Require(scene.num_parts > 0, "sprite pieces");
   uint8 *frame;
   int pitch;
   Hd2d_SetEnabled(true, true);
@@ -120,11 +120,15 @@ static int Visible(bool control) {
 
 // Allow small variations in edge shading. An unchanged count alone could
 // miss an actor moving up into empty sky.
+static int failures;
 static void Unchanged(int clear, const char *what) {
   int n = Visible(false);
   int row = marker_row;
   int ref = Visible(true);
-  Require(abs(n - ref) <= clear / 50 && (ref < clear / 50 || abs(row - marker_row) <= 1), what);
+  if (abs(n - ref) > clear / 50 || (ref >= clear / 50 && abs(row - marker_row) > 1)) {
+    printf("changed control: %s\n", what);
+    failures++;
+  }
 }
 
 int __wrap_main(int argc, char **argv) {
@@ -145,7 +149,6 @@ int __wrap_main(int argc, char **argv) {
   for (int t = 0x2000; t < 0x6000; t += 16)
     for (int j = 0; j < 8; j++) g_zenv.vram[t + j] = t < 0x4000 ? 0xff : 0xff00;
 
-  int failures = 0;
   for (int angle = 41; angle <= 55; angle += 14) {
     g_hd2d_prefs.out_angle = angle - kHd2dAngle_Usual;
     for (int bird = 0; bird <= 1; bird++) {
@@ -157,28 +160,66 @@ int __wrap_main(int argc, char **argv) {
       int clear = Visible(false);
       Require(clear > 0, "open ground");
       Unchanged(clear, "unobstructed bird");
-      Map(bird ? Cactus : Tree, 0);
-      int hidden = Visible(true);
-      Require(hidden * 10 < clear * 9, "foreground cover");
-      int duration = bird ? 16 : 24;
-      if (bird) sprite_subtype2[0] = 158;  // just before the natural 160-tick trigger
-      for (int age = -1; age <= duration; age++) {
-        Tick(side * (age < 0 ? 90 : 70));
-        if (age < 0) Require(!sprite_ai_state[0], "waiting");
-        else if (age < duration)
-          Require(sprite_ai_state[0] == 1 && sprite_delay_main[0] == duration - age && sprite_z[0] == age, "takeoff");
-        else Require(sprite_ai_state[0] == (bird ? 1 : 2) && sprite_z[0] == (bird ? 15 : 24), "flight");
-        int cue = Visible(false);
-        printf("angle=%d bird=%d age=%d clear=%d control=%d visible=%d\n", angle, bird, age, clear, hidden, cue);
-        // At least 90% through the first flaps. Normal cover resumes in flight.
-        if (age <= 4 && cue * 10 < clear * 9) failures++;
-        if (age == duration) Unchanged(clear, "released in flight");
+      // The feet can meet the top edge of the cactus, or the side of
+      // the crown. Also cover the next snapped spawn on the same side.
+      for (int pos = 0; pos < (bird ? 2 : 3); pos++) {
+        Map(bird ? Cactus : Tree, 0);
+        const int rise = !pos ? 0 : (!bird && pos == 1) ? 24 : 16;
+        Start(bird, 256 - rise);
+        if (pos && !bird) Sprite_SetX(0, 272);
+        Tick(side * 90);
+        int hidden = Visible(true);
+        if (!pos) Require(hidden * 10 < clear * 9, "foreground cover");
+        int duration = bird ? 16 : 24;
+        if (bird) sprite_subtype2[0] = 158;  // just before the natural 160-tick trigger
+        for (int age = -1; age <= duration; age++) {
+          Tick(side * (age < 0 ? 90 : 70));
+          Require(sprite_state[0] == 9, "active bird");
+          if (age < 0) Require(!sprite_ai_state[0], "waiting");
+          else if (age < duration)
+            Require(sprite_ai_state[0] == 1 && sprite_delay_main[0] == duration - age && sprite_z[0] == age, "takeoff");
+          else Require(sprite_ai_state[0] == (bird ? 1 : 2) && sprite_z[0] == (bird ? 15 : 24), "flight");
+          int cue = Visible(false);
+          Require(scene.num_parts == bird + 1, "full body");
+          printf("angle=%d bird=%d pos=%d age=%d clear=%d control=%d visible=%d\n", angle, bird, pos, age, clear, hidden, cue);
+          if (age <= 4 && cue * 10 < clear * 9) failures++;
+          if (age == duration) Unchanged(clear, "released in flight");
+        }
       }
-      for (int y = 240; y <= 272; y += 32) {
+      for (int y = 208; y <= 288; y += 80) {
         Start(bird, y);
         Tick(90);
-        Unchanged(clear, "adjacent row");
+        Unchanged(clear, "off the supporting rows");
       }
+      Start(bird, 256);
+      Tick(90);
+      Sprite_SetX(0, 288);  // the slot changed after drawing
+      Unchanged(clear, "mismatched position");
+      Sprite_SetX(0, 256);
+      Sprite_SetY(0, 288);
+      Unchanged(clear, "mismatched row");
+      Sprite_SetY(0, 256);
+      for (int i = 0; i < 128; i++)
+        if (oam_buf[i].y != 0xf0 && oam_buf[i].charnum != 0x6c) oam_buf[i].charnum = 0x44;
+      Unchanged(clear, "unrelated drawing");
+      Start(bird, 256);
+      Tick(90);
+      sprite_state[0] = 0;
+      Unchanged(clear, "released slot");
+      for (int state = 11; state >= 6; state -= 5) {
+        Start(bird, 256);
+        sprite_state[0] = state;
+        sprite_delay_main[0] = state == 11 ? 64 : 15;
+        sprite_stunned[0] = 32;
+        Tick(90);
+        int n = Visible(false);
+        printf("angle=%d bird=%d state=%d visible=%d\n", angle, bird, state, n);
+        if (n * 10 < clear * 9) failures++;
+      }
+      Map(Plain, 0);
+      Start(bird, 256);
+      Tick(90);
+      Unchanged(clear, "support removed");
       Map(bird ? Tree : Cactus, 0);
       Start(bird, 256);
       Tick(90);
@@ -193,9 +234,26 @@ int __wrap_main(int argc, char **argv) {
       }
     }
   }
+  // A disappearing half must not change the projection of the other.
+  g_hd2d_prefs.out_angle = 0;
+  g_zenv.ppu->extraLeftRight = 0;
+  Map(Cactus, 0);
+  int last = -1;
+  for (int x = 236; x <= 256; x += 2) {
+    Start(1, 256);
+    BG2HOFS_copy2 = 256 - x;
+    scene.view_x = scene.focus_x = BG2HOFS_copy2 + 128;
+    Tick(90);
+    int n = Visible(false), row = marker_row;
+    Require(scene.num_parts == (x < 248 ? 2 : 1), "wing culling");
+    int ref = Visible(true);
+    printf("edge=%d parts=%d visible=%d control=%d row=%d\n", x, scene.num_parts, n, ref, row);
+    if (n < ref || row < 0 || (last >= 0 && abs(last - row) > 2)) failures++;
+    last = row;
+  }
   renderer.Destroy();
   SDL_DestroyWindow(win);
   SDL_Quit();
-  printf("warning visibility failures: %d\n", failures);
+  printf("perch failures: %d\n", failures);
   return failures != 0;
 }
