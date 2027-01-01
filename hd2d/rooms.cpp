@@ -798,6 +798,12 @@ bool Terrain::ClearRoom(const Hd2dScene &s, std::vector<std::pair<int, int>> *ch
       if (found != 2) return refused_ = 27, false;  // the floor is not that simple here
     }
   }
+  // EmitRoomPot draws the skull separately, one pixel above the floor of its cell.
+  skull_pots_.erase(std::remove_if(skull_pots_.begin(), skull_pots_.end(), [&](const SkullPot &p) {
+    for (int c : pots)
+      if (p.x == x0_ + c % w_ * kCell && p.z - p.level + 1 == y0_ + c / w_ * kCell) return true;
+    return false;
+  }), skull_pots_.end());
   for (const auto &t : away) {
     for (int k = t.first; k < t.second; k++) verts_[k] = verts_[t.first];  // no area, nothing to see
     if (!changed->empty() && changed->back().second == t.first) changed->back().second = t.second;
