@@ -1203,7 +1203,19 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
       continue;
     }
     float z = near[i] + (127 - p.order) * 0.012f;
-    float top = near[i] - p.y, bottom = top - p.size;
+    // Move the billboard and its depth together from the top of the model
+    // back to the normal flight path. Keep the height already in the OAM.
+    float lift = 0, forward = 0, up_world = 0;
+    if (p.perch > 0) {
+      if (const Terrain::Perch *at = terrain_.PerchAt(p)) {
+        const float g = ground(p, p.foot_y);
+        lift = (at->ground + at->height - g) * p.perch;
+        up_world = Up(at->ground - g, at->height) * p.perch;
+        forward = (at->z - p.foot_y - g) * p.perch;
+        z += forward;
+      }
+    }
+    float top = near[i] - p.y + lift, bottom = top - p.size;
     if (caped) ox = cape_u, oy = cloak_top + cape_v;
     float u0 = ox, v0 = oy, u1 = ox + p.size, v1 = oy + p.size;
     std::vector<Vertex> &to_list = caped ? cloak : v;
@@ -1216,7 +1228,7 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
     a.lean = d.lean = p.base_y - p.y, b.lean = c.lean = p.base_y - p.y - p.size;
     // Place on the screen: the spot on the ground is seen by the camera, from there
     // on the figure is drawn as in the original.
-    float fg = ground(p, p.foot_y), wx = p.foot_x, wy = fg * g_stretch, wz = p.foot_y + fg;
+    float fg = ground(p, p.foot_y), wx = p.foot_x, wy = fg * g_stretch + up_world, wz = p.foot_y + fg + forward;
     float w = vp.m[3] * wx + vp.m[7] * wy + vp.m[11] * wz + vp.m[15];
     if (w < 40) continue;
     float sx = (vp.m[0] * wx + vp.m[4] * wy + vp.m[8] * wz + vp.m[12]) / w * 0.5f + 0.5f;
@@ -1253,7 +1265,7 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
     }
     const float cz = z + front - near[i];
     auto depth = [&](float y, float back) {
-      const float cy = (front - y) * kStretch + ground(p, p.base_y) * (g_stretch - kStretch), bz = cz - back;
+      const float cy = (front - y) * kStretch + ground(p, p.base_y) * (g_stretch - kStretch) + up_world, bz = cz - back;
       return (vp.m[2] * wx + vp.m[6] * cy + vp.m[10] * bz + vp.m[14]) / (vp.m[3] * wx + vp.m[7] * cy + vp.m[11] * bz + vp.m[15]);
     };
     // Bridges are lower than most heads. Who walks below one leans back in depth, so that it hides all of him.

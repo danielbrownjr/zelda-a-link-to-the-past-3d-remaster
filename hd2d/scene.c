@@ -2103,6 +2103,22 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
       p->level_x = hook ? link_x_coord + 8 : -1, p->level_y = link_y_coord + 23;
       if (on_ball) p->level_x = foot, p->level_y = balls[ow.index & 15][worm].bottom - (worm < 3 && sprite_type[ow.index & 15] == 0x09 ? 16 : 8);  // below its middle, the edge of the floor may be near
       p->addr = o->flags & 1 ? ppu->objTileAdr2 : ppu->objTileAdr1;
+      // Capture this with the drawing: neighbouring areas reuse the sprite slots.
+      // Both birds draw before changing state. Their launch timers start at full
+      // length on that last resting frame. A circling vulture stays in state 1.
+      p->perch = 0, p->cactus = false;
+      if (!s->indoors && !p->below && ow.kind == kHd2dOwner_Sprite && size == 16) {
+        const int k = ow.index & 15;
+        if (sprite_state[k] == 9 && sprite_type[k] <= 1 && foot == Sprite_GetX(k) + 8 + (int16)bg1_x_offset) {
+          p->cactus = sprite_type[k] == 1;
+          const int ticks = p->cactus ? 16 : 24;
+          if (sprite_ai_state[k] == 0 && !sprite_z[k]) p->perch = 1;
+          if (sprite_ai_state[k] == 1 && sprite_z[k] < ticks && sprite_delay_main[k] <= ticks) {
+            const float left = (float)sprite_delay_main[k] / ticks;
+            p->perch = left * left * (3 - 2 * left);  // ease off without losing the first flaps in the crown
+          }
+        }
+      }
       p->old = ow.kind == kHd2dOwner_Sprite && (g_old.mask >> (ow.index & 15) & 1);
       p->tile = o->charnum;
       p->ring = false;
