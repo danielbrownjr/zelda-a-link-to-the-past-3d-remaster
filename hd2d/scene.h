@@ -47,6 +47,7 @@ typedef struct Hd2dPart {
   uint8_t tile, palette, size;
   bool flip_x, flip_y;
   bool lies;        // a crack in the ground: it follows the land it lies on
+  bool on_wall;     // with lies: painted on the wall of a room, at the height of the walls
   bool ghost;       // a fairy that appears or vanishes: her colours are added to what is behind her
   float shade;      // not 0: a dark copy of a weapon where it just flew, so dense. Only the trail pass draws it
   bool glows;       // fire and lightning: no shadow falls on it and it casts none, and no rock behind it swallows it

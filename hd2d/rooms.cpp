@@ -1214,6 +1214,19 @@ void Terrain::BuildOneRoom(const Hd2dScene &all, const Hd2dRoom &room) {
   auto in = [&](int x, int y) { return x >= 0 && y >= 0 && x < N && y < N && side(x, y); };
   for (const auto &d : plan.dams)
     for (int k = 0; k < 40; k++) attr_[cell(d.first + k % 10, d.second + k / 10)] = attr_[cell(d.first + k % 10, d.second - 2 + (k / 10 & 1))];
+  // A wall that goes on below a ledge straight into a pit: what is painted below the ledge is the side of the pit. It
+  // must not stand up, or that stretch of the wall comes forward of the rest of it.
+  for (int y = 1; y < N; y++)
+    for (int x = 0; x < N; x++) {
+      if (!Ledge(attr_[cell(x, y)]) || !in(x, y - 1) || plan.kind[(y - 1) * N + x] != RoomPlan::kWall) continue;
+      int n = 1;
+      while (n < 4 && in(x, y + n) && plan.kind[(y + n) * N + x] == RoomPlan::kWall) n++;
+      if (!in(x, y + n) || attr_[cell(x, y + n)] != 0x20 || plan.area[(y + n) * N + x] < 0) continue;
+      for (int k = n - 1; k >= 0; k--) {
+        const int i = (y + k) * N + x;
+        plan.kind[i] = RoomPlan::kFloor, plan.area[i] = plan.area[i + N], attr_[cell(x, y + k)] = 0x20;
+      }
+    }
   auto kind = [&](int x, int y) { return in(x, y) ? plan.kind[y * N + x] : (uint8_t)RoomPlan::kOut; };
   
   // Of a cut room only one side is left, and what does not belong there is gone already. Its parts are counted anew, so

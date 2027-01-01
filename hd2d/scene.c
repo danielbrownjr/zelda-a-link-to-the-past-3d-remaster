@@ -709,6 +709,14 @@ static bool AreaHas(const Area *a, int number, int group) {
   return false;
 }
 
+// The other part of a room that belongs to this one although a wall or water keeps the two apart, or -1. So far
+// the two upper chambers of room 37 in the Swamp Palace: one hall there, with the water in between.
+static int JoinedPart(int number, const int16 *groups, int part) {
+  if (number != 0x37) return -1;
+  const int a = groups[13 * 64 + 8], b = groups[13 * 64 + 45];
+  return a < 0 || b < 0 ? -1 : part == a ? b : part == b ? a : -1;
+}
+
 // From one part of the room Link is in over all open ways.
 static void FindArea(Area *a, const RoomData *now, int group) {
   static const int kInward[4] = { 64, -64, 1, -1 };
@@ -718,10 +726,29 @@ static void FindArea(Area *a, const RoomData *now, int group) {
   a->count = 1;
   a->at[0].room = *now, a->at[0].part = a->at[0].part2 = group;
   Hd2dRoom_GroupMap(now->words, now->attr, now->low, a->at[0].groups);
+  const int other = JoinedPart(now->number, a->at[0].groups, group);
+  if (other >= 0) a->at[0].part2 = other, todo[n].at = 0, todo[n].part = other, n++;
+  // The great hall of the Thieves' Town: its four rooms meet on the lower floor, below the upper one, where no way
+  // shows at their edges.
+  static const uint8 kHall[4] = { 0xcb, 0xcc, 0xdb, 0xdc };
+  if (now->number == 0xcb || now->number == 0xcc || now->number == 0xdb || now->number == 0xdc)
+    for (int h = 0; h < 4; h++) {
+      if (kHall[h] == now->number) continue;
+      UnpackNeighbour(kHall[h], &next);
+      if (next.number < 0) continue;
+      const int to = a->count;
+      a->at[to].room = next;
+      Hd2dRoom_GroupMap(next.words, next.attr, next.low, a->at[to].groups);
+      const int part = a->at[to].groups[6 * 64 + 6];  // the walkway along the outer wall
+      if (part < 0) continue;
+      a->at[to].part = a->at[to].part2 = part, a->count++;
+      todo[n].at = to, todo[n].part = part, n++;
+    }
   for (int q = 0; q < n; q++) {
     const int from = todo[q].at, number = a->at[from].room.number;
     for (int side = 0; side < 4; side++) {
       if ((side == 0 && number < 16) || (side == 1 && (number & 0xf0) == 0xf0) || (side == 2 && !(number & 15)) || (side == 3 && (number & 15) == 15)) continue;
+      if (number + kSideStep[side] >= 320) continue;  // there are no more rooms
       int to = -1;
       for (int i = 0; i < a->count; i++)
         if (a->at[i].room.number == number + kSideStep[side]) to = i;
@@ -751,6 +778,11 @@ static void FindArea(Area *a, const RoomData *now, int group) {
         else if (a->at[to].part2 == a->at[to].part) a->at[to].part2 = part;
         else continue;  // a third part of one room: none of the dungeons done so far has that
         if (n < 2 * kAreaRooms) todo[n].at = to, todo[n].part = part, n++;
+        const int joined = JoinedPart(a->at[to].room.number, a->at[to].groups, part);
+        if (joined >= 0 && a->at[to].part2 == a->at[to].part && joined != part) {
+          a->at[to].part2 = joined;
+          if (n < 2 * kAreaRooms) todo[n].at = to, todo[n].part = joined, n++;
+        }
       }
     }
   }
@@ -920,10 +952,10 @@ static void CaptureRoom(Hd2dScene *s) {
   }
   if (inner) group = other_group = now->group = inner_group;
 
-  // So far Hyrule Castle and the Eastern and Desert Palaces are shown by areas, "Dungeon 1" to "Dungeon 3" in the title.
+  // Everything indoors is shown by areas: dungeons, sewers, caves and houses.
   static Area area, left_area;
   static bool two_areas;  // he walks from one into the other
-  const bool by_area = s->indoors && ((uint8)cur_palace_index_x2 == 2 || (uint8)cur_palace_index_x2 == 4 || (uint8)cur_palace_index_x2 == 6) && now->number >= 0 && group >= 0;
+  const bool by_area = s->indoors && now->number >= 0 && group >= 0;
   if (!moving) two_areas = false;
   if (!by_area) area.count = 0;
   else if (!moving) {
@@ -1073,7 +1105,7 @@ static void CaptureRoom(Hd2dScene *s) {
     if (inner) {  // see inner_gap
       g_way.dx = before_dx, g_way.dy = before_dy, g_way.gap = inner_gap;
       g_way.seam = g_way.dx ? rx + 256 : ry + 256;
-    } else if (may_look && num == 2 && (before_far || !num_before) && !num_next) {
+    } else if ((may_look || (areas && two_areas)) && num == 2 && (before_far || !num_before) && !num_next) {  // in houses and caves as well
       g_way.dx = before_dx, g_way.dy = before_dy;
       g_way.seam = g_way.dx ? rx + (g_way.dx < 0 ? 512 : 0) : ry + (g_way.dy < 0 ? 512 : 0);
       const int view = g_way.dx ? (int16)BG2HOFS_copy2 + 128 : (int16)BG2VOFS_copy2 + 112;
@@ -1132,7 +1164,7 @@ static void CaptureRoom(Hd2dScene *s) {
     }
     r->x = (at_x[k] - x0) >> 3, r->y = (at_y[k] - y0) >> 3;
     r->group = groups[k], r->group2 = areas ? second[k] >= 0 ? second[k] : groups[k] : k ? r->group : other_group;
-    if (areas && shown[k] == now && moving && !inner && r->group2 == r->group) r->group2 = other_group;
+    if (areas && shown[k] == now && (moving || wet_group >= 0) && !inner && r->group2 == r->group) r->group2 = other_group;
     // Castle prison: the upper return path overlooks the guard platform across the pit.
     if (r->number == 0x82) {
       const int platform = Hd2dRoom_Group(d->words, d->attr, d->low, 18, 12, 4);
@@ -2142,6 +2174,10 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
         SlotCovers(wx + size / 2, wy, size, &p->hidden, &p->sunk, &stand);
         if (stand) p->foot_y = p->base_y = p->level_y = stand, p->level_x = p->foot_x;
       }
+      // The eyes that shoot beams are part of the wall's drawing: they lie on it as the game paints them, or the rock
+      // would stand in front of them. The beam is the same kind of sprite with sprite_A set, it stays upright.
+      p->on_wall = player_is_indoors && ow.kind == kHd2dOwner_Sprite && (uint8)(sprite_type[ow.index & 15] - 0x95) < 4 && !sprite_A[ow.index & 15];
+      if (p->on_wall) p->lies = true;
       // The cannons look out of the walls. Drawn where the game has them they would be inside, so they come out to the foot.
       if (ow.kind == kHd2dOwner_Sprite && (uint8)(sprite_type[ow.index & 15] - 0x66) < 4 && player_is_indoors) {
         static const int8 kOutX[4] = { 12, -12, 0, 0 }, kOutY[4] = { 0, 0, 12, -4 };  // in the wall to the left, right, north, south

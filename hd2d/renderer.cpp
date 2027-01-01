@@ -84,6 +84,7 @@ const float kDistance = 448.5f;
 float g_tan_half = kTanHalfFov, g_distance = kDistance;
 const float kSideDoor = 16;            // the same for one in a wall at the side
 const float kSouthDoor = 0;            // and how far one sees him in one of the southern wall
+const float kSillRim = 2.75f;      // how much higher the far edge of the beam before a southern doorway stands
 const float kDoorTop = 16 * 1.22f, kDoorFront = 4;  // the lintel of a door in a northern wall: how high, and how far it stands out
 const float kStretch = 1.22f;          // heights are exaggerated a little, the camera foreshortens them
 // In a room of the height map the player may stand the walls up steeper than their drawn 45 degrees: all heights of the
@@ -1165,7 +1166,7 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
     if (p.lies) {
       const int kStep = 4;
       auto point = [&](int x, int y) {
-        const float mx = p.x + x, my = p.y + y, h = terrain_.GroundAt(mx, my) + 0.8f;
+        const float mx = p.x + x, my = p.y + y, h = (p.on_wall ? terrain_.wall_top() : terrain_.GroundAt(mx, my)) + 0.8f;
         return Vertex{ mx, h, my + h, (float)(ox + x), (float)(oy + y), 0, 1, 0.3f, kMatLoose, -9, (float)ox, (float)oy, (float)(ox + p.size), (float)(oy + p.size) };
       };
       for (int y = 0; y < p.size; y += kStep)
@@ -1282,7 +1283,7 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
       const int side = way == Terrain::kWest ? 1 : -1;
       std::pair<float, float> from, to;
       if (across) {
-        float g = terrain_.GroundAt(edge + side * 4, p.base_y - 6), h = Up(g, kSideDoor), x = edge - side * kSideDoor * 0.4f;
+        float g = terrain_.GroundAt(edge + side * 4, p.base_y - 6), h = Up(g, kSideDoor), x = edge - side * kSideDoor;  // he walks all the way through to the back of the opening
         // Up from a lower floor the frame is painted on the slope, 16 pixels out: one disappears only below it there.
         const float frame = terrain_.GroundAt(edge - side * kSideDoor, p.base_y - 6);
         if (frame > g + 4) x = edge - side * kSideDoor, g = frame, h = frame * g_stretch;
@@ -1295,7 +1296,7 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
       } else {
         const float g = terrain_.GroundAt(p.foot_x, edge - 4);
         from = seen(p.foot_x, g * g_stretch, edge + kSouthDoor + g);
-        if (at_sill) from = seen(p.foot_x, sill.y * kStretch, sill.z);
+        if (at_sill) from = seen(p.foot_x, (sill.y + kSillRim) * g_stretch, sill.z);  // the far edge of the beam, drawn as high as the wall it is part of
       }
       auto within = [&](const Vertex &q) {  // how far it is on the side of the room
         if (!across) return way == Terrain::kNorth ? from.second - q.ny : q.ny - from.second;
