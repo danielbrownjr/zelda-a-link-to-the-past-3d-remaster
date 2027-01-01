@@ -105,6 +105,36 @@ def check_write(before, after, expected):
     assert sum(struct.unpack_from("<640H", bank)) & 0xffff == 0x5a5a
 
 
+def check_figures(files, launch):
+    # Synthetic v1 player with three empty metadata fields and one inked row.
+    sprite = bytearray(34 + 0x7000 + 124)
+    struct.pack_into("<4sB4xIHIHH", sprite, 0, b"ZSPR", 1, 34, 0x7000, 34 + 0x7000, 124, 1)
+    sprite[34] = 0x3c
+    checksum = (sum(sprite) + 510) & 65535
+    struct.pack_into("<HH", sprite, 5, checksum, checksum ^ 65535)
+    library = files / "figuren"
+    library.mkdir()
+    (library / "Finch.zspr").write_bytes(sprite)
+    (library / ".incoming").write_bytes(sprite)
+    (library / "Alias.zspr").symlink_to("Finch.zspr")
+    sprite[34] ^= 1
+    (library / "Broken.zspr").write_bytes(sprite)
+    before = contents(files)
+    for name in NAMES:
+        launch(name, "looks")
+        assert contents(files) == before
+    # A symlink to a real library and a profile-local shadow must both fail.
+    library.rename(files / "other")
+    library.symlink_to("other", target_is_directory=True)
+    local = files / "adventures/vanilla/figuren"
+    local.mkdir()
+    (local / "Shadow.zspr").write_bytes((files / "other/Finch.zspr").read_bytes())
+    before = contents(files)
+    launch("vanilla", "missing")
+    assert contents(files) == before
+    print("PASS shared library, distinct slots, no writes, bad checksum, links, missing sprite and snapshot colours")
+
+
 def run(work, profiles):
     env = os.environ | {"HOME": str(work), "SDL_VIDEODRIVER": "offscreen",
                         "SDL_AUDIODRIVER": "dummy", "LIBGL_ALWAYS_SOFTWARE": "1"}
@@ -169,6 +199,7 @@ def run(work, profiles):
                if p.startswith(("adventures/vanilla/", "engine/")))
     print("PASS cwd ownership, duplicate launch rejection, fresh-process reloads, byte-identical vanilla and assets",
           "QA-01 banks" if profiles else "synthetic banks")
+    check_figures(files, launch)
 
 
 if __name__ == "__main__":

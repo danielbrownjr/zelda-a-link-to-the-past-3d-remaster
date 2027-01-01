@@ -1,7 +1,8 @@
 # Pocket Hyrule gameplay diagnostics
 
 [Quick Draw](../../docs/quick-draw.md) keeps the [standalone installation and save layout](../../docs/android-standalone.md).
-Update alpha.5.5 over the matching debug-signed alpha.5.4 installation. Stop on a signature mismatch
+The [ART-02 test build](../../docs/android-character-sprites.md) shares the alpha.5.5
+application ID. It can update that build with the matching debug signer. Stop on a signature mismatch
 and keep the existing app and data. Continue uses the existing vanilla profile.
 The alpha.3 Android gameplay defaults remain in effect. They exchange A with B and X with Y relative to alpha.2.
 Explicit gamepad maps, keyboard controls, desktop defaults, launcher confirm and back,
@@ -144,7 +145,7 @@ test -z "$(git status --porcelain)"
 export QUALIFICATION_COMMIT="$(git rev-parse HEAD)"
 cd android
 ./gradlew --no-daemon --max-workers=2 -PqualificationBuild="$QUALIFICATION_COMMIT" :app:testDebugUnitTest :app:assembleDebug
-./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.5.4.apk
+./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.5.5.apk
 ```
 
 The Robolectric timestamp test writes a synthetic PNG and JSONL export to

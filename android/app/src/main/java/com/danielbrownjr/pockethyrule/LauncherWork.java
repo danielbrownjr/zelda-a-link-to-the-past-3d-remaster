@@ -1,14 +1,22 @@
 package com.danielbrownjr.pockethyrule;
 
+import android.content.ContentResolver;
+import android.content.Context;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.provider.OpenableColumns;
+import java.io.File;
+import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** Retained across configuration changes. Only the loader thread touches private game data. */
 final class LauncherWork {
+    static final String SPRITE_CANCELLED = "Sprite import cancelled. Your files are unchanged.";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final AppStorage storage;
@@ -19,6 +27,8 @@ final class LauncherWork {
     boolean laboratory, field, routes;
     String labMessage;
     LabBank.Import labJob;
+    String spriteMessage;
+    CharacterSprites.Import spriteJob;
     String session = "", graphics = "";
     AppStorage.AssetStatus status = AppStorage.AssetStatus.CHECKING;
     GameImport.Stage stage;
@@ -30,8 +40,10 @@ final class LauncherWork {
         if (render != null) render.run();
     }
 
+    boolean importing() { return stage != null || labJob != null || spriteJob != null; }
+
     void check() {
-        if (checking || stage != null || labJob != null) return;
+        if (checking || importing()) return;
         checking = true;
         executor.execute(() -> load(null));
     }
@@ -61,8 +73,58 @@ final class LauncherWork {
 
     boolean ready(LabBank bank) { return bank == LabBank.FIELD ? field : routes; }
 
+    void importSprite(Context app, Uri selection) {
+        if (laboratory || importing() || checking) return;
+        CharacterSprites.Import job = new CharacterSprites.Import();
+        CancellationSignal stop = new CancellationSignal();
+        spriteJob = job;
+        signal = stop;
+        refresh();
+        executor.execute(() -> {
+            importer = Thread.currentThread();
+            String message = readSprite(app, selection, job, stop);
+            importer = null;
+            Thread.interrupted();
+            ui.post(() -> {
+                spriteMessage = stop.isCanceled() ? SPRITE_CANCELLED : message;
+                spriteJob = null;
+                signal = null;
+                // Only a fresh process restored with the picker open still needs its initial check.
+                if (render != null && status == AppStorage.AssetStatus.CHECKING) check();
+                refresh();
+            });
+        });
+    }
+
+    private static String readSprite(Context app, Uri uri, CharacterSprites.Import job, CancellationSignal stop) {
+        try {
+            if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) ||
+                    uri.getAuthority() == null || uri.getAuthority().isEmpty())
+                return "Choose a .zspr document from Android Files.";
+            File files = app.getFilesDir();
+            ContentResolver resolver = app.getContentResolver();
+            String column = OpenableColumns.DISPLAY_NAME;
+            String name;
+            try (Cursor cursor = resolver.query(uri, new String[]{column}, null, null, null, stop)) {
+                if (cursor == null || !cursor.moveToFirst()) return "No filename available. Try a local .zspr copy.";
+                name = cursor.getString(cursor.getColumnIndexOrThrow(column));
+            }
+            stop.throwIfCanceled();
+            ParcelFileDescriptor file = resolver.openFileDescriptor(uri, "r", stop);
+            if (file == null) throw new IOException();
+            // The installer closes the document before committing any file.
+            String stem = job.install(files, name, new ParcelFileDescriptor.AutoCloseInputStream(file));
+            return stem + " is available. Your saves are unchanged. Reopen your adventure, load a save and choose "
+                    + stem + " in Settings > Ground, Link > Look of Link. Choose Original to switch back.";
+        } catch (CharacterSprites.Invalid error) {
+            return error.getMessage();
+        } catch (IOException | RuntimeException error) {
+            return "Sprite import failed. Try a local .zspr copy and check free space.";
+        }
+    }
+
     void importLab(Uri selection) {
-        if (!laboratory || stage != null || labJob != null || checking) return;
+        if (!laboratory || importing() || checking) return;
         LabBank.Import job = new LabBank.Import();
         CancellationSignal stop = new CancellationSignal();
         labJob = job;
@@ -79,7 +141,7 @@ final class LauncherWork {
     }
 
     void install(Uri selection) {
-        if (stage != null || labJob != null) return;
+        if (importing()) return;
         result = null;
         stage = GameImport.Stage.READING;
         CancellationSignal job = new CancellationSignal();
@@ -102,6 +164,7 @@ final class LauncherWork {
     void cancel() {
         if (signal == null || stage == GameImport.Stage.INSTALLING) return;
         if (labJob != null && !labJob.cancel()) return;
+        if (spriteJob != null && !spriteJob.cancel()) return;
         signal.cancel();
         Thread thread = importer;
         if (thread != null) thread.interrupt();

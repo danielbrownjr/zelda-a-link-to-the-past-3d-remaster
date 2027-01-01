@@ -23,5 +23,7 @@ target_compile_features(pocket_hyrule PRIVATE c_std_17 cxx_std_17)
 # running the height-grid and mesh builders at the compiler's unoptimized default.
 set_source_files_properties("${engine}/hd2d/rooms.cpp" PROPERTIES
     COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+set_source_files_properties("${engine}/hd2d/figures.c" PROPERTIES
+    COMPILE_DEFINITIONS POCKET_HYRULE_ANDROID_FIGURES=1)
 target_compile_definitions(pocket_hyrule PRIVATE SYSTEM_VOLUME_MIXER_AVAILABLE=0)
 target_link_libraries(pocket_hyrule PRIVATE SDL2::SDL2 android log m)
