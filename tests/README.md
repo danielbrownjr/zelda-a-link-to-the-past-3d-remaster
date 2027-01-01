@@ -32,3 +32,20 @@ The graphics probes perform real rendering and context recreation with software 
 SRAM loads the first 8,192 bytes of a sufficiently long file and writes exactly 8,192 bytes. An exactly sized prior save goes to `saves/sram.bak`. An unusual file is preserved in a distinct `saves/sram-recovery.*` directory, including any extra bytes. An I/O error while preserving the prior file stops the update and reports the failure.
 
 The native and Python atomic writers reject destination symlinks and other non-regular files. The SRAM reader also rejects a symlink at the final path component. Parent directories follow ordinary path resolution. On POSIX, replacements keep the existing file's read, write and execute bits. New files use the normal creation mode under the process umask. On Windows, existing files use the system replacement API to carry forward the DACL, and final-component reparse points are rejected. The permission and symlink regressions run on Linux.
+
+### Renderer performance fixture
+
+On Linux, `make test-perf-render` exercises room-pattern selection and a real
+flying-tile activation using synthetic room data. The harness checks the
+tilemap write and the resulting room mesh. It does not open a ROM or save.
+
+Build `tests/perf-render` and run the graphics probes from a temporary
+working directory. For example, use
+`SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 /path/to/tests/perf-render gl outdoor 12`.
+Replace `gl` with `gles` to select OpenGL ES. Workloads are `flat`,
+`outdoor`, `room`, `tile`, `recreate`, `plan`, and `tile-capture`.
+The last two isolate CPU work and do not require an OpenGL context. The
+output identifies warm-up and measured samples separately and includes
+mesh, frame or emulated RAM digests where applicable. Graphics wall time
+includes software rendering and swap return. It is independent of the
+Android device's presentation rate.

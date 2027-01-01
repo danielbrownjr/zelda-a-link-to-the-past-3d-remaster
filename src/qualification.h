@@ -10,14 +10,20 @@
 
 typedef enum {
   kQualUnknown, kQualPlay, kQualLoading, kQualTransition, kQualInterface,
-  kQualPause, kQualSuspended, kQualSettings, kQualRecovery, kQualEnd
+  kQualPause, kQualSuspended, kQualSettings, kQualRecovery, kQualEnd, kQualFocus, kQualSurface
 } QualPhase;
 
 void Qual_Start(void);
 uint64_t Qual_SessionMillis(void);  // same t_ms as a poll, without draining it
 void Qual_Enable(bool active);
+void Qual_ResetTimeline(void);  // Start a new recording after draining the overlay.
 bool Qual_Enabled(void);
 void Qual_Event(const char *name);  // Fixed, static event codes only. Never pass driver logs.
+void Qual_Work(const char *name, uint64_t begin_ms);
+unsigned Qual_TimerEpoch(void);
+void Qual_GpuCapability(bool available);
+void Qual_GpuSample(unsigned epoch, uint64_t time_ms, uint64_t ns);
+void Qual_GpuDiscard(unsigned epoch, unsigned count);
 void Qual_Audio(const char *state);
 void Qual_Graphics(const char *version, const char *vendor, const char *renderer,
                    bool floating, bool indexed, int targets, int buffers, int texture);
@@ -34,6 +40,6 @@ void Qual_AfterSwap(void);
 void Qual_EndStep(void);
 
 // Only the diagnostics worker takes snapshots. Finish seals the current partial window.
-enum { kQualJsonSize = 16384 };
+enum { kQualJsonSize = 24576 };
 bool Qual_Poll(char *out, size_t capacity, bool finish);
 #endif

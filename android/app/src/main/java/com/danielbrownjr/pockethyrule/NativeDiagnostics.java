@@ -6,5 +6,6 @@ final class NativeDiagnostics {
 
     static native void enable(boolean active);
     static native long sessionMillis();
+    static native void resetTimeline();
     static native String poll(boolean finish);
 }

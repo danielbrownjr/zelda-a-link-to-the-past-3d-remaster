@@ -19,20 +19,44 @@ typedef struct {
 typedef struct {
   uint64_t time;
   const char *name;
+  uint64_t duration_ms;
 } Event;
+
+typedef struct {
+  uint64_t begin, end, draw_ns, swap_ns;
+  QualPhase boundary;
+  bool complete;
+} Gap;
+
+typedef struct {
+  uint64_t first_ms, last_ms, max_ns;
+  double total_ns;
+  unsigned count, discarded;
+} GpuSamples;
+
+static const char *const phase_names[] = {
+  "unknown", "play", "loading", "transition", "interface", "paused",
+  "suspended", "settings", "context_recovery", "session_end", "focus_lost", "surface_unavailable"
+};
 
 typedef struct {
   Device device;
   uint64_t origin;
   Pacing current, windows[8];
   Event events[64];
-  unsigned window_count, event_count, dropped;
+  Gap gaps[24];
+  GpuSamples gpu;
+  uint64_t last_swap;
+  QualPhase gap_boundary;
+  bool gpu_available, open_gap_reported;
+  unsigned window_count, event_count, gap_count, dropped;
 } Report;
 
 static Report report;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_bool enabled;
 static _Atomic uint64_t session_origin;
+static atomic_uint timer_epoch = 1;
 static QualPhase phase;
 static unsigned generation;
 
@@ -66,6 +90,7 @@ void Qual_Start(void) {
   report = (Report){.device = {.swap_interval = -1, .audio = "unknown"}};
   phase = kQualUnknown;
   generation++;
+  ++timer_epoch;
   step.active = false;
   pthread_mutex_unlock(&lock);
 }
@@ -79,18 +104,74 @@ void Qual_Enable(bool active) {
   if (active != Qual_Enabled()) {
     generation++;
     phase = kQualUnknown;
-    report.event_count = report.window_count = report.dropped = 0;
+    report.event_count = report.window_count = report.gap_count = report.dropped = 0;
+    report.last_swap = 0;
+    report.open_gap_reported = false;
+    report.gap_boundary = kQualUnknown;
+    report.gpu = (GpuSamples){0};
+    ++timer_epoch;
     Pacing_Reset(&report.current, 0);
     atomic_store_explicit(&enabled, active, memory_order_relaxed);
   }
   pthread_mutex_unlock(&lock);
 }
 
-static void PushEvent(const char *name) {
+void Qual_ResetTimeline(void) {
+  pthread_mutex_lock(&lock);
+  report.last_swap = 0;
+  report.open_gap_reported = false;
+  report.gap_boundary = kQualUnknown;
+  report.gap_count = 0;
+  report.gpu = (GpuSamples){0};
+  ++timer_epoch;
+  pthread_mutex_unlock(&lock);
+}
+
+static void PushTimedEvent(const char *name, uint64_t duration_ms) {
   if (report.event_count < sizeof(report.events) / sizeof(Event))
-    report.events[report.event_count++] = (Event){Now(), name};
+    report.events[report.event_count++] = (Event){Now(), name, duration_ms};
   else
     report.dropped++;
+}
+
+static void PushEvent(const char *name) { PushTimedEvent(name, 0); }
+
+void Qual_Work(const char *name, uint64_t begin_ms) {
+  if (!Qual_Enabled()) return;
+  const uint64_t now = Qual_SessionMillis();
+  if (now < begin_ms || now - begin_ms < 8) return;
+  pthread_mutex_lock(&lock);
+  if (Qual_Enabled()) PushTimedEvent(name, now - begin_ms);
+  pthread_mutex_unlock(&lock);
+}
+
+unsigned Qual_TimerEpoch(void) {
+  return Qual_Enabled() ? atomic_load(&timer_epoch) : 0;
+}
+
+void Qual_GpuCapability(bool available) {
+  pthread_mutex_lock(&lock);
+  report.gpu_available = available;
+  pthread_mutex_unlock(&lock);
+}
+
+void Qual_GpuSample(unsigned epoch, uint64_t time_ms, uint64_t ns) {
+  pthread_mutex_lock(&lock);
+  if (Qual_Enabled() && epoch == atomic_load(&timer_epoch)) {
+    GpuSamples *gpu = &report.gpu;
+    if (!gpu->count++) gpu->first_ms = time_ms;
+    gpu->last_ms = time_ms;
+    if (ns > gpu->max_ns) gpu->max_ns = ns;
+    gpu->total_ns += ns;
+  }
+  pthread_mutex_unlock(&lock);
+}
+
+void Qual_GpuDiscard(unsigned epoch, unsigned count) {
+  if (!count) return;
+  pthread_mutex_lock(&lock);
+  if (Qual_Enabled() && epoch == atomic_load(&timer_epoch)) report.gpu.discarded += count;
+  pthread_mutex_unlock(&lock);
 }
 
 void Qual_Event(const char *name) {
@@ -166,14 +247,11 @@ static void Seal(void) {
 }
 
 static void ChangePhase(QualPhase next) {
-  static const char *const names[] = {
-    "unknown", "play", "loading", "transition", "interface", "paused",
-    "suspended", "settings", "context_recovery", "session_end"
-  };
   if (phase == next) return;
   Seal();
   phase = next;
-  PushEvent(names[next]);
+  if (next != kQualPlay && next != kQualUnknown) report.gap_boundary = next;
+  PushEvent(phase_names[next]);
 }
 
 void Qual_Boundary(QualPhase next) {
@@ -201,13 +279,12 @@ void Qual_BeginStep(QualPhase next) {
 }
 
 void Qual_EndSimulation(QualPhase next) {
-  if (!step.active) return;
-  if (next != kQualPlay) {
+  if (next != kQualPlay || !step.active) {
     step.active = false;
     Qual_Boundary(next);
-    return;
+  } else {
+    step.simulated = Now();
   }
-  step.simulated = Now();
 }
 
 void Qual_BeginRender(void) {
@@ -218,8 +295,31 @@ void Qual_BeforeSwap(void) {
   if (step.active && step.draw) step.swap = Now();
 }
 
+static void PushGap(uint64_t now, uint64_t draw_ns, uint64_t swap_ns, bool complete) {
+  if (report.gap_count < sizeof(report.gaps) / sizeof(report.gaps[0])) {
+    report.gaps[report.gap_count++] = (Gap){
+      report.last_swap, now, draw_ns, swap_ns, report.gap_boundary, complete
+    };
+  } else {
+    report.dropped++;
+  }
+}
+
 void Qual_AfterSwap(void) {
-  if (step.active && step.swap) step.returned = Now();
+  if (!Qual_Enabled()) return;
+  const uint64_t now = Now();
+  if (step.active && step.swap) step.returned = now;
+  pthread_mutex_lock(&lock);
+  if (Qual_Enabled()) {
+    if (report.last_swap && now - report.last_swap >= UINT64_C(100000000)) {
+      const bool measured = step.active && step.swap && generation == step.generation;
+      PushGap(now, measured ? step.swap - step.draw : 0, measured ? now - step.swap : 0, true);
+    }
+    report.last_swap = now;
+    report.open_gap_reported = false;
+    report.gap_boundary = phase == kQualPlay ? kQualUnknown : phase;
+  }
+  pthread_mutex_unlock(&lock);
 }
 
 void Qual_EndStep(void) {
@@ -274,8 +374,16 @@ bool Qual_Poll(char *out, size_t capacity, bool finish) {
   Report *r = malloc(sizeof(*r));
   if (!r) return false;
   pthread_mutex_lock(&lock);
-  if (finish) Seal();
+  if (finish) {
+    Seal();
+    ++timer_epoch;
+  }
   uint64_t now = Now();
+  if (Qual_Enabled() && report.last_swap && !report.open_gap_reported &&
+      now - report.last_swap >= UINT64_C(1000000000)) {
+    PushGap(now, 0, 0, false);
+    report.open_gap_reported = true;
+  }
   r->origin = atomic_load(&session_origin);
   r->device = report.device;
   r->current = report.current;
@@ -284,7 +392,12 @@ bool Qual_Poll(char *out, size_t capacity, bool finish) {
   r->dropped = report.dropped;
   memcpy(r->windows, report.windows, r->window_count * sizeof(Pacing));
   memcpy(r->events, report.events, r->event_count * sizeof(Event));
-  report.event_count = report.window_count = report.dropped = 0;
+  r->gap_count = report.gap_count;
+  memcpy(r->gaps, report.gaps, r->gap_count * sizeof(Gap));
+  r->gpu = report.gpu;
+  r->gpu_available = report.gpu_available;
+  report.event_count = report.window_count = report.gap_count = report.dropped = 0;
+  report.gpu = (GpuSamples){0};
   pthread_mutex_unlock(&lock);
 
   const Device *d = &r->device;
@@ -296,10 +409,35 @@ bool Qual_Poll(char *out, size_t capacity, bool finish) {
          d->floating ? "true" : "false", d->indexed ? "true" : "false",
          d->targets, d->buffers, d->texture, d->swap_interval,
          d->manual_limit ? "true" : "false", d->audio ? d->audio : "unknown");
-  for (unsigned i = 0; i < r->event_count; i++)
-    Append(&b, "%s{\"t_ms\":%llu,\"name\":\"%s\"}", i ? "," : "",
-           (unsigned long long)Millis(r->events[i].time, r->origin), r->events[i].name);
-  Append(&b, "],\"windows\":[");
+  for (unsigned i = 0; i < r->event_count; i++) {
+    const Event *event = &r->events[i];
+    Append(&b, "%s{\"t_ms\":%llu,\"name\":\"%s\"", i ? "," : "",
+           (unsigned long long)Millis(event->time, r->origin), event->name);
+    if (event->duration_ms) Append(&b, ",\"duration_ms\":%llu", (unsigned long long)event->duration_ms);
+    Append(&b, "}");
+  }
+  Append(&b, "],\"gaps\":[");
+  for (unsigned i = 0; i < r->gap_count; ++i) {
+    const Gap *gap = &r->gaps[i];
+    Append(&b, "%s{\"t_ms\":%llu,\"start_ms\":%llu,\"duration_ms\":%.3f,\"phase\":\"%s\","
+               "\"complete\":%s,\"render_ms\":", i ? "," : "",
+           (unsigned long long)Millis(gap->end, r->origin),
+           (unsigned long long)Millis(gap->begin, r->origin), (gap->end - gap->begin) / 1e6,
+           gap->boundary == kQualUnknown ? "play" : phase_names[gap->boundary],
+           gap->complete ? "true" : "false");
+    if (gap->draw_ns || gap->swap_ns)
+      Append(&b, "%.3f,\"swap_ms\":%.3f}", gap->draw_ns / 1e6, gap->swap_ns / 1e6);
+    else Append(&b, "null,\"swap_ms\":null}");
+  }
+  const GpuSamples *gpu = &r->gpu;
+  Append(&b, "],\"gpu_timing\":{\"supported\":%s,\"samples\":%u,\"discarded\":%u,",
+         r->gpu_available ? "true" : "false", gpu->count, gpu->discarded);
+  if (gpu->count)
+    Append(&b, "\"first_ms\":%llu,\"last_ms\":%llu,\"mean_ms\":%.6f,\"max_ms\":%.6f}",
+           (unsigned long long)gpu->first_ms, (unsigned long long)gpu->last_ms,
+           gpu->total_ns / (1e6 * gpu->count), gpu->max_ns / 1e6);
+  else Append(&b, "\"first_ms\":null,\"last_ms\":null,\"mean_ms\":null,\"max_ms\":null}");
+  Append(&b, ",\"windows\":[");
   for (unsigned i = 0; i < r->window_count; i++) {
     if (i) Append(&b, ",");
     Summary(&b, &r->windows[i], r->origin);

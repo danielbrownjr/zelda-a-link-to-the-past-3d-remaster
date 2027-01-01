@@ -59,8 +59,7 @@ void PocketLifecycle_Event(PocketLifecycle *state, const SDL_Event *event) {
   case SDL_WINDOWEVENT:
     switch (event->window.event) {
     case SDL_WINDOWEVENT_FOCUS_LOST:
-      Qual_Event("focus_lost");
-      Qual_Boundary(kQualSuspended);
+      Qual_Boundary(kQualFocus);
       state->focused = false;
       break;
     case SDL_WINDOWEVENT_FOCUS_GAINED:
@@ -97,10 +96,11 @@ PocketFrameState PocketLifecycle_Frame(PocketLifecycle *state, SDL_Window *windo
   const bool active = visible && OpenGLRenderer_ContextIsCurrent(window);
   if (active != state->active) {
     Qual_Event(active ? "surface_active" : "surface_suspended");
-    if (!active) Qual_Boundary(kQualSuspended);
     PocketHyrule_Log(active ? "Surface active" : "Surface suspended");
     state->redraw = active;
     state->active = active;
   }
+  if (!active)
+    Qual_Boundary(!state->foreground ? kQualSuspended : !state->focused ? kQualFocus : kQualSurface);
   return active ? kPocketFrameReady : kPocketFrameSuspended;
 }

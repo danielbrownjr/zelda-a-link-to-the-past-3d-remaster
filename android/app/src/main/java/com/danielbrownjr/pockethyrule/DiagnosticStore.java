@@ -37,6 +37,7 @@ final class DiagnosticStore {
     private FileChannel file;
     private long bytes, lastSync, latest;
     private String lastGpu, lastDisplay;
+    private Boolean lastTimerSupport;
     private volatile String status = "Recording unavailable. Check free space.";
     private volatile boolean recording;
 
@@ -129,15 +130,22 @@ final class DiagnosticStore {
                     "input_released", "audio_pause", "audio_resume", "audio_closed", "swap_policy",
                     "swap_policy_unavailable", "draw_without_swap", "render_device_reset",
                     "context_loss", "gl_error", "context_recovery_failed", "context_created",
-                    "context_readopted", "context_adopted", "hd2d_path", "flat_path" -> true;
+                    "context_readopted", "context_adopted", "hd2d_path", "flat_path",
+                    "surface_unavailable", "room_mesh", "outdoor_mesh", "terrain_wait", "terrain_upload" -> true;
             default -> false;
         };
     }
 
     void event(String name, long sessionMs) {
+        event(name, sessionMs, null);
+    }
+
+    private void event(String name, long sessionMs, JSONObject nativeEvent) {
         if (!recording || name == null || !eventCode(name)) return;
         try {
-            append(row("event", sessionMs).put("name", name));
+            JSONObject row = row("event", sessionMs).put("name", name);
+            if (nativeEvent != null) number(nativeEvent, row, "duration_ms");
+            append(row);
             if (recording && name.equals("activity_pause")) sync();
         } catch (IOException | JSONException | RuntimeException error) {
             fail();
@@ -175,7 +183,7 @@ final class DiagnosticStore {
             JSONArray events = poll.optJSONArray("events");
             for (int i = 0; recording && events != null && i < events.length(); i++) {
                 JSONObject item = events.optJSONObject(i);
-                if (item != null) event(item.optString("name", ""), item.optLong("t_ms", now));
+                if (item != null) event(item.optString("name", ""), item.optLong("t_ms", now), item);
             }
             JSONArray windows = poll.optJSONArray("windows");
             for (int i = 0; recording && windows != null && i < windows.length(); i++) {
@@ -185,12 +193,41 @@ final class DiagnosticStore {
                 for (String key : STATS) number(item, window, key);
                 append(window);
             }
+            JSONArray gaps = poll.optJSONArray("gaps");
+            for (int i = 0; recording && gaps != null && i < gaps.length(); i++) {
+                JSONObject item = gaps.optJSONObject(i);
+                if (item == null) continue;
+                String phase = item.optString("phase");
+                JSONObject gap = row("gap", item.optLong("t_ms", now))
+                        .put("phase", eventCode(phase) ? phase : "unknown")
+                        .put("complete", item.optBoolean("complete"));
+                for (String key : new String[]{"start_ms", "duration_ms", "render_ms", "swap_ms"})
+                    nullableNumber(item, gap, key);
+                append(gap);
+            }
+            JSONObject timing = poll.optJSONObject("gpu_timing");
+            if (recording && timing != null) {
+                boolean supported = timing.optBoolean("supported");
+                if (lastTimerSupport == null || supported != lastTimerSupport ||
+                        timing.optInt("samples") > 0 || timing.optInt("discarded") > 0) {
+                    JSONObject gpuTiming = row("gpu_timing", now).put("supported", supported);
+                    for (String key : new String[]{"samples", "discarded", "first_ms", "last_ms", "mean_ms", "max_ms"})
+                        nullableNumber(timing, gpuTiming, key);
+                    append(gpuTiming);
+                    lastTimerSupport = supported;
+                }
+            }
             long dropped = poll.optLong("dropped");
             if (recording && dropped > 0) append(row("dropped", now).put("count", dropped));
             if (recording && latest - lastSync >= SYNC_MS) sync();
         } catch (IOException | JSONException | RuntimeException error) {
             fail();
         }
+    }
+
+    private static void nullableNumber(JSONObject source, JSONObject target, String key) throws JSONException {
+        target.put(key, JSONObject.NULL);
+        number(source, target, key);
     }
 
     private static void number(JSONObject source, JSONObject target, String key) throws JSONException {

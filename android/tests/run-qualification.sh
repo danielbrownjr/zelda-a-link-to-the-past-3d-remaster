@@ -34,4 +34,5 @@ assert not empty['events'] and not empty['windows'] and empty['dropped'] == 0
 assert end['events'][-1]['name'] == 'session_end' and len(end['windows']) == 1
 print("PASS real hooks, interval and stage attribution, exclusion, toggles, queue bounds and end flush")
 PY
+"$work/observe" --gaps
 "$work/observe" --benchmark

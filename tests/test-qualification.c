@@ -114,6 +114,45 @@ static void Fixture(void) {
   Dump(true);
 }
 
+static void Gaps(void) {
+  synthetic = true;
+  now = 1000000000;
+  Qual_Start();
+  Qual_Enable(true);
+  Qual_ResetTimeline();
+  const unsigned epoch = Qual_TimerEpoch();
+  Qual_GpuCapability(true);
+  Frame(true);
+  now += 110000000;
+  Frame(false);
+  Frame(true);
+  const uint64_t mesh = Qual_SessionMillis();
+  now += 28000000;
+  Qual_Work("room_mesh", mesh);
+  Qual_Boundary(kQualFocus);
+  assert(Qual_Poll(json, sizeof(json), true)); // UI seal before SDL's next swap
+  assert(strstr(json, "\"phase\":\"play\"") && strstr(json, "\"duration_ms\":121.000"));
+  assert(strstr(json, "\"name\":\"room_mesh\",\"duration_ms\":28"));
+  now += 750000000;
+  Frame(true);
+  const unsigned resumed = Qual_TimerEpoch();
+  assert(resumed != epoch);
+  Qual_GpuSample(epoch, 0, 1000);
+  Qual_GpuSample(resumed, Qual_SessionMillis(), 250000);
+  Qual_GpuDiscard(resumed, 2);
+  assert(Qual_Poll(json, sizeof(json), false));
+  assert(strstr(json, "\"phase\":\"focus_lost\"") && strstr(json, "\"duration_ms\":787.000"));
+  assert(strstr(json, "\"supported\":true,\"samples\":1,\"discarded\":2"));
+  assert(strstr(json, "\"mean_ms\":0.250000"));
+  Qual_ResetTimeline();
+  now += 500000000;
+  Frame(true);
+  assert(Qual_Poll(json, sizeof(json), false));
+  assert(strstr(json, "\"gaps\":[]") && strstr(json, "\"mean_ms\":null"));
+  Qual_Enable(false);
+  synthetic = false;
+}
+
 static void *Poller(void *unused) {
   (void)unused;
   for (int i = 0; i < 1000; ++i) {
@@ -170,6 +209,7 @@ static void Benchmark(void) {
 
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "--benchmark")) Benchmark();
+  else if (argc == 2 && !strcmp(argv[1], "--gaps")) Gaps();
   else Fixture();
   return 0;
 }

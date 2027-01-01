@@ -62,6 +62,14 @@ class SummaryTest(unittest.TestCase):
         self.assertIn("Maximum interval 80.000 ms", output)
         self.assertIn("Worst per-window percentiles only (ms)  P95 50.000, P99 60.000", output)
 
+    def test_additive_long_gaps_and_unavailable_gpu(self):
+        data = START + row("gap", 3100, phase="play", start_ms=2700, duration_ms=400)
+        data += row("gap", 3700, phase="focus_lost", start_ms=3100, duration_ms=600)
+        data += row("gpu_timing", 3701, samples=0, discarded=3, mean_ms=None, max_ms=None)
+        output = self.run_tool(data + row("recording_end", 3702, reason="stopped"))
+        self.assertIn("across active play 1, across boundaries 1", output)
+        self.assertIn("sampled 0, discarded 3, mean n/a ms, maximum n/a ms", output)
+
     def test_coverage_warnings(self):
         data = START + row("dropped", 3000, count=2) + row("dropped", 4000, count=3)
         output = self.run_tool(data + '{"kind":"recording_end"')

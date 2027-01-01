@@ -35,7 +35,7 @@ zelda3_assets.dat:
 
 clean: clean_obj clean_gen
 clean_obj:
-	@$(RM) $(OBJS) $(TARGET_EXEC) tests/hyrule-test tests/main-under-test.o tests/test-app.o tests/terrain-test.out
+	@$(RM) $(OBJS) $(TARGET_EXEC) tests/hyrule-test tests/main-under-test.o tests/test-app.o tests/terrain-test.out tests/perf-render
 clean_gen:
 	@$(RM) $(RES) zelda3_assets.dat assets/zelda3_assets.dat assets/*.txt tables/*.png assets/sprites/*.png assets/*.yaml
 	@rm -rf assets/__pycache__ assets/dungeon assets/img assets/overworld assets/sound
@@ -89,3 +89,13 @@ test-quick-routing: $(filter-out src/main.o,$(OBJS))
 	done; \
 	$(CXX) "$$work/"*.o $^ -o "$$work/probe" $(LDFLAGS) -Wl,--gc-sections,--wrap=ZeldaRunFrame $(SDLFLAGS); \
 	cd "$$work"; ./probe
+
+# ROM-free production actor, scene capture and room mesh. The standalone harness
+# also supports timed OpenGL and GLES runs using the SDL offscreen driver.
+.PHONY: test-perf-render
+test-perf-render: tests/perf-render
+	./tests/perf-render gl plan 1
+	./tests/perf-render gl tile-capture 4
+
+tests/perf-render: tests/perf-render.cpp tests/main-under-test.o $(filter-out src/main.o,$(OBJS))
+	$(CXX) -std=c++17 $(CFLAGS) $^ -o $@ $(LDFLAGS) -Wl,--wrap=Hd2dScene_Capture $(SDLFLAGS)

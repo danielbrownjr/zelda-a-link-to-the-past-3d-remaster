@@ -67,14 +67,28 @@ void RoomPlan::Make(const uint16_t *words, const uint8_t *attr, const uint8_t *l
   // hall that goes on in the next room can lie there. It is the most frequent one at the border.
   int most = -1;
   out_x = out_y = 0;
+  std::array<std::vector<uint16_t>, 8> solid_by_offset;
   for (int by = 0; by < kN; by += 2)
     for (int bx = 0; bx < kN; bx += 4) {
       if (bx && by && bx < kN - 4 && by < kN - 2) continue;
-      int same = 0;
       bool solid = true;
       for (int k = 0; k < 8; k++) solid &= at(bx + (k & 3), by + (k >> 2)) == 1;
       if (!solid) continue;
-      for (int i = 0; i < kN * kN; i++) same += at(i % kN, i / kN) == 1 && word(i % kN, i / kN) == word(bx + (i & 3), by + (i / kN & 1));
+      // A tile contributes only at its offset in the repeating 4x2 pattern.
+      // Index the room once, preserving full words, dam mapping and first-match ties.
+      if (most < 0) {
+        for (auto &tiles : solid_by_offset) tiles.reserve(kN * kN / 8);
+        for (int y = 0; y < kN; ++y)
+          for (int x = 0; x < kN; ++x)
+            if (at(x, y) == 1) solid_by_offset[(y & 1) * 4 + (x & 3)].push_back(word(x, y));
+        for (auto &tiles : solid_by_offset) std::sort(tiles.begin(), tiles.end());
+      }
+      int same = 0;
+      for (int k = 0; k < 8; ++k) {
+        const auto &tiles = solid_by_offset[k];
+        const auto range = std::equal_range(tiles.begin(), tiles.end(), word(bx + (k & 3), by + (k >> 2)));
+        same += range.second - range.first;
+      }
       if (same > most) most = same, out_x = bx, out_y = by;
     }
   for (int i = 0; i < kN * kN; i++) {
@@ -3118,20 +3132,39 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
           }
         }
     }
-    // Beyond the walls it stays as high as their outer edge.
-    for (int turn = 0; turn < G; turn++) {
-      std::vector<std::pair<int, float>> more;
-      for (int at = 0; at < G * G; at++) {
-        if (high[at] < 1e8f || solid[at]) continue;
-        float best = -1e9f;
-        for (int k = 0; k < 4; k++) {
-          const int i = at % G + (k == 0) - (k == 1), j = at / G + (k == 2) - (k == 3);
-          if (i >= 0 && j >= 0 && i < G && j < G && high[j * G + i] < 1e8f) best = std::max(best, high[j * G + i]);
-        }
-        if (best > -1e8f) more.push_back({ at, best });
+    // Beyond the walls it stays as high as their outer edge. Each wave sees
+    // the same heights as the previous full scan. Only its neighbors can join
+    // the next wave, so a cell needs to be queued at most once.
+    std::vector<uint8_t> queued(G * G, 0);
+    std::vector<int> wave, next;
+    std::vector<float> heights;
+    auto neighbors = [](int at, auto visit) {
+      if (at % G != G - 1) visit(at + 1);
+      if (at % G != 0) visit(at - 1);
+      if (at / G != G - 1) visit(at + G);
+      if (at / G != 0) visit(at - G);
+    };
+    auto queue = [&](int at) {
+      if (!queued[at] && !solid[at] && high[at] >= 1e8f) {
+        queued[at] = 1;
+        next.push_back(at);
       }
-      if (more.empty()) break;
-      for (const auto &m : more) high[m.first] = m.second;
+    };
+    for (int at = 0; at < G * G; ++at)
+      if (high[at] > -1e8f && high[at] < 1e8f) neighbors(at, queue);
+    for (int turn = 0; turn < G && !next.empty(); ++turn) {
+      wave.swap(next);
+      next.clear();
+      heights.clear();
+      for (int at : wave) {
+        float best = -1e9f;
+        neighbors(at, [&](int from) {
+          if (high[from] < 1e8f) best = std::max(best, high[from]);
+        });
+        heights.push_back(best);
+      }
+      for (size_t i = 0; i < wave.size(); ++i) high[wave[i]] = heights[i];
+      for (int at : wave) neighbors(at, queue);
     }
     for (float &h : high) if (h > 1e8f) h = lid_h_;
     // A block that walls enclose on all sides has a flat top, as high as its straight sides reach. Its slanted corners would
@@ -3405,6 +3438,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
           if (!walled(1, 0) || !walled(0, 1)) continue;
         }
         const bool below = plan.kind[y * N + x] == RoomPlan::kThing && is_in(x, y) && is_floor(x, y);  // there the floor is kept
+        if (!below) cell[y * N + x].reserve(6 * per * per);
         for (int sy = 0; sy < per; sy++)
           for (int sx = 0; sx < per; sx++) {
             const int i = x * per + sx, j = y * per + sy;

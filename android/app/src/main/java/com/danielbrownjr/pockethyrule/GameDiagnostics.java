@@ -39,6 +39,7 @@ final class GameDiagnostics {
         long sessionMillis();
         void enable(boolean enabled);
         String poll(boolean finish);
+        default void resetTimeline() {}
     }
 
     private static final int HISTORY_LIMIT = 32;
@@ -137,6 +138,7 @@ final class GameDiagnostics {
         this(activity, new Probe() {
             public long sessionMillis() { return NativeDiagnostics.sessionMillis(); }
             public void enable(boolean enabled) { NativeDiagnostics.enable(enabled); }
+            public void resetTimeline() { NativeDiagnostics.resetTimeline(); }
             public String poll(boolean finish) { return NativeDiagnostics.poll(finish); }
         });
     }
@@ -223,6 +225,7 @@ final class GameDiagnostics {
                 if (startRecording && store == null) {
                     // Discard the overlay's earlier partial window and pending events.
                     long start = ingest(true).getLong("t_ms");
+                    probe.resetTimeline();
                     store = DiagnosticStore.start(app, display, start);
                     if (!store.isRecording()) {
                         recordingFailed();

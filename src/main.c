@@ -794,7 +794,7 @@ int main(int argc, char** argv) {
     if (pause) {
       QuickDraw_Cancel();
 #ifdef __ANDROID__
-      Qual_Boundary(suspended ? kQualSuspended : kQualPause);
+      if (!suspended) Qual_Boundary(kQualPause);
       lastTick = SDL_GetTicks();
 #endif
       SDL_Delay(16);

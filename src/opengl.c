@@ -7,6 +7,7 @@
 #include "types.h"
 #include "opengl.h"
 #include "qualification.h"
+#include "gpu_timer.h"
 #include "glsl_shader.h"
 #include "config.h"
 #include "hd2d/hd2d.h"
@@ -79,6 +80,9 @@ static void SwapWindow(void) {
   (void)draw_error;
 #endif
   if (g_context_lost) return;
+#ifdef POCKET_MEASURE
+  GpuTimer_End(!draw_error);
+#endif
   const int wanted = g_config.disable_frame_delay || g_hd2d_prefs.vsync;
   if (wanted != g_swap_interval) {
     const int result = SDL_GL_SetSwapInterval(g_swap_interval = wanted);
@@ -341,6 +345,9 @@ static bool OpenGLRenderer_InitContext(SDL_Window *window, SDL_GLContext adopted
   if (g_config.shader)
     g_glsl_shader = GlslShader_CreateFromFile(g_config.shader, g_opengl_es);
   
+#ifdef POCKET_MEASURE
+  Qual_GpuCapability(GpuTimer_Init(g_opengl_es, major, minor));
+#endif
   return true;
 
 RESOURCE_FAIL:
@@ -362,6 +369,10 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
 }
 
 static void OpenGLRenderer_Release(bool current) {
+#ifdef POCKET_MEASURE
+  GpuTimer_Release(current);
+  Qual_GpuCapability(false);
+#endif
   Hd2dStates_ReleaseGraphics(current);
   Hd2d_ReleaseGraphics(current);
   if (g_glsl_shader) GlslShader_Destroy(g_glsl_shader, current);
@@ -471,7 +482,7 @@ static void ShowStates(int window_h, int x, int y, int w, int h) {
   Hd2dStates_Frame(window_h, x, top, w, h, x, top, (float)w / g_draw_width, (float)h / g_draw_height);
 }
 
-static void OpenGLRenderer_EndDraw() {
+static void OpenGLRenderer_SubmitDraw(void) {
 #ifdef __ANDROID__
   g_diagnostic_rendered = false;
 #endif
@@ -583,6 +594,21 @@ static void OpenGLRenderer_EndDraw() {
 
   ShowStates(drawable_height, viewport_x, viewport_y, viewport_width, viewport_height);
   SwapWindow();
+}
+
+static void OpenGLRenderer_EndDraw(void) {
+#ifdef POCKET_MEASURE
+  const unsigned epoch = Qual_TimerEpoch();
+  if (epoch && g_context && !OpenGLRenderer_ContextLost())
+    GpuTimer_Begin(epoch, Qual_SessionMillis());
+#endif
+  OpenGLRenderer_SubmitDraw();
+#ifdef POCKET_MEASURE
+  if (epoch) {
+    if (OpenGLRenderer_ContextLost()) GpuTimer_Release(false);
+    else GpuTimer_End(false);
+  }
+#endif
 }
 
 static const struct RendererFuncs kOpenGLRendererFuncs = {

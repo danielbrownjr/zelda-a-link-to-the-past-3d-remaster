@@ -46,6 +46,9 @@ def summarize(source):
     start = end = None
     latest = windows = dropped = steps = presented = intervals = over = long_frames = 0
     measured = frame = sim = submit = swap = worst95 = worst99 = maximum = 0.0
+    active_gaps = boundary_gaps = ongoing_gaps = gpu_samples = gpu_discarded = 0
+    gpu_total = gpu_max = 0.0
+    timing_seen = False
     for row in records(source):
         kind = row["kind"]
         stamp = number(row, "t_ms", integer=True)
@@ -85,6 +88,23 @@ def summarize(source):
                 worst95 = max(worst95, number(row, "p95_ms"))
                 worst99 = max(worst99, number(row, "p99_ms"))
                 maximum = max(maximum, number(row, "max_ms"))
+        elif kind == "gap":
+            if number(row, "start_ms", integer=True) > stamp or number(row, "duration_ms") < 100:
+                raise ValueError
+            if row.get("complete") is False:
+                ongoing_gaps += 1
+            elif row["phase"] == "play":
+                active_gaps += 1
+            else:
+                boundary_gaps += 1
+        elif kind == "gpu_timing":
+            timing_seen = True
+            count = number(row, "samples", integer=True)
+            gpu_discarded += number(row, "discarded", integer=True)
+            if count:
+                gpu_samples += count
+                gpu_total += count * number(row, "mean_ms")
+                gpu_max = max(gpu_max, number(row, "max_ms"))
         elif kind not in ("display", "gpu", "event"):
             raise ValueError
         latest = max(latest, stamp)
@@ -96,6 +116,14 @@ def summarize(source):
     print(f"Measured rates  {ratio(1000 * presented, measured)} FPS, {ratio(1000 * steps, measured)} steps/s")
     print(f"Steps {steps}, presented {presented}, skipped {steps - presented}, intervals {intervals}")
     print(f"Over budget (> 1/60 s) {over}, long frames (>= 2/60 s) {long_frames}")
+    if active_gaps or boundary_gaps:
+        print(f"Swap gaps (>= 100 ms) across active play {active_gaps}, across boundaries {boundary_gaps}")
+    if ongoing_gaps:
+        print(f"Ongoing intervals observed at or above 1 second {ongoing_gaps}")
+    if timing_seen:
+        maximum_gpu = f"{gpu_max:.3f}" if gpu_samples else "n/a"
+        print(f"GPU submissions sampled {gpu_samples}, discarded {gpu_discarded}, "
+              f"mean {ratio(gpu_total, gpu_samples)} ms, maximum {maximum_gpu} ms")
     print(f"Weighted means (ms)  frame {ratio(frame, intervals)}, sim {ratio(sim, steps)}, "
           f"submit {ratio(submit, presented)}, swap {ratio(swap, presented)}")
     if intervals:

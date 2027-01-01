@@ -36,7 +36,7 @@ void Qual_Event(const char *name) {
   if (!strcmp(name, "surface_active")) ++activations;
 }
 void Qual_Boundary(QualPhase phase) {
-  assert(phase == kQualSuspended);
+  assert(phase == kQualSuspended || phase == kQualFocus || phase == kQualSurface);
   ++boundaries;
 }
 void PocketHyrule_Log(const char *msg) { assert(*msg); }

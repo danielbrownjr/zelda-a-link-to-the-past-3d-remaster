@@ -32,6 +32,9 @@
 #include "hd2d/stage.h"
 #include "hd2d/terrain.h"
 extern "C" {
+#include "src/qualification.h"
+}
+extern "C" {
 #include "src/assets.h"
 #include "src/quick_draw.h"
 #include "src/tile_detect.h"
@@ -2639,7 +2642,29 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
     if (ready) std::swap(ground_, next_);
     else {
       if (!turned && !leaned && !s.crossing) fades_ = ahead_.Take(s, ground_, pitch), new_share_ = 0;
-      if (!fades_) FinishBuild(), ahead_.FinishWork(), terrain_.SetLeafPitch(pitch), terrain_.Build(s), ground_.sent = 0, ground_.Send();
+      if (!fades_) {
+#ifdef POCKET_MEASURE
+        const bool measure = Qual_Enabled();
+        const auto started = measure ? Qual_SessionMillis() : 0;
+#endif
+        FinishBuild();
+        ahead_.FinishWork();
+#ifdef POCKET_MEASURE
+        if (measure) Qual_Work("terrain_wait", started);
+        const auto building = measure ? Qual_SessionMillis() : 0;
+#endif
+        terrain_.SetLeafPitch(pitch);
+        terrain_.Build(s);
+#ifdef POCKET_MEASURE
+        if (measure) Qual_Work(s.indoors ? "room_mesh" : "outdoor_mesh", building);
+        const auto sending = measure ? Qual_SessionMillis() : 0;
+#endif
+        ground_.sent = 0;
+        ground_.Send();
+#ifdef POCKET_MEASURE
+        if (measure) Qual_Work("terrain_upload", sending);
+#endif
+      }
     }
     before = terrain_.GroundAt(s.focus_x, s.focus_y, s.below) - before;
     smooth_ground_ += before, link_h_ += before, fades_level_ = before;
