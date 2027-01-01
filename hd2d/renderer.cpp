@@ -1203,17 +1203,16 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
       continue;
     }
     float z = near[i] + (127 - p.order) * 0.012f;
-    // Move the billboard and its depth together from the top of the model
-    // back to the normal flight path. Keep the height already in the OAM.
-    float lift = 0, forward = 0, up_world = 0;
-    if (p.perch > 0) {
-      if (const Terrain::Perch *at = terrain_.PerchAt(p)) {
-        const float g = ground(p, p.foot_y);
-        lift = (at->ground + at->height - g) * p.perch;
-        up_world = Up(at->ground - g, at->height) * p.perch;
-        forward = (at->z - p.foot_y - g) * p.perch;
-        z += forward;
-      }
+    float lift = 0, forward = 0, up_world = 0, wx = p.foot_x, feet = p.foot_y;
+    Terrain::Perch at;
+    const bool perched = p.perch > 0 && terrain_.PerchAt(p.perch_x, p.perch_y, p.cactus, &at);
+    if (perched) {
+      const float g = ground(p, p.foot_y);
+      wx = p.perch_x, feet = p.perch_y;
+      lift = (at.ground + at.height - g) * p.perch;
+      up_world = Up(at.ground - g, at.height) * p.perch;
+      forward = (at.z - p.foot_y - g) * p.perch;
+      z += forward;
     }
     float top = near[i] - p.y + lift, bottom = top - p.size;
     if (caped) ox = cape_u, oy = cloak_top + cape_v;
@@ -1228,13 +1227,36 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
     a.lean = d.lean = p.base_y - p.y, b.lean = c.lean = p.base_y - p.y - p.size;
     // Place on the screen: the spot on the ground is seen by the camera, from there
     // on the figure is drawn as in the original.
-    float fg = ground(p, p.foot_y), wx = p.foot_x, wy = fg * g_stretch + up_world, wz = p.foot_y + fg + forward;
-    float w = vp.m[3] * wx + vp.m[7] * wy + vp.m[11] * wz + vp.m[15];
-    if (w < 40) continue;
-    float sx = (vp.m[0] * wx + vp.m[4] * wy + vp.m[8] * wz + vp.m[12]) / w * 0.5f + 0.5f;
-    float sy = (vp.m[1] * wx + vp.m[5] * wy + vp.m[9] * wz + vp.m[13]) / w * 0.5f + 0.5f;
-    float left = std::round(sx * width - p.foot_x * scale) + p.x * scale;
-    float up = std::round(sy * height + p.foot_y * scale) - p.y * scale;
+    const float fg = ground(p, p.foot_y);
+    auto project = [&](float rise, float advance, float *sx, float *sy) {
+      const float wy = fg * g_stretch + rise, wz = p.foot_y + fg + advance;
+      const float w = vp.m[3] * wx + vp.m[7] * wy + vp.m[11] * wz + vp.m[15];
+      if (w < 40) return false;
+      *sx = (vp.m[0] * wx + vp.m[4] * wy + vp.m[8] * wz + vp.m[12]) / w * 0.5f + 0.5f;
+      *sy = (vp.m[1] * wx + vp.m[5] * wy + vp.m[9] * wz + vp.m[13]) / w * 0.5f + 0.5f;
+      return true;
+    };
+    float sx, sy;
+    if (!project(up_world, forward, &sx, &sy)) continue;
+    if (perched) {
+      // Fade to depth alone within one sprite of the edge. Use the whole
+      // bird even if only one wing was drawn, and keep normal cover tests.
+      const float half = (p.cactus ? 16 : 8) * scale;
+      const float top_edge = sy * height + (p.size == 8 ? 16 : feet - p.y) * scale;
+      const float margin = std::min(std::min(sx, 1 - sx) * width - half,
+                                    std::min(height - top_edge, top_edge - 16 * scale));
+      const float fade = std::clamp(1 - margin / (16 * scale), 0.0f, 1.0f);
+      if (fade > 0) {
+        float x0, y0;
+        if (!project(0, 0, &x0, &y0)) continue;
+        sx += fade * (x0 - sx);
+        sy += fade * (y0 - sy);
+        z += at.front * fade * p.perch;
+        up_world -= at.drop * kStretch * fade * p.perch;
+      }
+    }
+    float left = std::round(sx * width - wx * scale) + p.x * scale;
+    float up = std::round(sy * height + feet * scale) - p.y * scale;
     a.nx = b.nx = left / width * 2 - 1, c.nx = d.nx = (left + p.size * scale) / width * 2 - 1;
     a.ny = d.ny = up / height * 2 - 1, b.ny = c.ny = (up - p.size * scale) / height * 2 - 1;
     // Its depth runs evenly along the figure, so that small and large pieces agree about it.

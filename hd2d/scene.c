@@ -1892,6 +1892,39 @@ static void AddThrone(Hd2dScene *s, int first) {
   }
 }
 
+// Check the body against the current actor, not the box left after clipping
+// one half of a vulture. Never carry ownership from one frame to the next.
+static void CapturePerch(Hd2dPart *p, int k, const OamEnt *o) {
+  const int state = sprite_state[k];
+  if (sprite_type[k] > 1 || (state != 9 && state != 11 && state != 6)) return;
+  const bool vulture = sprite_type[k] == 1;
+  const int tile = o->charnum, ticks = vulture ? 16 : 24;
+  const int x = Sprite_GetX(k) + (int16)bg1_x_offset;
+  const int y = Sprite_GetY(k) + (int16)bg1_y_offset + 1;
+  if (p->size == 16) {
+    // Vulture_Draw mirrors the right half. Stun can shake one pixel
+    // between drawing the body and capturing its OAM.
+    const int dx = vulture ? (o->flags & 0x40 ? 8 : -8) : 0;
+    const bool body = vulture ? (tile & ~6) == 0x80 : tile == 0xc8 || tile == 0xc4 || tile == 0xc6;
+    if (!body || fabsf(p->x - x - dx) > (state == 11 ? 1 : 0)) return;
+    if (!sprite_ai_state[k] && !sprite_z[k] && p->y == y) p->perch = 1;
+    // Both draw before ascending. A circling vulture stays in state 1.
+    if (state == 9 && sprite_ai_state[k] == 1 && sprite_z[k] < ticks &&
+        sprite_delay_main[k] <= ticks && fabsf(p->y + sprite_z[k] - y) <= 1) {
+      const float left = (float)sprite_delay_main[k] / ticks;
+      p->perch = left * left * (3 - 2 * left);
+    }
+  } else if (state == 6 && !sprite_ai_state[k] && !sprite_z[k]) {
+    // SpriteDeath_DrawPoof expands in four 8px pieces around the body.
+    const bool inner = tile == 0xa8 || tile == 0xb8 || tile == 0xb4 || tile == 0xb5 || tile == 0xb9;
+    const int r = tile == 0x9b ? 10 : tile == 0xa9 ? 7 : inner ? 4 : 0;
+    if (r && fabsf(p->x - x - 4) == r && fabsf(p->y - y - 4) == r) p->perch = 1;
+  }
+  p->cactus = vulture;
+  p->perch_x = x + 8;
+  p->perch_y = y + 16;
+}
+
 static void CaptureSprites(Hd2dScene *s, int only, int without) {
   for (int k = 0; k < 16; k++)
     if (only >= 0 ? k == only : !(without >> k & 1)) SpriteLight(s, k, only < 0);
@@ -2103,22 +2136,9 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
       p->level_x = hook ? link_x_coord + 8 : -1, p->level_y = link_y_coord + 23;
       if (on_ball) p->level_x = foot, p->level_y = balls[ow.index & 15][worm].bottom - (worm < 3 && sprite_type[ow.index & 15] == 0x09 ? 16 : 8);  // below its middle, the edge of the floor may be near
       p->addr = o->flags & 1 ? ppu->objTileAdr2 : ppu->objTileAdr1;
-      // Capture this with the drawing: neighbouring areas reuse the sprite slots.
-      // Both birds draw before changing state. Their launch timers start at full
-      // length on that last resting frame. A circling vulture stays in state 1.
       p->perch = 0, p->cactus = false;
-      if (!s->indoors && !p->below && ow.kind == kHd2dOwner_Sprite && size == 16) {
-        const int k = ow.index & 15;
-        if (sprite_state[k] == 9 && sprite_type[k] <= 1 && foot == Sprite_GetX(k) + 8 + (int16)bg1_x_offset) {
-          p->cactus = sprite_type[k] == 1;
-          const int ticks = p->cactus ? 16 : 24;
-          if (sprite_ai_state[k] == 0 && !sprite_z[k]) p->perch = 1;
-          if (sprite_ai_state[k] == 1 && sprite_z[k] < ticks && sprite_delay_main[k] <= ticks) {
-            const float left = (float)sprite_delay_main[k] / ticks;
-            p->perch = left * left * (3 - 2 * left);  // ease off without losing the first flaps in the crown
-          }
-        }
-      }
+      if (!s->indoors && !p->below && ow.kind == kHd2dOwner_Sprite)
+        CapturePerch(p, ow.index & 15, o);
       p->old = ow.kind == kHd2dOwner_Sprite && (g_old.mask >> (ow.index & 15) & 1);
       p->tile = o->charnum;
       p->ring = false;
