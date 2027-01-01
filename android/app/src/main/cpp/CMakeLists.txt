@@ -19,8 +19,10 @@ add_library(pocket_hyrule SHARED
     asset_validation.c bootstrap.c diagnostics.c graphics_check.c graphics_report.c lifecycle.c)
 target_include_directories(pocket_hyrule PRIVATE "${engine}" "${CMAKE_CURRENT_LIST_DIR}")
 target_compile_features(pocket_hyrule PRIVATE c_std_17 cxx_std_17)
-# Keep symbols while optimizing only the indoor and outdoor terrain builders.
-set_source_files_properties("${engine}/hd2d/rooms.cpp" "${engine}/hd2d/terrain.cpp" PROPERTIES
+# Preserve symbols and the default simulation flags. Scene capture, HUD
+# unpacking and GL submission run on the same thread as terrain construction.
+set_source_files_properties("${engine}/hd2d/rooms.cpp" "${engine}/hd2d/terrain.cpp"
+    "${engine}/hd2d/scene.c" "${engine}/hd2d/renderer.cpp" PROPERTIES
     COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 target_compile_definitions(pocket_hyrule PRIVATE SYSTEM_VOLUME_MIXER_AVAILABLE=0)
 target_link_libraries(pocket_hyrule PRIVATE SDL2::SDL2 android log m)
