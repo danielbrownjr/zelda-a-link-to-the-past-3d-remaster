@@ -153,7 +153,8 @@ The filters are off by default. The "Before" pictures are the original 2D view w
 - A mood of its own for every dungeon, and a boss camera
 - Title screen, world map, story scenes and credits in the new look
 - Ambient sound: wind, water, birds, crickets, echo in caves and dungeons
-- Quick item switching, controller rumble, support for MSU-1 music
+- Quick item switching or items on L and R, controller rumble, support for MSU-1 music
+- Turn back time, and a page of cheats
 - A tube television (CRT) with curved glass and glowing dots, and picture filters like those of classic emulators
 - Settings menu inside the game, in English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian, Japanese, Korean and Chinese
 - The story in [your language](#other-languages), taken from your own copy in that language
@@ -165,7 +166,7 @@ The filters are off by default. The "Before" pictures are the original 2D view w
 | **Windows** | Windows 10 or 11, 64-bit |
 | **Mac** | macOS 11 or later, Apple Silicon or Intel |
 | **Linux** | 64-bit PC, a system from 2022 or later (Ubuntu 22.04, Debian 12, SteamOS 3) |
-| **Graphics** | OpenGL 3.3 |
+| **Graphics** | OpenGL 3.3. Without it the game runs in 2D, without the settings menu |
 | **Game file** | Your own copy of the USA version, `.sfc` or `.smc` |
 
 ### Android
@@ -227,7 +228,11 @@ Controllers work too, with the buttons in their SNES positions. Press the left s
 | Alt+Enter | Full screen |
 | Ctrl+Up / Ctrl+Down | Larger / smaller window |
 | Ctrl+R | Restart the game |
+| Q | Hold to turn time back, up to about a minute |
 | W / O | Cheats: refill life and magic / one more small key |
+| Ctrl+E / Ctrl+K | Cheats: walk through walls / let Link die |
+
+More cheats are under **Esc → Cheats**. What a cheat changed stays in your game when you save.
 
 Snapshots save the exact moment and are separate from the game's own save files. Everything is stored in the `saves` folder, so back that up if you move to a new version.
 
@@ -244,11 +249,12 @@ Settings
 ├── Weather              showers and wind, how often and how strong, lightning, thunder, puddles
 ├── Ground, Link         look of Link, short grass, sandy paths, footprints
 ├── Graphics
-│   ├── 3D view, Full screen, Resolution, VSync, 3D resolution, Show frame rate
+│   ├── 3D view, Full screen, Resolution, VSync, above 60 Hz, 3D resolution, Show frame rate
 │   ├── Camera           indoors..., overworld..., boss camera, soft camera, seamless overworld, see Link through things
 │   └── Effects          glow and depth, every single effect
 ├── Sound                volume, sound of the place, own music
-├── Controls             keys, controller buttons, switch items with L/R, rumble
+├── Controls             keys, controller buttons, switch items with L/R or items on L and R, six columns of items, rumble
+├── Cheats               endless life, magic, bombs, arrows and rupees, one hit, and more
 ├── Language             of the game, of this menu
 └── Reset everything
 ```
@@ -260,7 +266,8 @@ Settings
 | **3D view** | on | The 3D world. Off shows the original 2D picture. Same as **H** |
 | **Full screen** | off | Same as **Alt+Enter**. On Windows and Linux there is also *Borderless*: an ordinary window without a frame that covers the screen, for monitor features and programs that do not work with full screen |
 | **Resolution** | as in `zelda3.ini`, in full screen the screen's own | The resolution of the picture in pixels. In a window it is the size of the window. In full screen and borderless a lower one is stretched over the screen (3D view only) |
-| **VSync** | on | Waits for the screen with each picture, so no picture is torn in two. The game runs at the same speed either way |
+| **VSync** | on | Waits for the screen with each picture, so no picture is torn in two. A picture that comes late is shown at once, where the system can do that. The game runs at the same speed either way |
+| **Above 60 Hz** | off | Draws one picture for each refresh of a faster screen. The game itself still moves 60 times a second |
 | **3D resolution** | 100% | How finely the 3D world is drawn: 100%, 75% or 50%. Less is faster but softer |
 | **Show frame rate** | off | Frames per second in the corner. Same as **F** |
 | **Camera → Indoors → Camera angle** | 55 degrees | How steeply the camera looks down: 40 (lower, you see further ahead) to 55 (almost from above, like the original). The picture follows while you change it, Enter goes back to 55 |
@@ -306,6 +313,8 @@ Changes to the rules of the game, all off at the start (the low health beep is o
 | **Keys** | | Gives every button of the game a new key. **Enter**, then press the key. Keys that are already taken are refused |
 | **Controller** | | Gives every button of the game a new controller button. Choose a line, confirm, then press the button. Two that are swapped change places; the left stick press cancels and the left stick always walks. Below them, **Quick save**, **Quick load** (both the slot of F1) and **Reset game** can each be put on a free button, such as LT, RT or the right stick press. They start empty; pressing the same button again frees it |
 | **Switch items with L/R** | on | Changes the item without opening the item screen |
+| **Items on L and R** | off | Instead: L and R each use an item of their own, chosen in the item screen and shown beside the counters. X stays the map |
+| **Extended inventory** | off | Six columns: shovel and flute, and each bottle, have their own place |
 | **Rumble** | on | Vibration of the controller |
 | **Language of the game** | English | Every [language you have added](#other-languages). Applies from the next text on |
 | **Language of this menu** | your system | English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian, Japanese, Korean or Chinese (simplified). The Japanese, Korean and Chinese letters are from [Fusion Pixel Font](https://github.com/TakWolf/fusion-pixel-font) ([OFL](hd2d/menu_font_LICENSE.txt)) |
