@@ -207,6 +207,97 @@ void Structural() {
   assert(partial > 0);
 }
 
+// Build each opening alone, then compose its changes in row order relative
+// to the same closed wall. East and west occupy the same rows. A combined
+// pass must retain every untouched triangle before, between and after cuts.
+void Doorways() {
+  using V = hd2d::Vertex;
+  using Row = std::vector<V>;
+  struct Cut { size_t first, end; Row insert; };
+  auto difference = [](const Row &before, const Row &after) {
+    size_t first = 0, b = before.size(), a = after.size();
+    while (first < b && first < a && !std::memcmp(&before[first], &after[first], sizeof(V))) ++first;
+    while (b > first && a > first && !std::memcmp(&before[b-1], &after[a-1], sizeof(V))) --b, --a;
+    return Cut{first, b, Row(after.begin() + first, after.begin() + a)};
+  };
+  Row wall[64];
+  std::vector<Cut> cuts[64];
+  for (int mask : {0, 1, 2, 4, 8, 15}) {
+    Start();
+    // Leave a repeated outer border and a distinct four-cell solid wall.
+    // An opening through the border alone need not intersect any triangles.
+    Rect(2, 2, 60, 60, 4, 0x10c);
+    Rect(6, 6, 52, 52, 0, 0xe0);
+    if (mask & 1) Rect(31, 0, 2, 6, 0x80, 0x111);
+    if (mask & 2) Rect(31, 58, 2, 6, 0x80, 0x111);
+    if (mask & 4) Rect(0, 31, 6, 2, 0x80, 0x111);
+    if (mask & 8) Rect(58, 31, 6, 2, 0x80, 0x111);
+    Terrain t;
+    t.Build(s);
+    float edge;
+    assert(t.DoorAt(256, 24, &edge) == (mask & 1 ? Terrain::kNorth : Terrain::kNoDoor));
+    assert(t.DoorAt(256, 490, &edge) == (mask & 2 ? Terrain::kSouth : Terrain::kNoDoor));
+    assert(t.DoorAt(24, 256, &edge) == (mask & 4 ? Terrain::kWest : Terrain::kNoDoor));
+    assert(t.DoorAt(490, 256, &edge) == (mask & 8 ? Terrain::kEast : Terrain::kNoDoor));
+    const auto &mesh = t.vertices();
+    int jamb = 0, hollow = 0;
+    for (const V &v : mesh) {
+      jamb += v.material == hd2d::kMatJamb || v.material == hd2d::kMatJambSouth;
+      hollow += v.material == hd2d::kMatHollow || v.material == hd2d::kMatHollowSouth;
+    }
+    assert(mask ? (jamb > 900 && hollow > 900) : (!jamb && !hollow));
+    int offset = 0, double_cuts = 0, untouched = 0;
+    for (int y = 0; y < 64; ++y) {
+      int first, n;
+      t.Rows(1, 8*y, 8*y, &first, &n);
+      assert(first == offset && n > 0 && n % 3 == 0 && size_t(first + n) <= mesh.size());
+      offset += n;
+      Row row(mesh.begin() + first, mesh.begin() + offset);
+      auto &base = wall[y];
+      if (!mask) {
+        base.swap(row);
+      } else if (mask == 15) {
+        double_cuts += cuts[y].size() == 2;
+        untouched += cuts[y].empty();
+        Row expected;
+        size_t cursor = 0;
+        for (const auto &c : cuts[y]) {
+          assert(c.first >= cursor);
+          expected.insert(expected.end(), base.begin() + cursor, base.begin() + c.first);
+          expected.insert(expected.end(), c.insert.begin(), c.insert.end());
+          cursor = c.end;
+        }
+        expected.insert(expected.end(), base.begin() + cursor, base.end());
+        assert(Same(row, expected));
+      } else if (!Same(row, base)) {
+        cuts[y].push_back(difference(base, row));
+      }
+    }
+    assert(size_t(offset) == mesh.size());  // no furniture in this room
+    if (mask != 15) continue;
+    assert(double_cuts >= 2 && untouched >= 40);
+    // The second pit extends the first. Its changed span is small enough to
+    // patch, but an open doorway still requires a complete buffer transfer.
+    assert(mesh.size() * sizeof(V) <= (32u << 20));
+    for (int k = 0; k < 2; ++k) {
+      Rect(23 + 2*k, 34, 2, 2, 0x20, 0xe1);
+      Ranges changed;
+      assert(!t.Clear(s, &changed) && t.refused_ == 22 && changed.empty());
+      Row before = mesh;
+      std::pair<int, int> patch;
+      t.Build(s, &patch);
+      assert(patch.first < 0 && !Same(before, mesh));
+      if (k == 1) {
+        assert(before.size() == mesh.size());
+        const Cut span = difference(before, mesh);
+        assert(span.end > span.first && span.end - span.first < mesh.size() / 2);
+      }
+      Compare(t, "four doors and a collapsing floor");
+    }
+  }
+  std::puts("PASS four directional openings, exact combined rows and full transfer guard");
+}
+
 void Pot() {
   Start();
   const int i = At(24,24);
@@ -240,6 +331,7 @@ int main() {
   Ordinary();
   Neighbours();
   Structural();
+  Doorways();
   Pot();
   std::printf("PASS %d floor reuses compared with fresh geometry, %d refusals\n", accepted, refused);
 }
