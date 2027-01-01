@@ -92,6 +92,7 @@ static int g_ppu_render_flags = 0;
 static int g_snes_width, g_snes_height;
 #define g_sdl_audio_mixer_volume g_hd2d_prefs.volume
 static struct RendererFuncs g_renderer_funcs;
+static bool g_flat_only;  // no OpenGL here, so no 3D and no settings menu
 static uint32 g_gamepad_modifiers;
 static uint16 g_gamepad_last_cmd[kGamepadBtn_Count];
 
@@ -502,7 +503,9 @@ int main(int argc, char** argv) {
     g_renderer_funcs = kSdlRendererFuncs;
   }
 
-  SDL_Window* window = SDL_CreateWindow(kWindowTitle, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, window_width, window_height, g_win_flags);
+  SDL_Window* window;
+open_window:
+  window = SDL_CreateWindow(kWindowTitle, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, window_width, window_height, g_win_flags);
   if(window == NULL) {
     printf("Failed to create window: %s\n", SDL_GetError());
     return 1;
@@ -513,8 +516,21 @@ int main(int argc, char** argv) {
   SetScreen(g_hd2d_prefs.fullscreen);
   UpdateDisplayRefresh();
 
-  if (!g_renderer_funcs.Initialize(window))
-    return 1;
+  if (!g_renderer_funcs.Initialize(window)) {
+    if (!(g_win_flags & SDL_WINDOW_OPENGL))
+      return 1;
+    // Graphics too old for the 3D view: say so, and play in 2D.
+    const char *text = g_config.output_method == kOutputMethod_OpenGL_ES ? "This graphics driver has no OpenGL ES 3.0." :
+        "The 3D view needs OpenGL 3.3, which this graphics driver does not offer.\n\n"
+        "The game now runs in 2D, without the settings menu. Updating the graphics driver may help.";
+    fprintf(stderr, "%s\n", text);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, kWindowTitle, text, window);
+    SDL_DestroyWindow(window);
+    g_win_flags &= ~SDL_WINDOW_OPENGL;
+    g_renderer_funcs = kSdlRendererFuncs;
+    g_flat_only = true;
+    goto open_window;
+  }
 
   SDL_AudioDeviceID device = 0;
   SDL_AudioSpec want = { 0 }, have;
@@ -909,7 +925,7 @@ static void HandleCommand_Locked(uint32 j, bool pressed) {
     case kKeys_CheatKillLink: Cheats_RequestKill(); break;
     case kKeys_ClearKeyLog: PatchCommand('k'); break;
     case kKeys_StopReplay: PatchCommand('l'); break;
-    case kKeys_Settings: Hd2dSettings_Ask(); break;
+    case kKeys_Settings: if (!g_flat_only) Hd2dSettings_Ask(); break;  // the menu is drawn with OpenGL
     case kKeys_Fullscreen: {  // back to the one of both that was used last
       static int last = 1;
       if (g_screen) last = g_screen;

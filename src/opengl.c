@@ -51,21 +51,20 @@ static void SwapWindow(void) {
 
 static bool OpenGLRenderer_Init(SDL_Window *window) {
   g_window = window;
+  // Where the graphics can't do it there is no context at all, and no function may be asked then. The caller draws
+  // without OpenGL instead.
   SDL_GLContext context = SDL_GL_CreateContext(window);
-  (void)context;
+  if (!context)
+    return false;
 
   ogl_LoadFunctions();
 
-  if (!g_opengl_es) {
-    if (!ogl_IsVersionGEQ(3, 3))
-      Die("You need OpenGL 3.3");
-  } else {
-    int majorVersion = 0, minorVersion = 0;
-    SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, &majorVersion);
-    SDL_GL_GetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, &minorVersion);
-    if (majorVersion < 3)
-      Die("You need OpenGL ES 3.0");
-
+  int major = 0;
+  if (g_opengl_es)
+    SDL_GL_GetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, &major);
+  if (g_opengl_es ? major < 3 : !ogl_IsVersionGEQ(3, 3)) {
+    SDL_GL_DeleteContext(context);
+    return false;
   }
 
   if (kDebugFlag) {
