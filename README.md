@@ -165,7 +165,7 @@ The filters are off by default. The "Before" pictures are the original 2D view w
 | --- | --- |
 | **Windows** | Windows 10 or 11, 64-bit |
 | **Mac** | macOS 11 or later, Apple Silicon or Intel |
-| **Linux** | 64-bit PC, a system from 2022 or later (Ubuntu 22.04, Debian 12, SteamOS 3) |
+| **Linux** | 64-bit PC or ARM (aarch64) with OpenGL 3.3, a system from 2022 or later (Ubuntu 22.04, Debian 12, SteamOS 3) |
 | **Graphics** | OpenGL 3.3. Without it the game runs in 2D, without the settings menu |
 | **Game file** | Your own copy of the USA version, `.sfc` or `.smc` |
 
