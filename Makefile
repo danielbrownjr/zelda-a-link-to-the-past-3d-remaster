@@ -15,7 +15,7 @@ else
     SDLFLAGS:=$(shell sdl2-config --libs) -lm -pthread
 endif
 
-.PHONY: all clean clean_obj clean_gen test-terrain test-draw-ranges test-draw-ranges-render
+.PHONY: all clean clean_obj clean_gen test-terrain test-draw-ranges test-draw-ranges-render test-perches
 
 all: $(TARGET_EXEC) zelda3_assets.dat
 $(TARGET_EXEC): $(OBJS) $(RES)
@@ -35,13 +35,13 @@ zelda3_assets.dat:
 
 clean: clean_obj clean_gen
 clean_obj:
-	@$(RM) $(OBJS) $(TARGET_EXEC) tests/terrain-test.out tests/draw-ranges-test.out tests/draw-ranges-render.out
+	@$(RM) $(OBJS) $(TARGET_EXEC) tests/terrain-test.out tests/draw-ranges-test.out tests/draw-ranges-render.out tests/perch-test.o tests/perch-test.out
 clean_gen:
 	@$(RM) $(RES) zelda3_assets.dat assets/zelda3_assets.dat assets/*.txt tables/*.png assets/sprites/*.png assets/*.yaml
 	@rm -rf assets/__pycache__ assets/dungeon assets/img assets/overworld assets/sound
 # Everything that shares the HD-2D headers
 # A changed header rebuilds everything that may use it.
-$(OBJS): $(wildcard hd2d/*.h src/*.h snes/*.h)
+$(OBJS) tests/perch-test.o: $(wildcard hd2d/*.h src/*.h snes/*.h)
 
 
 # ROM-free terrain checks. Use production mesh builders without the game entry point.
@@ -63,3 +63,12 @@ tests/draw-ranges-render.out: tests/draw-ranges-render.cpp $(OBJS)
 
 test-draw-ranges-render: tests/draw-ranges-render.out
 	$(PYTHON) tests/draw-ranges-render.py ./tests/draw-ranges-render.out
+
+# ROM-free perch visibility, using the game's sprite capture and desktop renderer.
+tests/perch-test.o: hd2d/scene.c
+
+tests/perch-test.out: tests/perch-test.o $(filter-out hd2d/scene.o,$(OBJS))
+	$(CXX) $^ -o $@ $(LDFLAGS) $(SDLFLAGS) -Wl,--wrap=main,--wrap=Hd2dScene_Capture,--wrap=Hd2dStage_Capture,--wrap=Hd2dScene_Ahead,--wrap=SDL_GL_SwapWindow
+
+test-perches: tests/perch-test.out
+	./tests/perch-test.out

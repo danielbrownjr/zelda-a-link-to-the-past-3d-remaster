@@ -3312,6 +3312,7 @@ void Terrain::EmitProp(int x, int y, int shape) {
   style.material = kMatObject, style.u0 = u, style.v0 = v, style.u1 = u + 16, style.v1 = v + 16;
   auto round = [&](const Ring *ring, int n, float px, float py, float up, float lobe = 0, bool octagon = false) {  // px, py: the centre of its foot in the drawing
     float g = std::max(GroundAt(wx + px, wy + py), GroundAt(wx + px, wy + py + ring[0].r));  // where the ground falls away its front stays visible
+    if (shape == kCactus) perches_.push_back({ wx + px, wy + ring[n - 1].v, wy + py + g, g, ring[n - 1].h, true });
     AppendRound(verts_, ring, n, wx + px, wy + py + g, g + up, u + px, v, style, lobe, octagon);
   };
   if (shape == kRoot) {  // it swells from its outline towards the middle, across the borders of its cells
@@ -4439,7 +4440,17 @@ void Terrain::EmitBigTree(const BigTree &t) {
   uint32_t own = (uint32_t)(int)x * 0x9E3779B1u ^ (uint32_t)(int)y * 0x85EBCA77u;
   own ^= own >> 15, own *= 0x2C1B3C6Du, own ^= own >> 13;
   if ((own & 15) < 7) style.material = kMatObject + 0.02f + 0.01f * ((own >> 8) % 3);
+  perches_.push_back({ x, y0_ + t.y * kCell + kBigCrown[8].v, y + g, g, kBigCrown[8].h, false });
   AppendRound(verts_, kBigCrown, 9, x, y + g, g, u + 32, v, style, 0.05f);
+}
+
+// The top of the round model must be under the bird in the original drawing.
+// Allow half a 16-pixel spawn cell on the broad crown, less on the cactus.
+const Terrain::Perch *Terrain::PerchAt(const Hd2dPart &p) const {
+  for (const Perch &at : perches_)
+    if (p.cactus == at.cactus && std::fabs(p.foot_x - at.x) <= (at.cactus ? 4 : 8) && std::fabs(p.foot_y - 8 - at.row) <= 8)
+      return &at;
+  return nullptr;
 }
 
 bool Terrain::TreeBefore(float x, float y, int dir, Treetop *out) const {
@@ -5712,6 +5723,7 @@ bool Terrain::Same(const Hd2dScene &s) const {
 }
 
 void Terrain::Build(const Hd2dScene &s) {
+  perches_.clear();
   // The camp under the bridge is a hollow with walls all around, as a cave is. So it is built as a room: floor and
   // walls are one height map that lies on the drawing.
   if (s.camp && !s.indoors) {

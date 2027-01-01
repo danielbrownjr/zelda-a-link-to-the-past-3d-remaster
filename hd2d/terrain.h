@@ -314,6 +314,8 @@ private:
   bool InWoods(int i) const { return from_[i] >= 0 && from_[i] % 512 < 128 && from_[i] / 512 < 128; }
   void EmitBigTree(const BigTree &t);
 public:
+  struct Perch { float x, row, z, ground, height; bool cactus; };
+  const Perch *PerchAt(const Hd2dPart &p) const;
   struct Treetop { float x, y, g, radius, low, high; };  // the trunk on the map, its ground, and the crown above it
   bool TreeBefore(float x, float y, int dir, Treetop *out) const;  // the one that somebody at x, y runs into; dir: north, south, west, east
 private:
@@ -360,6 +362,7 @@ private:
   void FindSkulls(const Hd2dScene &s);
   void EmitSkull(const Skull &t);
   std::vector<Skull> skulls_;
+  std::vector<Perch> perches_;
   std::vector<BigTree> trees_;
   std::vector<int> tree_cells_;
   std::vector<SpareCell> spare_;
