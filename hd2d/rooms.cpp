@@ -892,6 +892,7 @@ bool Terrain::ClearRoom(const Hd2dScene &s, std::vector<std::pair<int, int>> *ch
   if (pots.size() * 4 != cut.size()) return refused_ = 25, false;
   // First look whether everything is where it should be, then change it.
   std::vector<std::pair<int, int>> away, floor;  // floor: first vertex of a triangle, its cell
+  std::vector<size_t> skulls;
   for (int c : pots) {
     const float u = c % w_ * kCell, v = c / w_ * kCell;
     const size_t before = away.size();
@@ -904,6 +905,17 @@ bool Terrain::ClearRoom(const Hd2dScene &s, std::vector<std::pair<int, int>> *ch
       if (of_it) away.push_back({ k, k + 3 });
     }
     if (away.size() == before) return refused_ = 26, false;
+    if (s.skulls) {
+      // EmitRoomPot stores the plate's upper left corner and its top level,
+      // one unit above the floor. The renderer draws the skull separately.
+      auto matches = [&](const SkullPot &p) {
+        return p.x == x0_ + u && p.z == y0_ + v + (p.level - 1);
+      };
+      auto it = std::find_if(skull_pots_.begin(), skull_pots_.end(), matches);
+      if (it == skull_pots_.end() || std::find_if(it + 1, skull_pots_.end(), matches) != skull_pots_.end())
+        return refused_ = 26, false;
+      skulls.push_back(it - skull_pots_.begin());
+    }
     for (int part = 0; part < 4; part++) {
       const int i = c + (part & 1) + (part >> 1) * w_;
       const float left = x0_ + i % w_ * kCell, top = y0_ + i / w_ * kCell;
@@ -920,6 +932,9 @@ bool Terrain::ClearRoom(const Hd2dScene &s, std::vector<std::pair<int, int>> *ch
       if (found != 2) return refused_ = 27, false;  // the floor is not that simple here
     }
   }
+  // Preserve the order of all remaining skulls after the entire batch passes.
+  std::sort(skulls.rbegin(), skulls.rend());
+  for (size_t i : skulls) skull_pots_.erase(skull_pots_.begin() + i);
   for (const auto &t : away) {
     for (int k = t.first; k < t.second; k++) verts_[k] = verts_[t.first];  // no area, nothing to see
     if (!changed->empty() && changed->back().second == t.first) changed->back().second = t.second;
