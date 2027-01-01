@@ -324,6 +324,47 @@ void DiagonalHeights() {
   std::puts("PASS all four diagonal wall orientations and shared corner heights");
 }
 
+void SkullLifts() {
+  Start();
+  s.skulls = true;
+  s.x0 = 384;
+  s.y0 = -128;
+  auto square = [](int x, int y, int attr, int word) {
+    for (int k = 0; k < 4; ++k)
+      Rect(x + k % 2, y + k / 2, 1, 1, attr, word | ((k & 1) << 14) | ((k >> 1) << 4));
+  };
+  for (int k = 0; k < 4; ++k) square(24 + 4 * (k % 2), 24 + 4 * (k / 2), 0x70 + k, 0x128);
+  // The same tile pattern on a wall has no matching pot geometry.
+  square(60, 60, 1, 0x128);
+  Terrain t;
+  t.Build(s);
+  assert(t.skull_pots().size() == 4);
+  square(28, 24, 0, 0xd0e);
+  square(60, 60, 0, 0xd0e);
+  Edit(t, "missing second pot plate", 26);
+  assert(t.skull_pots().size() == 4);
+  square(60, 60, 1, 0x128);
+  auto verify = [&](size_t remaining) {
+    Ranges changes;
+    if (!t.Clear(s, &changes) || changes.empty()) {
+      std::fprintf(stderr, "expected skull patches, refusal %d\n", t.refused_);
+      std::exit(4);
+    }
+    Terrain rebuilt;
+    rebuilt.Build(s);
+    assert(rebuilt.skull_pots().size() == remaining);
+    assert(Same(t.skull_pots(), rebuilt.skull_pots()));
+  };
+  // Leave one neighbour in the same row and one in the same column.
+  square(24, 28, 0, 0xd0e);
+  verify(2);
+  square(24, 24, 0, 0xd0e);
+  verify(1);
+  square(28, 28, 0, 0xd0e);
+  verify(0);
+  std::puts("PASS skull lifts preserve the remaining draw positions and reject incomplete batches");
+}
+
 void Pot() {
   Start();
   const int i = At(24,24);
@@ -360,5 +401,6 @@ int main() {
   Doorways();
   DiagonalHeights();
   Pot();
+  SkullLifts();
   std::printf("PASS %d floor reuses compared with fresh geometry, %d refusals\n", accepted, refused);
 }
