@@ -3718,17 +3718,21 @@ void Terrain::BuildOneRoom(const Hd2dScene &all, const Hd2dRoom &room) {
       const bool apart = s.num_rooms == 2 && (std::abs(s.rooms[0].x - s.rooms[1].x) > N || std::abs(s.rooms[0].y - s.rooms[1].y) > N);
       auto mine = [&](int x, int y) {  // this cell of the map outside every room is for this one
         if (room.cut_x || room.cut_y) {  // of two cut ones each has its side
-          // Rooms that go with the same chamber share a side: none over another one, and only the first beyond them.
+          // Rooms that go with the same chamber share a side: none over another one.
           // A whole room along the way keeps all of its square.
           // `s` can be the cut copy of the scene, so a room is told apart by where it stands.
           auto me = [&](const Hd2dRoom &r) { return r.x == room.x && r.y == room.y; };
-          bool first = true;
-          for (int k = 0; k < s.num_rooms && !me(s.rooms[k]); k++) first &= s.rooms[k].cut_x != room.cut_x || s.rooms[k].cut_y != room.cut_y;
           for (int k = 0; k < s.num_rooms; k++) {
             const Hd2dRoom &r = s.rooms[k];
             if (!me(r) && ((!r.cut_x && !r.cut_y) || (r.cut_x == room.cut_x && r.cut_y == room.cut_y)) && x >= r.x && x < r.x + N && y >= r.y && y < r.y + N) return false;
           }
-          return (first || in(x - mx, y - my)) && side(x - mx, y - my);
+          if (in(x - mx, y - my)) return true;
+          // Beyond them each takes what is nearest to it: its own edge goes on there, and another one's may be a doorway.
+          auto off = [&](const Hd2dRoom &r) { return std::max({ r.x - x, x - (r.x + N - 1), 0 }) + std::max({ r.y - y, y - (r.y + N - 1), 0 }); };
+          int owner = -1;
+          for (int k = 0; k < s.num_rooms; k++)
+            if (s.rooms[k].cut_x == room.cut_x && s.rooms[k].cut_y == room.cut_y && (owner < 0 || off(s.rooms[k]) < off(s.rooms[owner]))) owner = k;
+          return me(s.rooms[owner]) && side(x - mx, y - my);
         }
         const int cx = std::min(std::max(x, left), right - 1), cy = std::min(std::max(y, top_), bottom - 1);
         int owner = 0, near = 1 << 30;

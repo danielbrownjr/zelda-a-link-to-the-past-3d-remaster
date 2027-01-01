@@ -920,10 +920,10 @@ static void CaptureRoom(Hd2dScene *s) {
   }
   if (inner) group = other_group = now->group = inner_group;
 
-  // So far Hyrule Castle and the Desert Palace are shown by areas, "Dungeon 1" and "Dungeon 3" in the title.
+  // So far Hyrule Castle and the Eastern and Desert Palaces are shown by areas, "Dungeon 1" to "Dungeon 3" in the title.
   static Area area, left_area;
   static bool two_areas;  // he walks from one into the other
-  const bool by_area = s->indoors && ((uint8)cur_palace_index_x2 == 2 || (uint8)cur_palace_index_x2 == 6) && now->number >= 0 && group >= 0;
+  const bool by_area = s->indoors && ((uint8)cur_palace_index_x2 == 2 || (uint8)cur_palace_index_x2 == 4 || (uint8)cur_palace_index_x2 == 6) && now->number >= 0 && group >= 0;
   if (!moving) two_areas = false;
   if (!by_area) area.count = 0;
   else if (!moving) {
