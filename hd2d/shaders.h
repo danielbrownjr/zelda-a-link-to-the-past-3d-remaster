@@ -939,6 +939,8 @@ void main() {
   float s = mat > 0.1 && mat < 0.4 ? 1.0 : mix(0.72, shadow(), uSunPower);  // nothing casts a shadow on the pattern around a room
   vec3 light = uSunColor * ndl * s + mix(uBounceColor, uSkyColor, n.y * 0.5 + 0.5);
   if (lamplit || (mat > 2.06 && mat < 2.1)) light = vec3(1.25);
+  // No glint on water that the dark hides.
+  if (uDark > 0.5) gloss *= pow(clamp(max(t.r, max(t.g, t.b)) / 0.45, 0.0, 1.0), 2.5);
   vec3 c = albedo * light * ambient + glow * 1.15 + gloss * uSunColor * (0.3 + 0.7 * s);
   if (mat > 0.065 && mat < 0.075) c *= 0.3;  // a sheer drop
   c = mix(c, uFog, uDark > 0.5 ? 0.0 : smoothstep(uFogStart, uFogEnd, viewZ) * 0.75);
