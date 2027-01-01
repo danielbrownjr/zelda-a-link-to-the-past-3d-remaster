@@ -704,7 +704,7 @@ static const uint8_t kCampBelow[129] = {
   224, 224, 224, 224, 223, 222, 222, 223, 224, 224, 224, 224, 223, 222, 222, 223, 224, 224, 224,
 };
 
-void Terrain::BuildRoom(const Hd2dScene &s) {
+void Terrain::BuildRoom(const Hd2dScene &s, std::pair<int, int> *patch) {
   lintels_.clear();
   const int n = w_ * h_;
   room_reads_.assign(n, 0);
@@ -725,12 +725,29 @@ void Terrain::BuildRoom(const Hd2dScene &s) {
   for (auto &r : rows) r.resize(h_);
   around_ = -1, around_h_ = 0, lid_h_ = 0, open_sky_ = false, skull_pots_.clear();
   open_.assign(n * 64, 0);
+  std::vector<Vertex> previous, body;
+  std::vector<int> starts[2];
+  if (patch) {
+    previous.swap(verts_);
+    verts_.reserve(previous.size());
+  }
   for (int k = 0; k < s.num_rooms; k++) {
     verts_.clear();
     tubs_.clear();
     BuildOneRoom(s, s.rooms[k]);
     LeanTubs();
     for (const Vertex &p : verts_) around_h_ = std::min(around_h_, p.y - 2);
+    if (patch) {
+      if (tubs_.empty()) {
+        // No doorway cuts. Keep the contiguous source instead of duplicating
+        // every row through PressTubs. The surrounds below still follow it.
+        body.swap(verts_);
+        for (int layer = 0; layer < 2; layer++) starts[layer].swap(row_start_[layer + 1]);
+        continue;
+      }
+      patch = nullptr;
+      std::vector<Vertex>().swap(previous);
+    }
     for (int layer = 0; layer < 2; layer++)
       for (int y = 0; y < h_; y++)
         PressTubs(&rows[layer][y], verts_.data() + row_start_[layer + 1][y], verts_.data() + row_start_[layer + 1][y + 1]);
@@ -750,18 +767,50 @@ void Terrain::BuildRoom(const Hd2dScene &s) {
     }
   }
   if (s.num_rooms && around_ >= 0 && !open_sky_) EmitLid(s, rows[0]);
-  for (int layer = 0; layer < 2; layer++) {
-    row_start_[layer + 1].assign(1, (int)verts_.size());
-    for (int y = 0; y < h_; y++) {
-      verts_.insert(verts_.end(), rows[layer][y].begin(), rows[layer][y].end());
-      row_start_[layer + 1].push_back((int)verts_.size());
+  // Compare final vertices, including height adjustments. Equal counts alone
+  // say nothing about a collapsing bridge. A changed length requires a new VBO.
+  const bool direct = patch != nullptr;
+  if (direct) {
+    size_t total = body.size();
+    for (const auto &layer : rows) for (const auto &row : layer) total += row.size();
+    verts_.swap(previous);
+    if (total != verts_.size()) {
+      patch = nullptr;
+      verts_.clear();
     }
   }
-  // Floor and walls may be drawn higher than built, see the wall angle in the settings. Things keep their shape.
-  for (size_t i = 0; i + 2 < verts_.size(); i += 3) {
-    const float m = verts_[i].material;
-    if (verts_[i].own == 0 && (m < 0 || (m >= kMatObject && m < kMatSprite))) KeepShape(&verts_[i], 3);
+  size_t offset = 0, first = verts_.size(), end = 0;
+  auto append = [&](std::vector<Vertex> &source, size_t begin, size_t limit) {
+    if (begin == limit) return;
+    // Floor and walls may be drawn higher than built. Things keep their shape.
+    for (size_t i = begin; i + 2 < limit; i += 3) {
+      const float m = source[i].material;
+      if (source[i].own == 0 && (m < 0 || (m >= kMatObject && m < kMatSprite))) KeepShape(&source[i], 3);
+    }
+    const size_t count = limit - begin;
+    if (!patch) {
+      verts_.insert(verts_.end(), source.begin() + begin, source.begin() + limit);
+    } else {
+      Vertex *dst = &verts_[offset], *src = &source[begin];
+      if (memcmp(dst, src, count * sizeof(Vertex))) {
+        size_t a = 0, b = count;
+        while (!memcmp(dst + a, src + a, sizeof(Vertex))) ++a;
+        while (!memcmp(dst + b - 1, src + b - 1, sizeof(Vertex))) --b;
+        first = std::min(first, offset + a), end = offset + b;
+        memcpy(dst + a, src + a, (b - a) * sizeof(Vertex));
+      }
+    }
+    offset += count;
+  };
+  for (int layer = 0; layer < 2; layer++) {
+    row_start_[layer + 1].assign(1, (int)offset);
+    for (int y = 0; y < h_; y++) {
+      if (direct) append(body, starts[layer][y], starts[layer][y + 1]);
+      append(rows[layer][y], 0, rows[layer][y].size());
+      row_start_[layer + 1].push_back((int)offset);
+    }
   }
+  if (patch && end > first && end - first <= verts_.size() / 2) *patch = {(int)first, (int)end};
   // Geometry may also depend on the artwork of a sampled word. A changed
   // tileset or palette must not silently turn a map update into a stale mesh.
   if (sampled_tiles_.any()) {
@@ -876,7 +925,9 @@ bool Terrain::ClearRoom(const Hd2dScene &s, std::vector<std::pair<int, int>> *ch
       Vertex &p = verts_[k];
       p.u = p.x - x0_, p.v = p.z - p.y - y0_, p.u0 = u, p.v0 = v, p.u1 = u + kCell, p.v1 = v + kCell;
     }
-    changed->push_back({ t.first, t.first + 3 });
+    // Adjacent floor triangles use contiguous bytes in the same VBO.
+    if (!changed->empty() && changed->back().second == t.first) changed->back().second += 3;
+    else changed->push_back({ t.first, t.first + 3 });
   }
   room_reads_.clear();  // The patched geometry is no longer the one that produced this footprint.
   refused_ = 0;

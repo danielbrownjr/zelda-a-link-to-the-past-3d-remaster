@@ -112,7 +112,9 @@ public:
   void RowsFromFront(int layer, float top, float bottom, std::vector<int> *first, std::vector<int> *count) const;
   const std::vector<SpareCell> &spare() const { return spare_; }
   const std::vector<std::array<uint8_t, 64>> &painted() const { return painted_; }
-  void Build(const Hd2dScene &s);
+  // Always build the complete mesh. A caller with the previous VBO can request
+  // an exact changed span [first,end). A negative first means upload everything.
+  void Build(const Hd2dScene &s, std::pair<int, int> *patch = nullptr);
   // If nothing but high grass, bushes, stones and pots has gone since then: takes them away and returns true.
   // Then only the vertices in these ranges, first and end, have changed.
   float wall_top() const { return lid_h_; }  // height of the walls of a room
@@ -214,7 +216,7 @@ private:
 
   // Inside of houses, caves and dungeons, see rooms.cpp.
   void BuildGrove(const Hd2dScene &s);  // the clearing of the Master Sword, see grove.cpp
-  void BuildRoom(const Hd2dScene &s);
+  void BuildRoom(const Hd2dScene &s, std::pair<int, int> *patch);
   void BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room);
   // An open doorway: where its drawing lies on the map and which way it leads. The wall there is pressed in like a tub.
   struct Tub {

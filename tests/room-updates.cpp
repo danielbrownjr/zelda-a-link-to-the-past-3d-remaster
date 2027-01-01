@@ -171,6 +171,42 @@ void Neighbours() {
   Edit(t, "fresh dependency set", 0);
 }
 
+// Reconstruct each pit, then replay just the advertised range over the
+// preceding CPU buffer. The full build remains the independent oracle.
+void Structural() {
+  Start();
+  Terrain t;
+  std::pair<int, int> patch;
+  t.Build(s, &patch);
+  assert(patch.first < 0);
+  int partial = 0, whole = 0;
+  for (int step = 0; step < 8; step++) {
+    auto mirror = t.vertices();
+    Rect(16 + (step % 4) * 2, 20, 2, 2, step < 4 ? 0x20 : 0, step < 4 ? 0xe1 : 0xe0);
+    Ranges cleared;
+    assert(!t.Clear(s, &cleared) && cleared.empty());
+    t.Build(s, &patch);
+    Compare(t, "structural rebuild");
+    const auto &next = t.vertices();
+    if (patch.first < 0) {
+      ++whole;
+      continue;
+    }
+    assert(mirror.size() == next.size() && patch.second > patch.first && (size_t)patch.second <= next.size());
+    assert(!Same(mirror, next));
+    std::copy(next.begin()+patch.first, next.begin()+patch.second, mirror.begin()+patch.first);
+    assert(Same(mirror, next));
+    ++partial;
+  }
+  const size_t before = t.vertices().size();
+  Rect(24,24,4,2,2,0x10c);
+  t.Build(s, &patch);
+  Compare(t, "changed size");
+  assert(before != t.vertices().size() && patch.first < 0);
+  std::printf("PASS structural mesh oracle, %d exact patches and %d full transfers\n", partial, whole);
+  assert(partial > 0);
+}
+
 void Pot() {
   Start();
   const int i = At(24,24);
@@ -203,6 +239,7 @@ int main() {
   g_asset_sizes[69] = sizeof(objects);
   Ordinary();
   Neighbours();
+  Structural();
   Pot();
   std::printf("PASS %d floor reuses compared with fresh geometry, %d refusals\n", accepted, refused);
 }

@@ -5622,7 +5622,14 @@ bool Terrain::Same(const Hd2dScene &s) const {
          std::equal(seen_words_.begin(), seen_words_.end(), s.words) && std::equal(seen_attr_.begin(), seen_attr_.end(), s.attr) && std::equal(seen_look_.begin(), seen_look_.end(), s.look);
 }
 
-void Terrain::Build(const Hd2dScene &s) {
+void Terrain::Build(const Hd2dScene &s, std::pair<int, int> *patch) {
+  if (patch) {
+    *patch = {-1, -1};
+    // Restrict comparison to a single existing room and bound the old mesh
+    // held during construction. Large rooms keep the ordinary full upload.
+    if (!room_ || !s.indoors || s.camp || s.num_rooms != 1 || verts_.empty() ||
+        verts_.size() > (32u << 20) / sizeof(Vertex)) patch = nullptr;
+  }
   room_reads_.clear();
   room_art_.clear();
   // The camp under the bridge is a hollow with walls all around, as a cave is. So it is built as a room: floor and
@@ -5654,13 +5661,14 @@ void Terrain::Build(const Hd2dScene &s) {
   w_ = s.w, h_ = s.h, x0_ = s.x0, y0_ = s.y0, dark_ = s.dark_world != 0, falls_ = s.falls;
   feet_.clear();
   const int n = w_ * h_;
-  verts_.clear(), fires_.clear(), leaves_ = false, lintels_.clear();
+  if (!patch) verts_.clear();
+  fires_.clear(), leaves_ = false, lintels_.clear();
   room_ = s.indoors;
   if (room_) {
     seen_words_.assign(s.words, s.words + n), seen_attr_.assign(s.attr, s.attr + n);
     const uint8_t *rooms = (const uint8_t *)s.rooms;
     seen_rooms_.assign(rooms, rooms + sizeof(Hd2dRoom) * s.num_rooms);
-    return BuildRoom(s);
+    return BuildRoom(s, patch);
   }
   seen_look_.assign(s.look, s.look + n);
   litter_.assign(n, 0);

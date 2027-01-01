@@ -349,6 +349,14 @@ public:
     version_ = s.map_version;
     if (s.falls) ShoreColours(s);
     int lo = rows_, hi = -1;
+    // Sparse room edits (pots and falling tiles) usually touch only two columns.
+    // Outdoor and whole-image updates keep their original full-width strides.
+    const bool trim = s.indoors && !all;
+    int left = trim ? w_ : 0, right = trim ? 0 : w_;
+    auto mark = [&](int x, int y) {
+      lo = std::min(lo, y), hi = std::max(hi, y);
+      if (trim) left = std::min(left, x), right = std::max(right, x + 1);
+    };
     for (int y = 0; y < rows_; y++) {
       for (int x = 0; x < w_; x++) {
         int i = y * w_ + x;
@@ -363,7 +371,7 @@ public:
             const int c = painted[t - 1][k];
             pixels_[(y * 8 + (k >> 3)) * w_ * 8 + x * 8 + (k & 7)] = c ? Rgba(pal_[c]) : 0;
           }
-          lo = std::min(lo, y), hi = std::max(hi, y);
+          mark(x, y);
           continue;
         }
         const uint8_t look_index = extra ? extra->look : s.look[i];
@@ -389,11 +397,18 @@ public:
             if (extra->part == SpareCell::kEmpty || (g > r && g > b)) p = 0;
           }
         }
-        lo = std::min(lo, y), hi = std::max(hi, y);
+        mark(x, y);
       }
     }
     whole_ |= all;
-    if (hi >= lo) from_ = to_ < from_ ? lo : std::min(from_, lo), to_ = std::max(to_, hi);
+    // Paint can run again while rows from an earlier update are still pending.
+    if (hi >= lo) {
+      const bool pending = to_ >= from_;
+      left_ = pending ? std::min(left_, left) : left;
+      right_ = pending ? std::max(right_, right) : right;
+      from_ = pending ? std::min(from_, lo) : lo;
+      to_ = std::max(to_, hi);
+    }
   }
   bool Upload(int most = 1 << 20) {  // so many rows at once. Returns whether all of them are there.
     if (to_ < from_) return true;
@@ -405,7 +420,11 @@ public:
     if (!tex_) tex_ = MakeTexture(GL_NEAREST);
     glBindTexture(GL_TEXTURE_2D, tex_);
     if (all) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w_ * 8, rows_ * 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, lo * 8, w_ * 8, (hi - lo + 1) * 8, GL_RGBA, GL_UNSIGNED_BYTE, &pixels_[lo * 8 * w_ * 8]);
+    const int width = right_ - left_;
+    if (width < w_) glPixelStorei(GL_UNPACK_ROW_LENGTH, w_ * 8);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, left_ * 8, lo * 8, width * 8, (hi - lo + 1) * 8,
+                    GL_RGBA, GL_UNSIGNED_BYTE, &pixels_[(lo * w_ * 8 + left_) * 8]);
+    if (width < w_) glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     if (all) CheckGraphics("map texture upload");
     return to_ < from_;
   }
@@ -494,6 +513,7 @@ private:
   std::vector<uint8_t> look_;
   int flow_step_ = -1;
   int from_ = 0, to_ = -1;  // rows that are painted, but not on the graphics card yet
+  int left_ = 0, right_ = 0;  // horizontal cell bounds, exclusive right edge
   bool whole_ = false;
   bool drawn_ = false;  // since the last call of Flow
   GLuint tex_ = 0;
@@ -2670,13 +2690,28 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
         const auto building = measure ? Qual_SessionMillis() : 0;
 #endif
         terrain_.SetLeafPitch(pitch);
-        terrain_.Build(s);
+        // Only a structural edit of the current room with a fully resident
+        // buffer can reuse bytes. Rebuild even if just one pit cell changed.
+        std::pair<int, int> patch{-1, -1};
+        const bool compare = attempt && s.indoors && terrain_.refused_ == 22 &&
+                             ground_.sent == terrain_.vertices().size();
+        terrain_.Build(s, compare ? &patch : nullptr);
 #ifdef POCKET_MEASURE
         if (measure) Qual_Work(s.indoors ? "room_mesh" : "outdoor_mesh", building);
         const auto sending = measure ? Qual_SessionMillis() : 0;
 #endif
-        ground_.sent = 0;
-        ground_.Send();
+        if (patch.first >= 0) {
+          glBindBuffer(GL_ARRAY_BUFFER, ground_.vbo);
+          glBufferSubData(GL_ARRAY_BUFFER, patch.first * sizeof(Vertex),
+                          (patch.second - patch.first) * sizeof(Vertex), terrain_.vertices().data() + patch.first);
+          CheckGraphics("room buffer patch");
+#ifdef POCKET_MEASURE
+          if (measure) Qual_Event("room_patch");
+#endif
+        } else {
+          ground_.sent = 0;
+          ground_.Send();
+        }
 #ifdef POCKET_MEASURE
         if (measure) Qual_Work("terrain_upload", sending);
 #endif
