@@ -10,19 +10,29 @@ import static org.junit.Assert.fail;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Activity;
+import android.content.ContentProvider;
+import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.ProviderInfo;
+import android.database.Cursor;
+import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.provider.OpenableColumns;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.Button;
 import java.io.ByteArrayOutputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -35,6 +45,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.LooperMode;
+import org.robolectric.shadows.ShadowContentResolver;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 30, qualifiers = "w960dp-h540dp-land")
@@ -61,7 +72,7 @@ public final class LauncherActivityTest {
         // without advancing simulated time indefinitely if the worker fails.
         for (int attempt = 0; attempt < 500; attempt++) {
             shadowOf(Looper.getMainLooper()).idle();
-            if (!work.checking && work.stage == null) {
+            if (!work.checking && !work.importing()) {
                 assertEquals(AppStorage.AssetStatus.MISSING, work.status);
                 return;
             }
@@ -112,6 +123,193 @@ public final class LauncherActivityTest {
         press(KeyEvent.KEYCODE_BUTTON_A);
         move(View.FOCUS_DOWN, "Run graphics check");
         move(View.FOCUS_DOWN, "Export latest recording");
+    }
+
+    private void focusSprite() {
+        focusExport();
+        move(View.FOCUS_DOWN, "Import Character Sprite");
+    }
+
+    private int pickSprite() {
+        press(KeyEvent.KEYCODE_BUTTON_A);
+        press(KeyEvent.KEYCODE_BUTTON_A);
+        var open = shadowOf(activity).getNextStartedActivityForResult();
+        assertNotNull(open);
+        assertNull("Duplicate picker", shadowOf(activity).getNextStartedActivityForResult());
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, open.intent.getAction());
+        assertEquals("*/*", open.intent.getType());
+        assertTrue(open.intent.hasCategory(Intent.CATEGORY_OPENABLE));
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, open.intent.getFlags());
+        return open.requestCode;
+    }
+
+    private void deliverSprite(int request, int result, Uri uri) throws InterruptedException {
+        controller.pause();
+        activity.onActivityResult(request, result, new Intent().setData(uri));
+        controller.resume();
+        awaitValidation();
+        assertFocus("Import Character Sprite");
+        assertNull(shadowOf(activity).getNextStartedActivityForResult());
+    }
+
+    private static final Uri SPRITE_DOC = Uri.parse("content://sprite.test/document/4835");
+
+    private static class SpriteProvider extends ContentProvider {
+        final Path document;
+        String name = "Finch.zspr";
+
+        SpriteProvider(Activity activity) {
+            document = activity.getCacheDir().toPath().resolve("input");
+            ProviderInfo info = new ProviderInfo();
+            info.authority = SPRITE_DOC.getAuthority();
+            attachInfo(activity.getApplicationContext(), info);
+            ShadowContentResolver.registerProviderInternal(info.authority, this);
+        }
+
+        @Override public boolean onCreate() { return true; }
+        @Override public String getType(Uri uri) { return "application/zip"; }
+        @Override public Cursor query(Uri uri, String[] projection, String where, String[] args, String order) {
+            assertFalse(Looper.getMainLooper().isCurrentThread());
+            assertArrayEquals(new String[]{OpenableColumns.DISPLAY_NAME}, projection);
+            MatrixCursor cursor = new MatrixCursor(projection);
+            cursor.addRow(new Object[]{name});
+            return cursor;
+        }
+        @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+            assertFalse(Looper.getMainLooper().isCurrentThread());
+            assertEquals("r", mode);
+            if (!Files.exists(document)) throw new FileNotFoundException(document.toString());
+            return ParcelFileDescriptor.open(document.toFile(), ParcelFileDescriptor.MODE_READ_ONLY);
+        }
+        @Override public Uri insert(Uri uri, ContentValues values) { throw new AssertionError(); }
+        @Override public int delete(Uri uri, String where, String[] args) { throw new AssertionError(); }
+        @Override public int update(Uri uri, ContentValues values, String where, String[] args) {
+            throw new AssertionError();
+        }
+    }
+
+    @Test public void spritePickerIgnoresCancelledLateAndNonDocumentResultsAcrossRotation() throws Exception {
+        SpriteProvider provider = new SpriteProvider(activity);
+        Files.write(provider.document, ZsprFixture.create(2));
+        focusSprite();
+        int request = pickSprite();
+        controller.recreate();
+        activity = controller.get();
+        deliverSprite(request, Activity.RESULT_CANCELED, SPRITE_DOC);
+        assertTrue(visible("Sprite import cancelled"));
+        deliverSprite(request, Activity.RESULT_OK, SPRITE_DOC);
+        assertTrue(visible("Sprite import cancelled"));
+        deliverSprite(pickSprite(), Activity.RESULT_OK, null);
+        assertTrue(visible("No document received"));
+        for (Uri uri : new Uri[]{Uri.fromFile(provider.document.toFile()), Uri.parse("content:///file")}) {
+            deliverSprite(pickSprite(), Activity.RESULT_OK, uri);
+            assertTrue(visible("Choose a .zspr document"));
+        }
+        assertFalse(Files.exists(activity.getFilesDir().toPath().resolve("figuren")));
+        press(KeyEvent.KEYCODE_BUTTON_B);
+        assertFocus("Settings");
+    }
+
+    @Test public void spriteImportUsesDocumentNameAndValidatedBytesWithoutChangingAnyAdventure() throws Exception {
+        Path files = activity.getFilesDir().toPath();
+        Path vanilla = files.resolve("adventures/vanilla/saves/sram.dat");
+        Path lab = files.resolve("adventures/qa-field/saves/sram.dat");
+        // A launcher storage check would remove this interrupted game setup.
+        Path stage = Files.createDirectories(files.resolve("engine/.game-import")).resolve("sentinel");
+        Files.write(stage, new byte[]{7});
+        Files.createDirectories(lab.getParent());
+        Files.write(vanilla, new byte[]{1, 2, 3});
+        Files.write(lab, new byte[]{4, 5, 6});
+        SpriteProvider provider = new SpriteProvider(activity);
+        byte[] sprite = ZsprFixture.create(2);
+        Files.write(provider.document, sprite);
+        focusSprite();
+        Path installed = files.resolve("figuren/Finch.zspr");
+        deliverSprite(pickSprite(), Activity.RESULT_CANCELED, SPRITE_DOC);
+        assertArrayEquals(new byte[]{7}, Files.readAllBytes(stage));
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            deliverSprite(pickSprite(), Activity.RESULT_OK, SPRITE_DOC);
+            assertTrue(visible("Finch is available"));
+            assertTrue(visible("Settings > Ground, Link > Look of Link"));
+            assertTrue(visible("Original"));
+            assertArrayEquals(sprite, Files.readAllBytes(installed));
+        }
+        provider.name = "../Outside.zspr";
+        deliverSprite(pickSprite(), Activity.RESULT_OK, SPRITE_DOC);
+        assertTrue(visible("Use a .zspr name"));
+        assertFalse(Files.exists(files.resolve("Outside.zspr")));
+        provider.name = "Other.zspr";
+        Files.write(provider.document, new byte[]{1, 2});
+        deliverSprite(pickSprite(), Activity.RESULT_OK, SPRITE_DOC);
+        assertTrue(visible("Choose a ZSPR version 1"));
+        assertFalse(Files.exists(files.resolve("figuren/Other.zspr")));
+        Files.delete(provider.document);
+        deliverSprite(pickSprite(), Activity.RESULT_OK, SPRITE_DOC);
+        assertTrue(visible("Sprite import failed"));
+        assertFalse(visible(provider.document.toString()));
+        // When supplied locally, verify the private sprite before sending it over the same provider.
+        String extra = System.getenv("HYRULE_TEST_ZSPR");
+        if (extra != null) {
+            Path source = Path.of(extra);
+            provider.name = source.getFileName().toString();
+            assertTrue(Files.size(source) <= 33000);
+            byte[] data = Files.readAllBytes(source);
+            String digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+            assertEquals(System.getenv("HYRULE_TEST_ZSPR_SHA256"), digest);
+            Files.write(provider.document, data);
+            deliverSprite(pickSprite(), Activity.RESULT_OK, SPRITE_DOC);
+            assertTrue(visible("is available"));
+            assertArrayEquals(data, Files.readAllBytes(files.resolve("figuren").resolve(provider.name)));
+            System.out.println("PASS private sprite via Android document provider, bytes=" + data.length + " " + digest);
+        }
+        assertArrayEquals(sprite, Files.readAllBytes(installed));
+        assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(vanilla));
+        assertArrayEquals(new byte[]{4, 5, 6}, Files.readAllBytes(lab));
+        assertArrayEquals(new byte[]{7}, Files.readAllBytes(stage));
+        assertFalse(Files.exists(vanilla.getParent().getParent().resolve("figuren")));
+        assertFalse(Files.exists(lab.getParent().getParent().resolve("figuren")));
+        LauncherWork work = (LauncherWork)activity.onRetainNonConfigurationInstance();
+        assertNull(work.result);
+        assertNull(work.labMessage);
+        controller.pause().resume();
+        awaitValidation();
+        assertFalse("Ordinary lifecycle checks still run", Files.exists(stage));
+    }
+
+    @Test public void backCancelsInFlightSpriteImportAfterRecreation() throws Exception {
+        CountDownLatch opened = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        SpriteProvider provider = new SpriteProvider(activity) {
+            @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+                opened.countDown();
+                try {
+                    if (!release.await(5, TimeUnit.SECONDS)) throw new FileNotFoundException();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new FileNotFoundException();
+                }
+                return super.openFile(uri, mode);
+            }
+        };
+        Files.write(provider.document, ZsprFixture.create(2));
+        focusSprite();
+        int request = pickSprite();
+        try {
+            controller.pause();
+            activity.onActivityResult(request, Activity.RESULT_OK, new Intent().setData(SPRITE_DOC));
+            controller.resume();
+            assertTrue(opened.await(2, TimeUnit.SECONDS));
+            controller.recreate();
+            activity = controller.get();
+            assertFocus("Cancel import");
+            press(KeyEvent.KEYCODE_BUTTON_B);
+        } finally {
+            release.countDown();
+        }
+        awaitValidation();
+        assertFocus("Import Character Sprite");
+        assertTrue(visible("Sprite import cancelled"));
+        assertFalse(Files.exists(activity.getFilesDir().toPath().resolve("figuren/Finch.zspr")));
     }
 
     private String chooseExportDestination(Uri destination) throws InterruptedException {

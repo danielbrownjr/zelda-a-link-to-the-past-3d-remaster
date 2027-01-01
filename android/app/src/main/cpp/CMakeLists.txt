@@ -24,5 +24,7 @@ target_compile_features(pocket_hyrule PRIVATE c_std_17 cxx_std_17)
 set_source_files_properties("${engine}/hd2d/rooms.cpp" "${engine}/hd2d/terrain.cpp"
     "${engine}/hd2d/scene.c" "${engine}/hd2d/renderer.cpp" PROPERTIES
     COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+set_source_files_properties("${engine}/hd2d/figures.c" PROPERTIES
+    COMPILE_DEFINITIONS POCKET_HYRULE_ANDROID_FIGURES=1)
 target_compile_definitions(pocket_hyrule PRIVATE SYSTEM_VOLUME_MIXER_AVAILABLE=0)
 target_link_libraries(pocket_hyrule PRIVATE SDL2::SDL2 android log m)

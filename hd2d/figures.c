@@ -5,6 +5,11 @@
 #include <io.h>
 #else
 #include <dirent.h>
+#ifdef POCKET_HYRULE_ANDROID_FIGURES
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #endif
 #include "hd2d/figures.h"
 #include "hd2d/settings.h"
@@ -31,13 +36,55 @@ static bool Fits(const uint8 *d, size_t length) {
          (uint64)ReadLe32(d + 9) + kPixels <= length && (uint64)ReadLe32(d + 15) + 124 <= length;
 }
 
-static void Add(const char *file) {
+#ifdef POCKET_HYRULE_ANDROID_FIGURES
+// The launcher validates the complete document before publication. Recheck
+// bounds and checksum on startup so a damaged copy falls back to Original.
+static uint8 *ReadInstalled(int directory, const char *file, size_t *length) {
+  int fd = openat(directory, file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) return NULL;
+  struct stat st;
+  uint8 *d = NULL;
+  if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+      st.st_size >= 29 + 5 + kPixels + 124 && st.st_size <= 29 + 4096 + kPixels + 124) {
+    size_t n = (size_t)st.st_size;
+    d = malloc(n);
+    if (d) {
+      size_t got = 0;
+      while (got < n) {
+        ssize_t count = read(fd, d + got, n - got);
+        if (count <= 0) break;
+        got += count;
+      }
+      uint16 sum = 0;
+      for (size_t i = 0; i < got; i++) sum += d[i];
+      if (got == n && Fits(d, n) && d[4] == 1 && ReadLe16(d + 21) == 1 &&
+          ReadLe16(d + 19) == 124 && ReadLe32(d + 9) == n - 124 - kPixels &&
+          ReadLe32(d + 15) == n - 124 && ReadLe16(d + 5) == sum &&
+          (ReadLe16(d + 7) ^ sum) == 0xffff) {
+        *length = n;
+      } else {
+        free(d);
+        d = NULL;
+      }
+    }
+  }
+  close(fd);
+  return d;
+}
+#endif
+
+static void Add(int directory, const char *file) {
   const size_t n = strlen(file);
   if (g_count >= kMost || n < 6 || n - 5 >= sizeof(((Figure*)0)->name) || (strcmp(file + n - 5, ".zspr") && strcmp(file + n - 5, ".ZSPR"))) return;
+  size_t length = 0;
+#ifdef POCKET_HYRULE_ANDROID_FIGURES
+  uint8 *d = ReadInstalled(directory, file, &length);
+#else
+  (void)directory;
   char path[300];
   snprintf(path, sizeof(path), "figuren/%s", file);
-  size_t length = 0;
   uint8 *d = ReadRegularFileBounded(path, kMaxFigure, &length);
+#endif
   if (Fits(d, length)) {
     const uint32 at = ReadLe32(d + 9), colours = ReadLe32(d + 15);
     Figure *f = calloc(1, sizeof(Figure));
@@ -69,10 +116,20 @@ void LinkFigures_Load(void) {
 #ifdef _WIN32
   struct _finddata_t e;
   intptr_t h = _findfirst("figuren/*.zspr", &e);
-  if (h != -1) { do Add(e.name); while (!_findnext(h, &e)); _findclose(h); }
+  if (h != -1) { do Add(-1, e.name); while (!_findnext(h, &e)); _findclose(h); }
 #else
+#ifdef POCKET_HYRULE_ANDROID_FIGURES
+  // EnterAdventure has selected files/adventures/<id>. Only the immutable
+  // library is shared. All settings and saves stay relative to that profile.
+  int directory = open("../../figuren", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (directory < 0) return;
+  DIR *dir = fdopendir(directory);
+  if (!dir) close(directory);
+#else
+  int directory = -1;
   DIR *dir = opendir("figuren");
-  if (dir) { for (struct dirent *e; (e = readdir(dir)) != NULL; ) Add(e->d_name); closedir(dir); }
+#endif
+  if (dir) { for (struct dirent *e; (e = readdir(dir)) != NULL; ) Add(directory, e->d_name); closedir(dir); }
 #endif
 }
 
@@ -134,7 +191,26 @@ int *LinkFigures_Chosen(void) {
   if (main_module_index < 5 || main_module_index == 20) return &p->figure;  // the title, a new name, the story
   return srm_var1 == 2 || srm_var1 == 4 || srm_var1 == 6 ? &p->figure_of[srm_var1 / 2 - 1] : &p->figure;
 }
-void LinkFigures_Again(void) { LinkFigures_Use(LinkFigures_Find(*LinkFigures_Chosen())); }
+void LinkFigures_Again(void) {
+  int id = *LinkFigures_Chosen(), index = LinkFigures_Find(id);
+  LinkFigures_Use(index);
+#ifdef POCKET_HYRULE_ANDROID_FIGURES
+  // After a snapshot restore the old palette may belong to a missing file.
+  // Recolour cannot identify that palette. Repair only settled gameplay
+  // colours, leaving transitions, electric gear and file portraits alone.
+  if (!id || index || !g_count || !g_zenv.ppu || nmi_disable_core_updates ||
+      main_module_index < 5 || main_module_index == 20 || link_armor > 2 || link_item_gloves > 2) return;
+  uint16 *aux = aux_palette_buffer + 0xf1, *main = main_palette_buffer + 0xf1;
+  uint16 *screen = g_zenv.ppu->cgram + 0xf1;
+  if (memcmp(aux, main, 30) || memcmp(aux, screen, 30) ||
+      !memcmp(aux, kPalette_ArmorAndGloves + 60, 30)) return;
+  int mail = link_is_bunny_mirror ? 3 : link_armor;
+  memcpy(aux, kPalette_ArmorAndGloves + mail * 15, 30);
+  if (mail != 3 && link_item_gloves) aux[12] = kGlovesColor[link_item_gloves - 1];
+  memcpy(main, aux, 30);
+  memcpy(screen, aux, 30);
+#endif
+}
 
 // The first file has his usual tiles. The others take those of the sword and of what he holds: here nobody
 // uses them, and in the game they are filled anew in every frame.

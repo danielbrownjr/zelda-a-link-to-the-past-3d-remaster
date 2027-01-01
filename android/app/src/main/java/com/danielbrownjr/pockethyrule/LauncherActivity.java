@@ -30,12 +30,13 @@ import java.util.concurrent.Executors;
 
 public final class LauncherActivity extends Activity {
     private static final int PICK = 1, SESSION = 2, CREATE_REPORT = 3, PICK_LAB = 4, LAB_SESSION = 5;
+    private static final int PICK_SPRITE = 6;
     private static final int LAB_IMPORT = View.generateViewId(), FIELD = View.generateViewId();
     private static final int ROUTES = View.generateViewId();
     private static final int PLAY = View.generateViewId(), IMPORT = View.generateViewId();
     private static final int SETTINGS = View.generateViewId(), AUDIO = View.generateViewId();
     private static final int GRAPHICS = View.generateViewId(), BACK = View.generateViewId();
-    private static final int EXPORT = View.generateViewId();
+    private static final int EXPORT = View.generateViewId(), SPRITE = View.generateViewId();
     private static final String MUTE = "mute";
     private final ExecutorService transfers = Executors.newSingleThreadExecutor();
     private final ArrayList<Button> actions = new ArrayList<>();
@@ -43,7 +44,8 @@ public final class LauncherActivity extends Activity {
     private LauncherWork work;
     private SharedPreferences settings;
     private LinearLayout content;
-    private boolean preferences, launching, picking, returned, exporting, resumed;
+    private boolean preferences, launching, returned, exporting, resumed, spriteReturn;
+    private int picker;
     private String notice, exportMessage;
     private int nextFocus = View.NO_ID;
 
@@ -57,7 +59,7 @@ public final class LauncherActivity extends Activity {
         if (state != null) {
             preferences = state.getBoolean("settings");
             launching = state.getBoolean("launching");
-            picking = state.getBoolean("picking");
+            picker = state.getInt("picker");
             nextFocus = state.getInt("focus", View.NO_ID);
         }
 
@@ -101,7 +103,10 @@ public final class LauncherActivity extends Activity {
         super.onResume();
         resumed = true;
         getSystemService(InputManager.class).registerInputDeviceListener(secret, null);
-        if (!launching && !picking) work.check();
+        // Returning from the sprite picker alone must not start game cleanup or save migration.
+        if (!launching && picker == 0 && (!spriteReturn || work.status == AppStorage.AssetStatus.CHECKING))
+            work.check();
+        spriteReturn = false;
         render();
     }
 
@@ -114,7 +119,7 @@ public final class LauncherActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putBoolean("settings", preferences);
-        state.putBoolean("picking", picking);
+        state.putInt("picker", picker);
         state.putBoolean("launching", launching);
         if (content.findFocus() != null) state.putInt("focus", content.findFocus().getId());
         super.onSaveInstanceState(state);
@@ -135,8 +140,8 @@ public final class LauncherActivity extends Activity {
     }
 
     private boolean home() {
-        return resumed && !launching && !picking && !preferences && !work.laboratory &&
-                !exporting && work.stage == null && work.labJob == null;
+        return resumed && !launching && picker == 0 && !preferences && !work.laboratory &&
+                !exporting && !work.importing();
     }
 
     private void openLab() {
@@ -154,24 +159,26 @@ public final class LauncherActivity extends Activity {
         render();
     }
 
-    private void pick() {
-        if (picking || launching || work.stage != null || work.labJob != null || work.checking) return;
+    private void pick(int request) {
+        if (picker != 0 || launching || work.importing() || work.checking) return;
+        if (request == PICK_SPRITE && exporting) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
                 .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        picking = true;
+        picker = request;
         notice = null;
-        work.result = null;
+        if (request == PICK_SPRITE) work.spriteMessage = null;
+        else work.result = null;
         try {
-            startActivityForResult(intent, work.laboratory ? PICK_LAB : PICK);
+            startActivityForResult(intent, request);
         } catch (ActivityNotFoundException | SecurityException error) {
-            picking = false;
+            picker = 0;
             notice = "Android’s file picker is unavailable. Enable the Files app and try again.";
             render();
         }
     }
 
     private void exportRecording() {
-        if (picking || launching || exporting || work.stage != null) return;
+        if (picker != 0 || launching || exporting || work.importing()) return;
         exporting = true;
         Context app = getApplicationContext();
         transfers.execute(() -> {
@@ -179,7 +186,7 @@ public final class LauncherActivity extends Activity {
                 DiagnosticStore.Export copy = DiagnosticStore.prepareExport(app, System.currentTimeMillis());
                 runOnUiThread(() -> {
                     exporting = false;
-                    if (!resumed || isFinishing() || !preferences || launching || picking) return;
+                    if (!resumed || isFinishing() || !preferences || launching || picker != 0) return;
                     if (copy == null) {
                         exportNotice("No recording yet. Start recording from the in-game menu.");
                         return;
@@ -190,12 +197,12 @@ public final class LauncherActivity extends Activity {
                             .putExtra(Intent.EXTRA_TITLE, copy.title)
                             .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                     work.pendingExport = copy;
-                    picking = true;
+                    picker = CREATE_REPORT;
                     try {
                         startActivityForResult(create, CREATE_REPORT);
                     } catch (ActivityNotFoundException | SecurityException error) {
                         work.pendingExport = null;
-                        picking = false;
+                        picker = 0;
                         exportNotice("Android’s file picker is unavailable. Enable Files and try again.");
                     }
                 });
@@ -230,8 +237,20 @@ public final class LauncherActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == PICK_LAB) {
-            picking = false;
+        // Only the outstanding picker can deliver a document, including after rotation.
+        if (request == PICK || request == PICK_LAB || request == PICK_SPRITE || request == CREATE_REPORT) {
+            if (request != picker) return;
+            picker = 0;
+        }
+        if (request == PICK_SPRITE) {
+            if (!preferences || work.laboratory) return;
+            spriteReturn = !resumed;
+            nextFocus = SPRITE;
+            if (result != RESULT_OK) work.spriteMessage = LauncherWork.SPRITE_CANCELLED;
+            else if (data == null || data.getData() == null)
+                work.spriteMessage = "No document received. Choose a .zspr file in Android Files.";
+            else work.importSprite(getApplicationContext(), data.getData());
+        } else if (request == PICK_LAB) {
             // Never send a late lab result to the game-data importer.
             if (!work.laboratory) return;
             nextFocus = LAB_IMPORT;
@@ -239,7 +258,6 @@ public final class LauncherActivity extends Activity {
             if (selection == null) work.labMessage = "Import cancelled. No saves changed.";
             else work.importLab(selection);
         } else if (request == PICK) {
-            picking = false;
             Uri selection = result == RESULT_OK && data != null ? data.getData() : null;
             if (selection == null) {
                 notice = "Nothing imported. Your data is unchanged.";
@@ -248,7 +266,6 @@ public final class LauncherActivity extends Activity {
                 work.install(selection);
             }
         } else if (request == CREATE_REPORT) {
-            picking = false;
             nextFocus = EXPORT;
             DiagnosticStore.Export copy = work.pendingExport;
             work.pendingExport = null;
@@ -275,10 +292,10 @@ public final class LauncherActivity extends Activity {
     }
 
     private void startEngine(boolean graphicsCheck, LabBank bank) {
-        if (work.labJob != null || work.laboratory != (bank != null) ||
+        if (work.laboratory != (bank != null) ||
                 (bank != null && (!work.ready(bank) || graphicsCheck))) return;
         secret.reset();
-        if (launching || picking || work.stage != null || work.checking ||
+        if (launching || picker != 0 || work.importing() || work.checking ||
                 (!graphicsCheck && work.status != AppStorage.AssetStatus.READY)) return;
         launching = true;
         work.result = null;
@@ -308,7 +325,7 @@ public final class LauncherActivity extends Activity {
         if (work.labMessage != null) text(work.labMessage, 15, R.color.hyrule_focus);
         if (work.checking) text("Checking private storage…", 16, R.color.hyrule_muted);
         else {
-            action(LAB_IMPORT, "Import QA save bank", this::pick);
+            action(LAB_IMPORT, "Import QA save bank", () -> pick(PICK_LAB));
             text("Choose one original QA-01 sram.dat from the unpacked kit. Existing banks stay intact.",
                     14, R.color.hyrule_muted);
             boolean ready = work.status == AppStorage.AssetStatus.READY;
@@ -354,6 +371,11 @@ public final class LauncherActivity extends Activity {
             content.addView(progress, -1, dp(24));
             if (!work.cancelling() && work.stage != GameImport.Stage.INSTALLING)
                 action(BACK, "Cancel import", work::cancel);
+        } else if (work.spriteJob != null) {
+            text("Import Character Sprite", 24, R.color.hyrule_text);
+            text(work.cancelling() ? "Cancelling…" : "Checking the selected sprite…", 16, R.color.hyrule_muted);
+            if (!work.cancelling()) action(BACK, "Cancel import", work::cancel);
+            nextFocus = SPRITE;
         } else if (work.laboratory) {
             labPage();
         } else if (preferences) {
@@ -365,6 +387,10 @@ public final class LauncherActivity extends Activity {
             });
             action(GRAPHICS, "Run graphics check", () -> startEngine(true));
             action(EXPORT, "Export latest recording", this::exportRecording);
+            action(SPRITE, "Import Character Sprite", () -> pick(PICK_SPRITE));
+            text(work.spriteMessage == null
+                    ? "Choose a .zspr file. You select the character separately for each save in Look of Link."
+                    : work.spriteMessage, 14, work.spriteMessage == null ? R.color.hyrule_muted : R.color.hyrule_focus);
             action(BACK, "Back", () -> showSettings(false));
             if (exportMessage != null) text(exportMessage, 14, R.color.hyrule_focus);
             if (notice != null) text(notice, 14, R.color.hyrule_focus);
@@ -390,7 +416,7 @@ public final class LauncherActivity extends Activity {
             if (work.status == AppStorage.AssetStatus.UNAVAILABLE)
                 action(IMPORT, "Retry setup", work::check);
             else if (work.status != AppStorage.AssetStatus.CHECKING)
-                action(IMPORT, ready ? "Reimport game data" : "Import game", this::pick);
+                action(IMPORT, ready ? "Reimport game data" : "Import game", () -> pick(PICK));
             if (work.status != AppStorage.AssetStatus.CHECKING)
                 action(SETTINGS, "Settings", () -> showSettings(true));
         }
@@ -445,7 +471,7 @@ public final class LauncherActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (work.stage != null || work.labJob != null) work.cancel();
+        if (work.importing()) work.cancel();
         else if (work.laboratory) exitLab();
         else if (preferences) showSettings(false);
         else super.onBackPressed();

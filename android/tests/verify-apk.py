@@ -185,6 +185,7 @@ def inventory(archive, label, needed):
 def payload(archive):
     needed = set()
     names = inventory(archive, "APK", needed)
+    require(not any(n.lower().endswith(".zspr") for n in names), "unexpected bundled sprite")
     assets = ARCHIVES | BOOTSTRAP | {"cacert.pem"}
     expected = {PREFIX + name for name in assets | {"build.json"}} | LICENSES | LIBRARIES
     exact("APK assets and libraries", {n for n in names if n.startswith(("assets/", "lib/"))
@@ -251,7 +252,7 @@ def main(apk, reference=None):
         dex = [archive.read(n) for n in archive.namelist() if re.fullmatch(r"classes\d*\.dex", n)]
         for cls in ("EngineActivity", "LauncherActivity", "NativeDiagnostics", "GameDiagnostics",
                     "RecordingTimestamp", "GameMenu", "ThumbButtons", "DiagnosticStore", "GameImport", "AdventureStore",
-                    "LabBank", "LabGesture"):
+                    "LabBank", "LabGesture", "CharacterSprites"):
             name = f"L{PACKAGE.replace('.', '/')}/{cls};".encode()
             require(any(name in data for data in dex), f"missing {cls}")
         revision = os.environ.get("QUALIFICATION_COMMIT")

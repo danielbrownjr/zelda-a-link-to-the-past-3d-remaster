@@ -2,10 +2,8 @@
 
 [Quick Draw](../../docs/quick-draw.md) keeps the [standalone installation and save layout](../../docs/android-standalone.md).
 Update alpha.5.6 (code 13) over the matching debug-signed alpha.5.5 performance build (code 11).
-The separate ART-02 candidate uses code 12 and the same package ID. If ART-02 is installed,
-pause and coordinate the test track first. This build excludes ART-02 and a normal return
-to a lower code can be blocked. Stop on a signature mismatch and keep the existing app and data.
-Continue uses the existing vanilla profile.
+The [character sprite importer](../../docs/android-character-sprites.md) uses a shared library and a per-save selection.
+Stop on a signature mismatch and keep the existing app and data. Continue uses the existing vanilla profile.
 The alpha.3 Android gameplay defaults remain in effect. They exchange A with B and X with Y relative to alpha.2.
 Explicit gamepad maps, keyboard controls, desktop defaults, launcher confirm and back,
 and the separate graphics check retain their existing mappings.
