@@ -14,6 +14,13 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
@@ -28,6 +35,8 @@ final class DiagnosticStore {
     private static final long SYNC_MS = 10_000;
     private static final Pattern LABEL = Pattern.compile("[a-zA-Z0-9 ._()+,-]{1,96}");
     private static final Pattern GLES = Pattern.compile("^(?:OpenGL ES )?[0-9]+\\.[0-9]+(?:\\.[0-9]+)?");
+    private static final DateTimeFormatter UTC = DateTimeFormatter
+            .ofPattern("uuuuMMdd'T'HHmmss'Z'", Locale.ROOT).withZone(ZoneOffset.UTC);
     private static final String[] STATS = {
             "steps", "presented", "skipped", "intervals", "over_budget", "long_frames",
             "duration_ms", "steps_per_sec", "presented_per_sec", "mean_ms", "p50_ms",
@@ -64,6 +73,10 @@ final class DiagnosticStore {
     }
 
     static DiagnosticStore start(Context context, Display display, long sessionMs) {
+        return start(context, display, sessionMs, System.currentTimeMillis());
+    }
+
+    static DiagnosticStore start(Context context, Display display, long sessionMs, long utcMs) {
         DiagnosticStore store = new DiagnosticStore();
         try {
             Path dir = directory(context);
@@ -82,7 +95,10 @@ final class DiagnosticStore {
             store.status = "Recording";
             JSONObject current = mode(display);
             store.lastDisplay = current == null ? null : current.toString();
+            // UTC labels this file only. The overlay and every interval still use sessionMs.
             store.append(row("recording_start", sessionMs)
+                    .put("start_utc_ms", utcMs)
+                    .put("recording_id", hex(UUID.randomUUID().getLeastSignificantBits()))
                     .put("model", label(Build.MODEL)).put("android", label(Build.VERSION.RELEASE))
                     .put("sdk", Build.VERSION.SDK_INT).put("version_name", BuildConfig.VERSION_NAME)
                     .put("version_code", BuildConfig.VERSION_CODE).put("build", BuildConfig.QUALIFICATION_BUILD)
@@ -321,15 +337,66 @@ final class DiagnosticStore {
         return null;
     }
 
-    static boolean available(Context context) throws IOException {
-        return latest(context) != null;
+    private static String hex(long bits) {
+        return String.format(Locale.ROOT, "%016x", bits);
     }
 
-    /** Runs only after a successful ACTION_CREATE_DOCUMENT result, on a launcher worker. */
-    static void exportLatest(Context context, Uri destination) throws IOException {
-        if (!"content".equals(destination.getScheme())) throw new IOException("Invalid destination");
+    private static String title(byte[] data, int end, long exportUtcMs) throws IOException {
+        int length = 0;
+        while (length < end && data[length] != '\n') length++;
+        if (length > 4096) throw new IOException("Invalid recording header");
+        try {
+            JSONObject header = new JSONObject(new String(data, 0, length, StandardCharsets.UTF_8));
+            if (!"recording_start".equals(header.optString("kind"))) throw new IOException("Missing start");
+            String version = header.optString("version_name", "");
+            if (version.length() > 48 || !version.matches("[0-9A-Za-z]+([.-][0-9A-Za-z]+)*"))
+                version = "unknown";
+            else if (version.startsWith("0.1.0-alpha.")) version = version.substring("0.1.0-".length());
+
+            long start = header.optLong("start_utc_ms", -1);
+            String time = start >= 0 ? UTC.format(Instant.ofEpochMilli(start))
+                    : "exported-" + UTC.format(Instant.ofEpochMilli(exportUtcMs));
+            String id = header.optString("recording_id", "");
+            if (!id.matches("[a-f0-9]{16}")) {
+                // Older recordings have no random tag. Keep the same short content
+                // fingerprint even when the picker opens on a different day.
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                digest.update(data, 0, end);
+                id = hex(ByteBuffer.wrap(digest.digest()).getLong());
+            }
+            return "PocketHyrule-" + version + "-" + time + "-" + id + "-diagnostics.jsonl";
+        } catch (JSONException | NoSuchAlgorithmException error) {
+            throw new IOException("Invalid recording header", error);
+        }
+    }
+
+    // Pin the bounded, complete rows to their proposed title while the picker is open.
+    // Slot 0 may later refer to a different recording.
+    static final class Export {
+        final String title;
+        private final byte[] data;
+        private final int end;
+
+        private Export(byte[] data, int end, long exportUtcMs) throws IOException {
+            this.data = data;
+            this.end = end;
+            title = title(data, end, exportUtcMs);
+        }
+
+        // The launcher uses a new ACTION_CREATE_DOCUMENT result for every copy.
+        void write(Context context, Uri destination) throws IOException {
+            if (!"content".equals(destination.getScheme())) throw new IOException("Invalid destination");
+            try (OutputStream out = context.getContentResolver().openOutputStream(destination, "wt")) {
+                if (out == null) throw new IOException("No destination stream");
+                out.write(data, 0, end);
+                out.flush();
+            }
+        }
+    }
+
+    static Export prepareExport(Context context, long exportUtcMs) throws IOException {
         Path source = latest(context);
-        if (source == null) throw new IOException("No recording");
+        if (source == null) return null;
         byte[] data;
         try (FileChannel input = FileChannel.open(source, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             long length = input.size();
@@ -344,10 +411,6 @@ final class DiagnosticStore {
         int end = data.length;
         while (end > 0 && data[end - 1] != '\n') end--;
         if (end == 0) throw new IOException("No complete records");
-        try (OutputStream out = context.getContentResolver().openOutputStream(destination, "wt")) {
-            if (out == null) throw new IOException("No destination stream");
-            out.write(data, 0, end);
-            out.flush();
-        }
+        return new Export(data, end, exportUtcMs);
     }
 }

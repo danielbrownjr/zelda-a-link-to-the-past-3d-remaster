@@ -21,6 +21,7 @@ final class LauncherWork {
     LabBank.Import labJob;
     String session = "", graphics = "";
     AppStorage.AssetStatus status = AppStorage.AssetStatus.CHECKING;
+    DiagnosticStore.Export pendingExport;
     GameImport.Stage stage;
     GameImport.Result result;
 

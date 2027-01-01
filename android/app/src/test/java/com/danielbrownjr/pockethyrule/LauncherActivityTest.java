@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -113,7 +114,7 @@ public final class LauncherActivityTest {
         move(View.FOCUS_DOWN, "Export latest recording");
     }
 
-    private void chooseExportDestination(Uri destination) throws InterruptedException {
+    private String chooseExportDestination(Uri destination) throws InterruptedException {
         press(KeyEvent.KEYCODE_BUTTON_A);
         press(KeyEvent.KEYCODE_BUTTON_A);
         awaitExport(() -> shadowOf(activity).peekNextStartedActivityForResult() != null);
@@ -122,7 +123,9 @@ public final class LauncherActivityTest {
         assertEquals(Intent.ACTION_CREATE_DOCUMENT, create.intent.getAction());
         assertEquals("application/x-ndjson", create.intent.getType());
         assertTrue(create.intent.hasCategory(Intent.CATEGORY_OPENABLE));
-        assertEquals("PocketHyrule-diagnostics.jsonl", create.intent.getStringExtra(Intent.EXTRA_TITLE));
+        String title = create.intent.getStringExtra(Intent.EXTRA_TITLE);
+        assertNotNull(title);
+        assertTrue(title, title.matches("PocketHyrule-[0-9A-Za-z.-]+-(exported-)?[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}-diagnostics\\.jsonl"));
         assertEquals(Intent.FLAG_GRANT_WRITE_URI_PERMISSION, create.intent.getFlags() &
                 (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
                         Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION));
@@ -131,6 +134,28 @@ public final class LauncherActivityTest {
                 Activity.RESULT_OK, destination == null ? null : new Intent().setData(destination));
         controller.resume();
         awaitValidation();
+        return title;
+    }
+
+    @Test public void pickerKeepsRecordingIdentityThroughCancelRepeatRotationAndLegacyExport()
+            throws Exception {
+        long start = Instant.parse("2027-01-01T18:22:14Z").toEpochMilli();
+        DiagnosticStore.start(activity, null, 250, start).close(400);
+        focusExport();
+        String prefix = "PocketHyrule-" + BuildConfig.VERSION_NAME.replace("0.1.0-", "") + "-20270101T182214Z-";
+        String first = chooseExportDestination(null);
+        assertTrue(first.startsWith(prefix));
+        assertFocus("Export latest recording");
+        assertEquals(first, chooseExportDestination(null));
+        DiagnosticStore.start(activity, null, 250, start).close(400);
+        String second = chooseExportDestination(null);
+        assertTrue(second.startsWith(prefix));
+        assertFalse(first.equals(second));
+        Path latest = activity.getFilesDir().toPath().resolve("diagnostics/recording-0.jsonl");
+        Files.write(latest, ("{\"v\":1,\"kind\":\"recording_start\",\"t_ms\":5,"
+                + "\"version_name\":\"0.1.0-alpha.5.5\"}\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(chooseExportDestination(null).startsWith("PocketHyrule-alpha.5.5-exported-"));
+        assertFocus("Export latest recording");
     }
 
     @Test public void latestRecordingRequiresExplicitDestinationAndSurvivesCancellationAndFailure()
@@ -144,7 +169,7 @@ public final class LauncherActivityTest {
         shadowOf(activity.getContentResolver()).registerOutputStreamSupplier(selected, () -> copy);
         focusExport();
         assertNull(shadowOf(activity).getNextStartedActivityForResult());
-        chooseExportDestination(null);
+        String proposed = chooseExportDestination(null);
         assertTrue(visible("Export cancelled"));
         assertEquals(0, copy.size());
         assertFocus("Export latest recording");
@@ -152,12 +177,20 @@ public final class LauncherActivityTest {
         shadowOf(activity.getContentResolver()).registerOutputStreamSupplier(denied, () -> new OutputStream() {
             @Override public void write(int value) throws IOException { throw new IOException("full"); }
         });
-        chooseExportDestination(denied);
+        assertEquals(proposed, chooseExportDestination(denied));
         awaitExport(() -> visible("Export failed"));
         assertArrayEquals(expected, Files.readAllBytes(latest));
         assertFocus("Export latest recording");
-        chooseExportDestination(selected);
+        assertEquals(proposed, chooseExportDestination(selected));
         awaitExport(() -> visible("Latest recording exported"));
+        assertArrayEquals(expected, copy.toByteArray());
+        assertFocus("Export latest recording");
+        Uri another = Uri.parse("content://local/second-copy");
+        ByteArrayOutputStream repeat = new ByteArrayOutputStream();
+        shadowOf(activity.getContentResolver()).registerOutputStreamSupplier(another, () -> repeat);
+        assertEquals(proposed, chooseExportDestination(another));
+        awaitExport(() -> repeat.size() > 0 && visible("Latest recording exported"));
+        assertArrayEquals(expected, repeat.toByteArray());
         assertArrayEquals(expected, copy.toByteArray());
         assertArrayEquals(expected, Files.readAllBytes(latest));
         press(KeyEvent.KEYCODE_BUTTON_B);

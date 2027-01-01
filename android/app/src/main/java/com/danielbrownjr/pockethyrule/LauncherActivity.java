@@ -176,23 +176,25 @@ public final class LauncherActivity extends Activity {
         Context app = getApplicationContext();
         transfers.execute(() -> {
             try {
-                boolean available = DiagnosticStore.available(app);
+                DiagnosticStore.Export copy = DiagnosticStore.prepareExport(app, System.currentTimeMillis());
                 runOnUiThread(() -> {
                     exporting = false;
                     if (!resumed || isFinishing() || !preferences || launching || picking) return;
-                    if (!available) {
+                    if (copy == null) {
                         exportNotice("No recording yet. Start recording from the in-game menu.");
                         return;
                     }
                     Intent create = new Intent(Intent.ACTION_CREATE_DOCUMENT)
                             .addCategory(Intent.CATEGORY_OPENABLE)
                             .setType("application/x-ndjson")
-                            .putExtra(Intent.EXTRA_TITLE, "PocketHyrule-diagnostics.jsonl")
+                            .putExtra(Intent.EXTRA_TITLE, copy.title)
                             .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    work.pendingExport = copy;
                     picking = true;
                     try {
                         startActivityForResult(create, CREATE_REPORT);
                     } catch (ActivityNotFoundException | SecurityException error) {
+                        work.pendingExport = null;
                         picking = false;
                         exportNotice("Android’s file picker is unavailable. Enable Files and try again.");
                     }
@@ -211,13 +213,13 @@ public final class LauncherActivity extends Activity {
         render();
     }
 
-    private void writeRecording(Uri destination) {
+    private void writeRecording(DiagnosticStore.Export copy, Uri destination) {
         exporting = true;
         exportMessage = "Exporting the latest recording…";
         Context app = getApplicationContext();
         transfers.execute(() -> {
             try {
-                DiagnosticStore.exportLatest(app, destination);
+                copy.write(app, destination);
                 runOnUiThread(() -> exportNotice("Latest recording exported."));
             } catch (IOException | RuntimeException error) {
                 runOnUiThread(() -> exportNotice(
@@ -248,9 +250,12 @@ public final class LauncherActivity extends Activity {
         } else if (request == CREATE_REPORT) {
             picking = false;
             nextFocus = EXPORT;
+            DiagnosticStore.Export copy = work.pendingExport;
+            work.pendingExport = null;
             Uri destination = result == RESULT_OK && data != null ? data.getData() : null;
             if (destination == null) exportMessage = "Export cancelled. Your private recording is unchanged.";
-            else writeRecording(destination);
+            else if (copy == null) exportMessage = "Export interrupted. Choose Export again.";
+            else writeRecording(copy, destination);
         } else if (request == LAB_SESSION) {
             launching = false;
             work.laboratory = false;

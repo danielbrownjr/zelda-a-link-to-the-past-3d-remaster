@@ -15,7 +15,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Before;
@@ -43,7 +46,7 @@ public final class DiagnosticStoreTest {
 
     @Test public void keepsOnlyExplicitDiagnosticFieldsAndSealedWindows() throws Exception {
         Display display = context.getSystemService(WindowManager.class).getDefaultDisplay();
-        assertFalse(DiagnosticStore.available(context));
+        assertNull(DiagnosticStore.prepareExport(context, 0));
         assertFalse(Files.exists(recordings));
         DiagnosticStore store = DiagnosticStore.start(context, display, 100);
         assertTrue(store.isRecording());
@@ -226,9 +229,58 @@ public final class DiagnosticStoreTest {
         Uri uri = Uri.parse("content://test/selected");
         ByteArrayOutputStream target = new ByteArrayOutputStream();
         shadowOf(context.getContentResolver()).registerOutputStreamSupplier(uri, () -> target);
-        DiagnosticStore.exportLatest(context, uri);
+        DiagnosticStore.prepareExport(context, 0).write(context, uri);
         assertArrayEquals(complete, target.toByteArray());
         assertTrue(Files.size(latest) > complete.length);
+    }
+
+    @Test public void usesRecordingUtcAndStableIdentityEvenWithIdenticalStartClocks() throws Exception {
+        long utc = Instant.parse("2027-01-01T18:22:14.999Z").toEpochMilli();
+        DiagnosticStore.start(context, null, 12345, utc).close(12600);
+        JSONObject start = new JSONObject(Files.readAllLines(latest).get(0));
+        assertEquals(utc, start.getLong("start_utc_ms"));
+        assertEquals(12345, start.getLong("t_ms"));
+        String id = start.getString("recording_id");
+        assertTrue(id.matches("[0-9a-f]{16}"));
+        String prefix = "PocketHyrule-" + BuildConfig.VERSION_NAME.replace("0.1.0-", "") + "-20270101T182214Z-";
+        String expected = prefix + id + "-diagnostics.jsonl";
+        byte[] original = Files.readAllBytes(latest);
+        DiagnosticStore.Export pending = DiagnosticStore.prepareExport(context, utc + 5000);
+        assertEquals(expected, pending.title);
+
+        Locale locale = Locale.getDefault();
+        TimeZone zone = TimeZone.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("ar-EG"));
+            TimeZone.setDefault(TimeZone.getTimeZone("Pacific/Kiritimati"));
+            assertEquals(expected, DiagnosticStore.prepareExport(context, 0).title);
+            DiagnosticStore.start(context, null, 12345, utc).close(12600);
+            String second = DiagnosticStore.prepareExport(context, 10).title;
+            assertTrue(second.startsWith(prefix));
+            assertNotEquals(expected, second);
+        } finally {
+            Locale.setDefault(locale);
+            TimeZone.setDefault(zone);
+        }
+
+        // A second recording rotated the slots while the destination picker was open.
+        Uri chosen = Uri.parse("content://local/original");
+        ByteArrayOutputStream copy = new ByteArrayOutputStream();
+        shadowOf(context.getContentResolver()).registerOutputStreamSupplier(chosen, () -> copy);
+        pending.write(context, chosen);
+        assertArrayEquals(original, copy.toByteArray());
+    }
+
+    @Test public void labelsHistoricalExportTimeAndKeepsItsOriginalVersionAndFingerprint() throws Exception {
+        Files.createDirectories(recordings);
+        String old = "{\"v\":1,\"kind\":\"recording_start\",\"t_ms\":500,\"version_name\":\"0.1.0-alpha.5.5\"}\n";
+        Files.write(latest, old.getBytes(StandardCharsets.UTF_8));
+        String first = DiagnosticStore.prepareExport(context, 0).title;
+        assertTrue(first.matches("PocketHyrule-alpha\\.5\\.5-exported-19700101T000000Z-[0-9a-f]{16}-diagnostics\\.jsonl"));
+        assertEquals(first.replace("19700101", "19700102"), DiagnosticStore.prepareExport(context, 86400000).title);
+        assertArrayEquals(old.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(latest));
+        Files.write(latest, old.replace("0.1.0-alpha.5.5", "../unsafe").getBytes(StandardCharsets.UTF_8));
+        assertTrue(DiagnosticStore.prepareExport(context, 0).title.startsWith("PocketHyrule-unknown-exported-"));
     }
 
     @Test public void storageFailureCannotRedirectRecordingsIntoSaveData() throws Exception {
@@ -241,7 +293,7 @@ public final class DiagnosticStoreTest {
         assertTrue(failed.status().contains("storage"));
         failed.event("activity_resume", 50);
         failed.close(100);
-        assertThrows(IOException.class, () -> DiagnosticStore.available(context));
+        assertThrows(IOException.class, () -> DiagnosticStore.prepareExport(context, 0));
         assertFalse(Files.exists(latest));
         assertArrayEquals("save".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(sram));
         assertArrayEquals("settings".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(settings));

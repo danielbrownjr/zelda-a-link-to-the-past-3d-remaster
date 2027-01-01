@@ -97,7 +97,7 @@ public final class RecordingTimestampTest {
         Uri uri = Uri.parse("content://test/recording");
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         shadowOf(activity.getContentResolver()).registerOutputStreamSupplier(uri, () -> output);
-        DiagnosticStore.exportLatest(activity, uri);
+        DiagnosticStore.prepareExport(activity, 0).write(activity, uri);
         return output.toByteArray();
     }
 
@@ -146,7 +146,7 @@ public final class RecordingTimestampTest {
         await(() -> clock.toggles.get() == 2);
         assertFalse(diagnostics.recording());
         assertEquals(View.GONE, stamp.getVisibility());
-        assertFalse(DiagnosticStore.available(controller.get()));
+        assertNull(DiagnosticStore.prepareExport(controller.get(), 0));
         start();
         // No periodic polling while paused, so any extra poll here is a bug.
         int before = clock.polls.get();
