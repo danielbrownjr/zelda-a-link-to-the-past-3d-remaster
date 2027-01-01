@@ -737,14 +737,14 @@ void Terrain::BuildRoom(const Hd2dScene &s, std::pair<int, int> *patch) {
     BuildOneRoom(s, s.rooms[k]);
     LeanTubs();
     for (const Vertex &p : verts_) around_h_ = std::min(around_h_, p.y - 2);
+    if (s.num_rooms == 1 && tubs_.empty()) {
+      // Even a full upload can stream the uncut body straight into assembly.
+      // Keep row boundaries so the surrounds still follow each body's row.
+      body.swap(verts_);
+      for (int layer = 0; layer < 2; layer++) starts[layer].swap(row_start_[layer + 1]);
+      continue;
+    }
     if (patch) {
-      if (tubs_.empty()) {
-        // No doorway cuts. Keep the contiguous source instead of duplicating
-        // every row through PressTubs. The surrounds below still follow it.
-        body.swap(verts_);
-        for (int layer = 0; layer < 2; layer++) starts[layer].swap(row_start_[layer + 1]);
-        continue;
-      }
       patch = nullptr;
       std::vector<Vertex>().swap(previous);
     }
@@ -769,16 +769,17 @@ void Terrain::BuildRoom(const Hd2dScene &s, std::pair<int, int> *patch) {
   if (s.num_rooms && around_ >= 0 && !open_sky_) EmitLid(s, rows[0]);
   // Compare final vertices, including height adjustments. Equal counts alone
   // say nothing about a collapsing bridge. A changed length requires a new VBO.
-  const bool direct = patch != nullptr;
-  if (direct) {
-    size_t total = body.size();
-    for (const auto &layer : rows) for (const auto &row : layer) total += row.size();
+  const bool direct = !starts[0].empty();
+  size_t total = body.size();
+  for (const auto &layer : rows) for (const auto &row : layer) total += row.size();
+  if (patch) {
     verts_.swap(previous);
     if (total != verts_.size()) {
       patch = nullptr;
       verts_.clear();
     }
   }
+  verts_.reserve(total);
   size_t offset = 0, first = verts_.size(), end = 0;
   auto append = [&](std::vector<Vertex> &source, size_t begin, size_t limit) {
     if (begin == limit) return;
@@ -3907,6 +3908,21 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
     const std::vector<Vertex> old(verts_);
     const std::vector<int> old_rows(row_start_[1]);
     verts_.clear();
+    // Reserve once before gathering the cell meshes. Old triangles that stay
+    // contribute at most their current count, and a borrowed cell may repeat.
+    auto source_column = [&](int x, int y) {
+      const int i = y * N + x, from = beside[i] >= 0 ? beside[i] : x;
+      return hangs[y * N + from] && (from != x || !covered[i]) ? from : -1;
+    };
+    size_t capacity = old.size();
+    for (const auto &row : ceiling) capacity += row.size();
+    for (int y = 0; y < N; ++y) {
+      capacity += pillars[y].size() + canopies[y].size();
+      for (int x = 0; x < N && !s.camp; ++x) {
+        if (const int from = source_column(x, y); from >= 0) capacity += cell[y * N + from].size();
+      }
+    }
+    verts_.reserve(capacity);
     for (int row = 0; row < h_; row++) {
       row_start_[1][row] = (int)verts_.size();
       const int y = row - my;
@@ -3927,12 +3943,19 @@ void Terrain::BuildOneRoom(const Hd2dScene &s, const Hd2dRoom &room) {
       if (y >= 0 && y < N) verts_.insert(verts_.end(), canopies[y].begin(), canopies[y].end());
       if (y < 0 || y >= N) continue;
       for (int x = 0; x < N && !s.camp; x++)
-        if (const int from = beside[y * N + x] >= 0 ? beside[y * N + x] : x; hangs[y * N + from] && (from != x || !covered[y * N + x]))
-          for (Vertex v : cell[y * N + from]) {
+        if (const int from = source_column(x, y); from >= 0) {
+          const auto &piece = cell[y * N + from];
+          const bool water = kind_[(y + my) * w_ + x + mx] == kWater;
+          if (from == x && !water) {
+            verts_.insert(verts_.end(), piece.begin(), piece.end());
+            continue;
+          }
+          for (Vertex v : piece) {
             v.x += (x - from) * kCell;
-            if (kind_[(y + my) * w_ + x + mx] == kWater && v.material == kMatGround) v.material = kMatWater;
+            if (water && v.material == kMatGround) v.material = kMatWater;
             verts_.push_back(v);
           }
+        }
     }
     row_start_[1][h_] = (int)verts_.size();
     // What stands on the camp as a solid thing is painted over on the ground with what lies beside it.
