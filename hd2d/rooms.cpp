@@ -3596,6 +3596,11 @@ void Terrain::BuildOneRoom(const Hd2dScene &all, const Hd2dRoom &room) {
     }
     auto cell_at = cell;  // of the drawing, before the pieces below take the name
     std::vector<std::vector<Vertex>> cell(N * N);
+    // Most cells are even: level floor, or a wall that rises alike everywhere. Their small squares all lie in one plane,
+    // and a row of such cells is one long strip below. even_rise: how much it rises from one point to the next, to the
+    // east and to the south. even_at: 0 it is not even.
+    std::vector<std::array<int, 2>> even_rise(N * N);
+    std::vector<uint8_t> even_at(N * N, 0);
     for (int y = 0; y < N; y++)
       for (int x = 0; x < N; x++) {
         if (plan.kind[y * N + x] == RoomPlan::kOut) continue;
@@ -3641,6 +3646,16 @@ void Terrain::BuildOneRoom(const Hd2dScene &all, const Hd2dRoom &room) {
               }
             }
           }
+        if (!below && !span[y * N + x] && masonry[y * N + x] == 0) {
+          const int i = x * per, j = y * per;
+          const float h = high[j * G + i], east = high[j * G + i + 1] - h, south = high[(j + 1) * G + i] - h;
+          // Steeper ones are sheer drops, which look different. With another wall angle the walls are bent.
+          bool even = std::fabs(east) <= kStep && std::fabs(south) <= kStep && east == std::floor(east) && south == std::floor(south) &&
+                      ((!east && !south) || !g_hd2d_prefs.wall_steep);
+          for (int dj = 0; dj <= per && even; dj++)
+            for (int di = 0; di <= per && even; di++) even = high[(j + dj) * G + i + di] == h + di * east + dj * south;
+          if (even) even_at[y * N + x] = 1, even_rise[y * N + x] = { (int)east, (int)south };
+        }
         const int c = y * N + x;
         const int side = masonry[c] - 1;  // of a cell of masonry: the way to the rail
         if (!span[c] && side < 0) continue;
@@ -3968,12 +3983,34 @@ void Terrain::BuildOneRoom(const Hd2dScene &all, const Hd2dRoom &room) {
       if (y >= 0 && y < N) verts_.insert(verts_.end(), canopies[y].begin(), canopies[y].end());
       if (y < 0 || y >= N) continue;
       for (int x = 0; x < N && !s.camp; x++)
-        if (const int from = beside[y * N + x] >= 0 ? beside[y * N + x] : x; hangs[y * N + from] && (from != x || !covered[y * N + x]))
+        if (const int from = beside[y * N + x] >= 0 ? beside[y * N + x] : x; hangs[y * N + from] && (from != x || !covered[y * N + x])) {
+          auto strip = [&](int at) {  // can this cell be part of a strip?
+            return at < N && beside[y * N + at] < 0 && !covered[y * N + at] && hangs[y * N + at] && even_at[y * N + at] &&
+                   cell[y * N + at].size() == per * per * 6 && kind_[(y + my) * w_ + at + mx] != kWater;
+          };
+          if (strip(x)) {
+            const std::array<int, 2> rise = even_rise[y * N + x];
+            const float h = high[y * per * G + x * per];
+            int end = x + 1;
+            while (strip(end) && even_rise[y * N + end] == rise && high[y * per * G + end * per] == h + (end - x) * per * rise[0]) end++;
+            const float hx = rise[0] / (float)kStep, hy = rise[1] / (float)kStep, len = std::sqrt(hx * hx + (1 + hy) * (1 + hy) + hy * hy);
+            auto corner = [&](int cx, int down) {
+              const float px = cx * kCell, py = (y + down) * kCell, high_there = h + (cx - x) * per * rise[0] + down * per * rise[1];
+              Vertex v = point(px, high_there, py + high_there, px, py, 0, 1, 0);
+              if (len > 1e-3f) v.nx = -hx / len, v.ny = (1 + hy) / len, v.nz = -hy / len;
+              return v;
+            };
+            const Vertex q[4] = { corner(x, 0), corner(x, 1), corner(end, 1), corner(end, 0) };
+            for (int k : { 0, 1, 2, 0, 2, 3 }) verts_.push_back(q[k]);
+            x = end - 1;
+            continue;
+          }
           for (Vertex v : cell[y * N + from]) {
             v.x += (x - from) * kCell;
             if (kind_[(y + my) * w_ + x + mx] == kWater && v.material == kMatGround) v.material = kMatWater;
             verts_.push_back(v);
           }
+        }
     }
     row_start_[1][h_] = (int)verts_.size();
     // What stands on the camp as a solid thing is painted over on the ground with what lies beside it.

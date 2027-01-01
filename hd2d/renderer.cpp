@@ -550,6 +550,12 @@ private:
   bool clock_on_ = false;
   void UploadCover(const Hd2dScene &s);
   void DrawGeometry(const Shader &sh);
+  // A room is gone through once for each of its parts: 0 what is no other, 1 the southern walls, 2 and 4 the lid, 3 the
+  // pattern around it. Each time only the vertices of that part are drawn, not all of them to leave out most again.
+  void FindParts();
+  void DrawPart(int part, const GLint *first, const GLsizei *count);
+  std::vector<std::pair<GLint, GLint>> parts_[5];  // runs of vertices, in their order
+  bool parts_old_ = true;
   void DrawFading(const Shader &sh);
   void DrawFront(const Shader &sh, const GLint *first, const GLsizei *count);
   void LookForLink(const Shader &sh);
@@ -2042,6 +2048,37 @@ void Renderer::DrawCloak(const Shader &then) {
   then.Use(), BindTex(1, sprite_tex_), BindTex(0, ground_.map.tex());
 }
 
+void Renderer::FindParts() {
+  const auto &v = terrain_.vertices();
+  for (auto &p : parts_) p.clear();
+  auto part = [](const Vertex &q) {  // as the vertex shader tells them apart
+    const float m = q.material;
+    return m > 0.01f && m < 0.03f ? 1 : m > 0.14f && m < 0.16f ? (q.nx > 0.5f ? 4 : 2) : m > 0.24f && m < 0.26f ? 3 : 0;
+  };
+  for (size_t k = 0; k + 2 < v.size(); k += 3) {
+    const int in = 1 << part(v[k]) | 1 << part(v[k + 1]) | 1 << part(v[k + 2]);
+    for (int i = 0; i < 5; i++) {
+      if (!(in >> i & 1)) continue;
+      if (!parts_[i].empty() && parts_[i].back().second == (GLint)k) parts_[i].back().second = (GLint)k + 3;
+      else parts_[i].push_back({ (GLint)k, (GLint)k + 3 });
+    }
+  }
+  parts_old_ = false;
+}
+
+void Renderer::DrawPart(int part, const GLint *first, const GLsizei *count) {
+  static std::vector<GLint> from;
+  static std::vector<GLsizei> many;
+  from.clear(), many.clear();
+  const auto &runs = parts_[part];
+  for (int i = 0; i < 2; i++) {  // the ground and what stands up from it
+    const GLint a = first[i], b = a + count[i];
+    auto it = std::lower_bound(runs.begin(), runs.end(), a, [](const std::pair<GLint, GLint> &r, GLint at) { return r.second <= at; });
+    for (; it != runs.end() && it->first < b; ++it) from.push_back(std::max(it->first, a)), many.push_back(std::min(it->second, b) - from.back());
+  }
+  if (!from.empty()) glMultiDrawArrays(GL_TRIANGLES, from.data(), many.data(), (GLsizei)from.size());
+}
+
 void Renderer::DrawGeometry(const Shader &sh) {
   sh.Set("uMap", 0), sh.Set("uSprites", 1), sh.Set("uStretch", g_stretch), sh.Set("uRise", g_stretch / kStretch);
   BindTex(1, sprite_tex_), BindTex(0, ground_.map.tex());
@@ -2076,11 +2113,12 @@ void Renderer::DrawGeometry(const Shader &sh) {
   // The southern walls of a room stand between us and the floor behind them. They come last and
   // leave out every pixel where a figure can be seen. Things show through them.
   // In the stencil: 0 nothing but the pattern far below, 2 the room, 3 a figure, 6 a thing.
+  if (parts_old_) FindParts();
   glEnable(GL_STENCIL_TEST), glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
   glStencilFunc(GL_ALWAYS, 0, 3), sh.Set("uSouth", 3.0f);
-  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
+  DrawPart(3, first, count);
   glStencilFunc(GL_ALWAYS, 2, 3), sh.Set("uSouth", 0.0f), sh.Set("uFront", reveal_ > 0 ? 1.0f : 0.0f);
-  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
+  DrawPart(0, first, count);
   glStencilFunc(GL_ALWAYS, 6, 7);
   glDrawArrays(GL_TRIANGLES, first[2], count[2]);
   glStencilFunc(GL_ALWAYS, 3, 7);
@@ -2091,27 +2129,27 @@ void Renderer::DrawGeometry(const Shader &sh) {
   // Around Link they are nearly gone.
   sh.Set("uSouth", 1.0f), sh.Set("uGlass", 1.0f), sh.Set("uWallTop", terrain_.wall_top()), glStencilFunc(GL_EQUAL, 2, 5);
   glEnablei(GL_BLEND, 0), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-  glBindVertexArray(ground_.vao), DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
+  glBindVertexArray(ground_.vao), DrawPart(1, first, count);
   sh.Set("uGlass", 0.6f), glStencilFunc(GL_EQUAL, 6, 5);
-  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
+  DrawPart(1, first, count);
   // Last the pattern around the room: over them, but one can see through it.
   glStencilFunc(GL_EQUAL, 0, 5), glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
   sh.Set("uSouth", 2.0f), sh.Set("uGlass", 1.0f);
   glEnable(GL_BLEND), glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA), glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
+  DrawPart(2, first, count);
   sh.Set("uGlass", 0.65f), glStencilFunc(GL_EQUAL, 1, 1);
-  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
+  DrawPart(2, first, count);
   glStencilFunc(GL_EQUAL, 4, 4);
-  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
+  DrawPart(2, first, count);
   // Right behind a southern edge: closed where nothing is below.
   sh.Set("uSouth", 4.0f), sh.Set("uGlass", 1.0f), glStencilFunc(GL_EQUAL, 0, 3);
-  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
+  DrawPart(4, first, count);
   sh.Set("uGlass", 0.8f), glStencilFunc(GL_EQUAL, 2, 7);
-  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
+  DrawPart(4, first, count);
   sh.Set("uGlass", 0.4f), glStencilFunc(GL_EQUAL, 6, 7);
-  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
+  DrawPart(4, first, count);
   sh.Set("uGlass", 0.25f), glStencilFunc(GL_EQUAL, 3, 3);
-  DrawNonemptyRanges<2>(GL_TRIANGLES, first, count);
+  DrawPart(4, first, count);
   glDisable(GL_BLEND), glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   sh.Set("uSouth", 0.0f), glDisable(GL_STENCIL_TEST);
 }
@@ -2428,6 +2466,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   if (terrain_version_ != s.map_version || turned || leaned) {
     built_steep_ = g_hd2d_prefs.wall_steep;
     terrain_version_ = s.map_version;
+    parts_old_ = true;
     std::vector<std::pair<int, int>> changed;
     const bool ready = take_ && take_ == s.map_version;
     take_ = 0;

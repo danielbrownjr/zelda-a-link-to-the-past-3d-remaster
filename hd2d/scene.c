@@ -2381,7 +2381,7 @@ void Hd2dFar_SetView(const Hd2dRect *seen) {
 
 // Inside, the parts of a room behind walls and closed doors stay dark, and so do the enemies there.
 static bool RoomShows(const Hd2dScene *s, int x, int y) {
-  static int16_t groups[3][64 * 64];
+  static int16_t groups[kHd2dMaxRooms][64 * 64];
   static int version = -1;
   if (version != s->map_version) {
     static uint16 words[64 * 64];

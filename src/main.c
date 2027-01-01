@@ -612,8 +612,11 @@ int main(int argc, char** argv) {
       for (int k = 0; k < 4; k++)  // the stick works there as well
         if (g_gamepad_buttons & ~stick & 0x10 << k) SettingsKey(0, kKeys_Controls + k);
       stick = g_gamepad_buttons;
+      const uint32 began = SDL_GetTicks();
       DrawPpuFrameWithPerf();
-      SDL_Delay(12);
+      // With vsync the picture has already waited for the screen, a fixed pause on top would miss every other one.
+      const uint32 spent = SDL_GetTicks() - began;
+      if (spent < 16) SDL_Delay(16 - spent);
       lastTick = SDL_GetTicks();
       continue;
     }
