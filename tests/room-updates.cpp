@@ -298,6 +298,32 @@ void Doorways() {
   std::puts("PASS four directional openings, exact combined rows and full transfer guard");
 }
 
+// The middle wall cell is divided by a diagonal from (120,128) to
+// (128,120). Check both the half-floor and the rise at every mesh corner.
+void DiagonalHeights() {
+  for (int turn = 0; turn < 4; ++turn) {
+    Start();
+    for (int j = 0; j < 21; ++j) {
+      const int w = 21 - j;
+      Rect(turn & 1 ? 59 - w : 5, turn & 2 ? 58 - j : 5 + j, w, 1, 4, 0x105);
+    }
+    Terrain t;
+    t.Build(s);
+    bool seen[5][5] = {};
+    for (const auto &v : t.vertices()) {
+      if (v.material != hd2d::kMatGround) continue;
+      const float x = turn & 1 ? 512 - v.u : v.u;
+      const float y = turn & 2 ? 512 - v.v : v.v;
+      if (x < 120 || y < 120 || x > 128 || y > 128) continue;
+      assert(v.y == std::max(0.0f, 248 - x - y));
+      seen[(int(y) - 120) / 2][(int(x) - 120) / 2] = true;
+    }
+    for (const auto &line : seen)
+      for (bool point : line) assert(point);
+  }
+  std::puts("PASS all four diagonal wall orientations and shared corner heights");
+}
+
 void Pot() {
   Start();
   const int i = At(24,24);
@@ -332,6 +358,7 @@ int main() {
   Neighbours();
   Structural();
   Doorways();
+  DiagonalHeights();
   Pot();
   std::printf("PASS %d floor reuses compared with fresh geometry, %d refusals\n", accepted, refused);
 }
