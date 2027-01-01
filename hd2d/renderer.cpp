@@ -2874,7 +2874,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   scene_sh_->Set("uCoverFixed", Vec3{ cover_.fixed[0], cover_.fixed[1], cover_.fixed[2] });
   {  // indoors that picture is as large as the room: in the rooms beyond it would only show up once more
     // On the walk into the next room the game is at that room before it has loaded its picture.
-    if (!s.cover_loading) cover_room_x_ = s.x0 + s.rooms[0].x * 8, cover_room_y_ = s.y0 + s.rooms[0].y * 8;
+    if (!s.cover_loading) cover_room_x_ = s.x0 + s.rooms[s.here].x * 8, cover_room_y_ = s.y0 + s.rooms[s.here].y * 8;
     const float left = s.indoors ? (float)cover_room_x_ : -1e6f, top = s.indoors ? (float)cover_room_y_ : -1e6f, size = s.indoors ? 512.0f : 2e6f;
     float box[4] = { left, top, left + size, top + size };
     // The chamber he leaves stands aside and may reach into this one's room, where the drawing is not its own.

@@ -14,7 +14,7 @@ extern "C" {
 
 enum {
   kHd2dMargin = 48,                       // 8x8 cells of neighbouring areas around the loaded one
-  kHd2dMaxCells = 128 + 2 * kHd2dMargin,
+  kHd2dMaxCells = 160 + 2 * kHd2dMargin,
   kHd2dMaxParts = 768,
   kHd2dMaxStones = 32,
   kHd2dCrown = 32,  // the number of its drawing, after those of the stones
@@ -121,7 +121,7 @@ enum { kHd2dMaxLooks = 64, kHd2dMovingTile = 448, kHd2dMovingTiles = 32 };
 enum { kHd2dPipe_Mouth = 1, kHd2dMaxMouths = 16 };
 
 // A room of 64 x 64 cells within the cells of the scene.
-enum { kHd2dMaxRooms = 5 };  // two by two, and one more on the walk between two chambers
+enum { kHd2dMaxRooms = 8 };  // an area of up to three by two rooms, and one more on the walk through a door
 enum { kHd2dCutAtEdge = 1 };  // Hd2dRoom cut_x, cut_y: keeps everything from cell 0 on
 
 typedef struct Hd2dRoom {
@@ -191,6 +191,7 @@ typedef struct Hd2dScene {
   bool grove;                 // the clearing of the Master Sword: 256 x 512 pixels, around it only woods
   uint8_t mood;               // what is in the air there, see effects.h
   bool indoors;               // a room of 64 x 64 cells in the middle of the map, see rooms.cpp
+  int here;  // which of the rooms the game is in
   Hd2dRoom rooms[kHd2dMaxRooms];  // the one Link is in, and the one before it or the neighbours behind open ways
   int num_rooms;
   uint16_t words[kHd2dMaxCells * kHd2dMaxCells];  // tilemap words

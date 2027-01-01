@@ -695,6 +695,67 @@ static int OpenNeighbours(const RoomData *now, int group, int lx, int ly, const 
   return (found[0] != NULL) + (found[1] != NULL);
 }
 
+// ---- Areas: what hangs together by open ways is one area, whatever rooms of the game it lies in. A door or a wall
+// ends it. The picture holds the whole area Link is in and nothing else.
+enum { kAreaRooms = 6 };
+typedef struct Area {
+  struct { RoomData room; int16 groups[64 * 64]; int part, part2; } at[kAreaRooms];
+  int count;
+} Area;
+
+static bool AreaHas(const Area *a, int number, int group) {
+  for (int i = 0; i < a->count; i++)
+    if (a->at[i].room.number == number) return a->at[i].part == group || a->at[i].part2 == group;
+  return false;
+}
+
+// From one part of the room Link is in over all open ways.
+static void FindArea(Area *a, const RoomData *now, int group) {
+  static const int kInward[4] = { 64, -64, 1, -1 };
+  static RoomData next;
+  struct { int at, part; } todo[2 * kAreaRooms] = { { 0, group } };
+  int n = 1;
+  a->count = 1;
+  a->at[0].room = *now, a->at[0].part = a->at[0].part2 = group;
+  Hd2dRoom_GroupMap(now->words, now->attr, now->low, a->at[0].groups);
+  for (int q = 0; q < n; q++) {
+    const int from = todo[q].at, number = a->at[from].room.number;
+    for (int side = 0; side < 4; side++) {
+      if ((side == 0 && number < 16) || (side == 1 && (number & 0xf0) == 0xf0) || (side == 2 && !(number & 15)) || (side == 3 && (number & 15) == 15)) continue;
+      int to = -1;
+      for (int i = 0; i < a->count; i++)
+        if (a->at[i].room.number == number + kSideStep[side]) to = i;
+      bool looked = to >= 0;
+      for (int k = 0; k < 64; k++) {
+        const RoomData *r = &a->at[from].room;
+        const int c = Border(side, k), d = Border(side ^ 1, k);
+        if (r->attr[c] != 0 || Doorway(r->attr, side, k)) continue;
+        bool mine = false;
+        for (int j = 0; j < 3; j++) mine |= a->at[from].groups[c + kInward[side] * j] == todo[q].part;
+        if (!mine) continue;
+        if (!looked) {
+          looked = true;
+          if (a->count == kAreaRooms) break;
+          UnpackNeighbour(number + kSideStep[side], &next);
+          if (next.number < 0) break;
+          to = a->count;
+          a->at[to].room = next, a->at[to].part = a->at[to].part2 = -1;
+          Hd2dRoom_GroupMap(next.words, next.attr, next.low, a->at[to].groups);
+        }
+        if (to < 0 || a->at[to].room.attr[d] != 0) continue;
+        int part = -1;
+        for (int j = 0; j < 3 && part < 0; j++) part = a->at[to].groups[d + kInward[side ^ 1] * j];
+        if (part < 0 || part == a->at[to].part || part == a->at[to].part2) continue;
+        if (to == a->count) a->count++;
+        if (a->at[to].part < 0) a->at[to].part = a->at[to].part2 = part;
+        else if (a->at[to].part2 == a->at[to].part) a->at[to].part2 = part;
+        else continue;  // a third part of one room: none of the dungeons done so far has that
+        if (n < 2 * kAreaRooms) todo[n].at = to, todo[n].part = part, n++;
+      }
+    }
+  }
+}
+
 static void CaptureRoom(Hd2dScene *s) {
   const int here = RoomHere();
   static RoomData rooms[2];  // the current one, the one before it
@@ -835,6 +896,9 @@ static void CaptureRoom(Hd2dScene *s) {
       if (a != b) Hd2dRoom_Apart(now->words, now->attr, now->low, &part, &part2, inner_old, around);
       part = part2 = a;
       if (a != b) Hd2dRoom_Apart(now->words, now->attr, now->low, &part, &part2, inner_new, around);
+      // What neither of the two views shows belongs to neither chamber: the room can have more of them.
+      for (int k = 0; a != b && k < 64 * 64; k++)
+        if (inner_old[k] && inner_new[k]) inner_old[k] = inner_new[k] = 0;
       if (a != b && inner_old[behind & 0xfff]) {
         KeepPiece(inner_old, behind & 0xfff), KeepPiece(inner_new, beyond & 0xfff);  // not what else the room has
         // The chamber he leaves stands only so much further that the other one is not in the picture at either end.
@@ -856,19 +920,39 @@ static void CaptureRoom(Hd2dScene *s) {
   }
   if (inner) group = other_group = now->group = inner_group;
 
+  // So far the Desert Palace is shown by areas.
+  static Area area, left_area;
+  static bool two_areas;  // he walks from one into the other
+  const bool by_area = s->indoors && (uint8)cur_palace_index_x2 == 6 && now->number >= 0 && group >= 0;  // shown as "Dungeon 3"
+  if (!moving) two_areas = false;
+  if (!by_area) area.count = 0;
+  else if (!moving) {
+    static int area_of = -1;
+    if (!leaving && here == now->number && (area_of != now->number || !AreaHas(&area, now->number, group))) area_of = now->number, FindArea(&area, now, group);
+  } else if (inner && !two_areas) {
+    if (!AreaHas(&area, now->number, before->group)) FindArea(&area, before, before->group);
+    left_area = area, two_areas = true;
+    FindArea(&area, now, group);
+  } else if (both && !two_areas) {
+    if (AreaHas(&area, now->number, group)) both = false;  // an open way: the same area, nothing changes
+    else if (area.count) left_area = area, two_areas = true, FindArea(&area, now, group);
+  }
+  const bool areas = by_area && AreaHas(&area, now->number, group);
+
   const NextRoom *side[2] = { NULL, NULL };
   // The menu and texts lie over the room as he sees it, all of it stays.
   const bool playing = main_module_index == 7 || (main_module_index == 14 && saved_module_for_menu == 7);
   const bool may_look = !leaving && !crystal && playing && here == now->number && (uint8)cur_palace_index_x2 != 0xff && group >= 0;
-  const int sides = may_look && !moving ? OpenNeighbours(now, group, lx, ly, side) : 0;
+  const int sides = may_look && !moving && !areas ? OpenNeighbours(now, group, lx, ly, side) : 0;
   // While he walks into the next room, what was behind the open ways stays in sight, and what will be behind them
   // there is shown already. Without that whole walls turn black and come back.
   static NextRoom before_sides[2], next_sides[2];
   static int num_before, num_next, before_room = -1;
-  if (!moving) {
+  if (areas) num_before = num_next = 0, before_room = -1;
+  else if (!moving) {
     for (int k = 0; k < sides; k++) before_sides[k] = *side[k];
     num_before = sides, before_room = now->number, num_next = 0;
-  } else if (both && may_look && !inner) {
+  } else if (both && may_look && !inner && !areas) {
     num_next = OpenNeighbours(now, group, lx, ly, side);
     for (int k = 0; k < num_next; k++) next_sides[k] = *side[k];
   }
@@ -879,18 +963,38 @@ static void CaptureRoom(Hd2dScene *s) {
   int cols[kHd2dMaxRooms] = { col0 }, rows[kHd2dMaxRooms] = { row0 };
   bool carry = false, goes[kHd2dMaxRooms] = { false };  // it stands with the chamber he leaves
   // Two chambers stand closer than two rooms, so on that walk one more room fits in along the way.
-  const int wide = inner && before_dx ? 3 : 2, tall = inner && before_dy ? 3 : 2;
+  const int wide = areas ? 4 : inner && before_dx ? 3 : 2, tall = areas ? 4 : inner && before_dy ? 3 : 2;
   #define SHOW(data, part) do { \
       const RoomData *r = (data); \
       const bool old = (both && r == before) || carry; \
       const bool beside = old && inner;  /* the other chamber of the same room, it stands one room back */ \
       const int col = (r->number & 15) - (beside ? before_dx : 0), row = (r->number >> 4) - (beside ? before_dy : 0); \
-      bool fits = num < (inner ? kHd2dMaxRooms : 4) && IntMax(col1, col) - IntMin(col0, col) < wide && IntMax(row1, row) - IntMin(row0, row) < tall; \
+      bool fits = num < (inner || areas ? kHd2dMaxRooms : 4) && IntMax(col1, col) - IntMin(col0, col) < wide && IntMax(row1, row) - IntMin(row0, row) < tall; \
       for (int i = 0; i < num; i++) fits &= (shown[i]->number != r->number || (old && inner)) && (cols[i] != col || rows[i] != row); \
       if (fits) col0 = IntMin(col0, col), col1 = IntMax(col1, col), row0 = IntMin(row0, row), row1 = IntMax(row1, row), shown[num] = r, cols[num] = col, rows[num] = row, goes[num] = old, groups[num++] = (part); \
     } while (0)
-  if (both) SHOW(before, before->group);
-  if (!moving) {
+  int second[kHd2dMaxRooms];
+  for (int k = 0; k < kHd2dMaxRooms; k++) second[k] = -1;
+  if (areas) {
+    for (int i = 0; i < area.count; i++) {
+      const int number = area.at[i].room.number;
+      if (number == now->number) { groups[0] = area.at[i].part, second[0] = area.at[i].part2; continue; }
+      const int had = num;
+      SHOW(&area.at[i].room, area.at[i].part);
+      if (num > had) second[had] = area.at[i].part2;
+    }
+    for (int i = 0; two_areas && both && i < left_area.count; i++) {
+      const bool door = left_area.at[i].room.number == before->number;
+      const int had = num;
+      carry = true;
+      SHOW(door ? before : &left_area.at[i].room, left_area.at[i].part);
+      carry = false;
+      if (num > had) second[had] = left_area.at[i].part2;
+    }
+  }
+  if (!areas && both) SHOW(before, before->group);
+  if (areas) {
+  } else if (!moving) {
     for (int k = 0; k < sides; k++) SHOW(&side[k]->room, side[k]->group);
   } else {
     for (int k = 0; both && !inner && k < num_next; k++) SHOW(&next_sides[k].room, next_sides[k].group);
@@ -901,7 +1005,7 @@ static void CaptureRoom(Hd2dScene *s) {
   static RoomData still_corner;
   static int still_group, still_room = -1;
   // The rooms open to either chamber go along with it, or they would be gone for the length of the walk.
-  if (inner) {
+  if (inner && !areas) {
     carry = true;
     for (int k = 0; before_room == before->number && k < num_before; k++) SHOW(&before_sides[k].room, before_sides[k].group);
     if (still_room == before->number) SHOW(&still_corner, still_group);
@@ -910,10 +1014,10 @@ static void CaptureRoom(Hd2dScene *s) {
     for (int k = 0; k < open; k++) SHOW(&side[k]->room, side[k]->group);
   }
   // The room across the corner, as it was seen standing: at the start of the walk it would be gone for a moment.
-  if (moving && !inner && !both && still_room == now->number) SHOW(&still_corner, still_group);
+  if (!areas && moving && !inner && !both && still_room == now->number) SHOW(&still_corner, still_group);
   // Three rooms in an L: the fourth lies across a corner from the one Link is in. It is there as well if an open way
   // leads into it from one of the other two, or one would look at a hole.
-  if (may_look && !inner && num == 3 && !(both && before_far)) {
+  if (!areas && may_look && !inner && num == 3 && !(both && before_far)) {
     static RoomData corner;
     static int corner_of = -1;
     int number = -1;
@@ -940,9 +1044,22 @@ static void CaptureRoom(Hd2dScene *s) {
     }
   }
   #undef SHOW
+  // The same order from wherever in the area he comes, or the picture would be built anew at every open way.
+  int here_at = 0;
+  if (areas) {
+    for (int i = 1; i < num; i++)
+      for (int k = i; k > 0 && (goes[k] * 1000 + shown[k]->number) < (goes[k - 1] * 1000 + shown[k - 1]->number); k--) {
+        #define SWAP(type, a) do { type t = a[k]; a[k] = a[k - 1], a[k - 1] = t; } while (0)
+        SWAP(const RoomData *, shown); SWAP(int, groups); SWAP(int, second); SWAP(int, cols); SWAP(int, rows); SWAP(bool, goes);
+        #undef SWAP
+      }
+    for (int k = 0; k < num; k++)
+      if (shown[k] == now) here_at = k;
+  }
+  s->here = here_at;
   if (!moving) {
-    still_room = num == 4 ? now->number : -1;
-    if (num == 4) still_corner = *shown[3], still_group = groups[3];
+    still_room = num == 4 && !areas ? now->number : -1;
+    if (num == 4 && !areas) still_corner = *shown[3], still_group = groups[3];
   }
   static bool was_both;
   static int from;
@@ -1011,7 +1128,8 @@ static void CaptureRoom(Hd2dScene *s) {
       *(before_dx ? &r->cut_x : &r->cut_y) = cut;
     }
     r->x = (at_x[k] - x0) >> 3, r->y = (at_y[k] - y0) >> 3;
-    r->group = groups[k], r->group2 = k ? r->group : other_group;
+    r->group = groups[k], r->group2 = areas ? second[k] >= 0 ? second[k] : groups[k] : k ? r->group : other_group;
+    if (areas && shown[k] == now && moving && !inner && r->group2 == r->group) r->group2 = other_group;
     // Castle prison: the upper return path overlooks the guard platform across the pit.
     if (r->number == 0x82) {
       const int platform = Hd2dRoom_Group(d->words, d->attr, d->low, 18, 12, 4);
@@ -1214,7 +1332,7 @@ static float BallDrop(int k) {
 static bool FindFloor(Hd2dScene *s) {
   static uint32_t version;
   static bool found;
-  if (s->num_rooms == 0 || s->rooms[0].number != RoomHere()) return false;
+  if (s->num_rooms == 0 || s->rooms[s->here].number != RoomHere()) return false;
   if (version == s->map_version) return found;
   version = s->map_version, found = false;
   const int cx = ((link_x_coord & 511) >> 8) * 32, cy = ((link_y_coord & 511) >> 8) * 32;  // in the quarter he is in
@@ -1225,7 +1343,7 @@ static bool FindFloor(Hd2dScene *s) {
         const int i = (y - 1 + k / 6) * 64 + x - 1 + k % 6;
         found = IsBlank(dung_bg2[i]) && !IsBlank(dung_bg1[i]) && (k % 6 < 4 || dung_bg1[i] == dung_bg1[i - 4]) && (k < 24 || dung_bg1[i] == dung_bg1[i - 256]);
       }
-      if (found) s->floor_u = (s->rooms[0].x + x) * 8, s->floor_v = (s->rooms[0].y + y) * 8;
+      if (found) s->floor_u = (s->rooms[s->here].x + x) * 8, s->floor_v = (s->rooms[s->here].y + y) * 8;
     }
   return found;
 }
@@ -2297,7 +2415,7 @@ bool Hd2dFar_Moves(int k) {
   const int x = Sprite_GetX(k), y = Sprite_GetY(k);
   if (!g_far_on || !g_shown || x < g_seen.x0 - 24 || x > g_seen.x1 + 8 || y < g_seen.y0 - 24 || y > g_seen.y1 + 8) return false;
   if (!player_is_indoors) return Seamless_On() || InArea(k);  // without stops they walk on beyond their area
-  return main_module_index == 7 && submodule_index == 0 && g_shown->indoors && g_shown->rooms[0].number == dungeon_room_index && RoomShows(g_shown, x + 8, y + 12);
+  return main_module_index == 7 && submodule_index == 0 && g_shown->indoors && g_shown->rooms[g_shown->here].number == dungeon_room_index && RoomShows(g_shown, x + 8, y + 12);
 }
 
 void Hd2dFar_Leave(int k, int home) {
@@ -2435,7 +2553,7 @@ static void DrawAsleep(Hd2dScene *s, int k) {
 static int CaptureFar(Hd2dScene *s) {
   if (!g_far_on) return 0;
   // On stairs and while falling the picture still shows the old room.
-  if (player_is_indoors && (RoomHere() != s->rooms[0].number || (main_module_index == 7 && submodule_index > 2 && submodule_index != 5 && submodule_index != 15))) return 0;
+  if (player_is_indoors && (RoomHere() != s->rooms[s->here].number || (main_module_index == 7 && submodule_index > 2 && submodule_index != 5 && submodule_index != 15))) return 0;
   int done = 0;
   bool copied = false;
   for (int n = -16; n < (player_is_indoors ? 0 : kHomes); n++) {
@@ -2897,7 +3015,7 @@ static const Hd2dScene *Capture(void) {
   for (int k = 0; k < 10; k++) if (ancilla_type[k] == 0x1d && !player_is_indoors) s.bump = 1 + (link_direction_facing >> 1 & 3);
   s.shake_x = (int16)bg1_x_offset, s.shake_y = (int16)bg1_y_offset;
   s.view_x = (int16)BG2HOFS_copy2 + 128, s.view_y = (int16)BG2VOFS_copy2 + 112;
-  s.in_pipe = s.indoors && link_visibility_status == 12 && s.rooms[0].num_mouths;
+  s.in_pipe = s.indoors && link_visibility_status == 12 && s.rooms[s.here].num_mouths;
   s.room_scroll = s.indoors && main_module_index == 7 && (submodule_index == 1 || submodule_index == 2);
   s.cover_loading = s.indoors && main_module_index == 7 && submodule_index == 2 && subsubmodule_index < 8;  // then it scrolls
   s.chamber_x = s.indoors && g_way.on && g_way.chamber ? g_way.dx : 0, s.chamber_y = s.indoors && g_way.on && g_way.chamber ? g_way.dy : 0;
@@ -2906,8 +3024,8 @@ static const Hd2dScene *Capture(void) {
     s.walks[k] = sprite_state[k] == 9 && sprite_z[k] == 0 ? WalksOnFeet(sprite_type[k]) : 0, s.walks_x[k] = (sprite_x_lo[k] | sprite_x_hi[k] << 8) + 8;
   for (int k = 0; k < 16; k++) s.breathes[k] = sprite_state[k] == 9 && sprite_z[k] == 0 ? Breathes(sprite_type[k]) : 0, s.heading[k] = LooksTo(k);
   s.heading[16] = link_direction_facing == 0 ? 3 : link_direction_facing == 2 ? 2 : link_direction_facing == 4 ? 1 : 0;
-  for (int m = 0; s.indoors && m < s.rooms[0].num_mouths; m++) {
-    const Hd2dRoom *r = &s.rooms[0];
+  for (int m = 0; s.indoors && m < s.rooms[s.here].num_mouths; m++) {
+    const Hd2dRoom *r = &s.rooms[s.here];
     const int at = r->mouths[m], way = at >> 12, w = way < 2 ? 32 : 48, h = way < 2 ? 48 : 32;
     const int x = link_x_coord + 8 - s.x0 - (r->x + (at & 63)) * 8, y = link_y_coord + 20 - s.y0 - (r->y + (at >> 6 & 63)) * 8;
     if (x < 0 || y < (way == 0 ? -16 : 0) || x >= w || y >= h) continue;
@@ -2983,7 +3101,7 @@ static const Hd2dScene *Capture(void) {
     #undef MOVE
     #undef OLD
   }
-  if (g_hd2d_dev_zoom > 1 && s.indoors) s.view_x = s.focus_x = s.x0 + s.rooms[0].x * 8 + 256, s.view_y = s.focus_y = s.y0 + s.rooms[0].y * 8 + 242, s.hud_on = s.cover_on = s.cover_behind = s.dark = false;
+  if (g_hd2d_dev_zoom > 1 && s.indoors) s.view_x = s.focus_x = s.x0 + s.rooms[s.here].x * 8 + 256, s.view_y = s.focus_y = s.y0 + s.rooms[s.here].y * 8 + 242, s.hud_on = s.cover_on = s.cover_behind = s.dark = false;
   return &s;
 }
 
