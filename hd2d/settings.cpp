@@ -25,6 +25,7 @@ extern "C" {
 static Hd2dPrefs WithStart(Hd2dPrefs p) {
   p.angle = kHd2dAngle_Start - kHd2dAngle_Usual, p.wall_less = kHd2dWall_Most - kHd2dWall_Start, p.room_lens = kHd2dLens_Start;
   p.out_angle = p.angle, p.out_wall_less = kHd2dWall_Most - kHd2dWall_Least, p.out_lens = 0;  // outside the walls stay as drawn
+  p.cheat_clip = p.cheat_refill = p.cheat_key = 1;  // these keys have always worked
   return p;
 }
 Hd2dPrefs g_hd2d_prefs = WithStart({ 1, 1, 1, 1, 1, 1, 0, 128, 1, 100, 0, 0, 0, 0, {}, 0, 0, 0, 0, 1, 0, {}, 1, 2, 1, 1, 5, 4, -1, 0, 1, 2, 0, 2, 1, 1, 1, 1, 1, 1, 1 });
@@ -57,7 +58,10 @@ enum Item {
   kSeason, kYear, kClock,
   kSkyOn, kSkyOften, kSkyRain, kSkyDark, kSkyWind, kSkyLightning, kSkyThunder, kSkySound, kSkyPuddles, kSkyNow,
   kLawn, kSand, kTracks, kFigure, kSeeLink,
-  kToRules, kRule, kItemCount = kRule + 13  // the switches of [Features] in zelda3.ini, from kRule on
+  kToRules, kRule,  // the switches of [Features] in zelda3.ini, from kRule on
+  kHighRefresh = kRule + 13, kItemOnLR, kExtendedInv,
+  kToCheats, kCheatLife, kCheatOneHit, kCheatMagic, kCheatBombs, kCheatArrows, kCheatRupees, kCheatClip, kCheatKill, kCheatRefill, kCheatKey,
+  kItemCount
 };
 // [ \ ] stand for the three letters with dots. The second pair says in one line of at most 37 letters what it does.
 struct Entry { const char *name[2], *help[2]; };
@@ -132,6 +136,17 @@ const Entry kEntries[kItemCount] = {
   { { "VOGELFLUG ABBRECHEN", "CANCEL BIRD TRAVEL" }, { "MIT DER TASTE X", "WITH THE BUTTON X" } },
   { { "FEHLER BEHEBEN", "BUG FIXES" }, { "KLEINE FEHLER DES ORIGINALS", "SMALL GLITCHES OF THE ORIGINAL" } },
   { { "FEHLER MIT SPIELFOLGEN", "GAMEPLAY BUG FIXES" }, { "DAS SPIEL VERH[LT SICH DANN ANDERS", "THESE CHANGE HOW THE GAME PLAYS" } },
+  { { "]BER 60 HZ", "ABOVE 60 HZ" }, { "SO OFT ZEICHNEN WIE DER BILDSCHIRM", "DRAWS AS OFTEN AS THE SCREEN CAN" } },
+  { { "ITEMS AUF L UND R", "ITEMS ON L AND R" }, { "STATT ITEMWECHSEL, IM MEN] BELEGEN", "NOT SWITCHING: SET IN ITEM SCREEN" } },
+  { { "GR\\SSERES INVENTAR", "EXTENDED INVENTORY" }, { "24 ITEMS IN SECHS SPALTEN", "24 ITEMS IN SIX COLUMNS" } },
+  { { "CHEATS...", "CHEATS..." } },
+  { { "UNBEGRENZTE LEBEN", "UNLIMITED LIFE" } }, { { "JEDER TREFFER T\\TET", "ONE-HIT KILL" } },
+  { { "UNBEGRENZTE MAGIE", "UNLIMITED MAGIC" } }, { { "UNBEGRENZTE BOMBEN", "UNLIMITED BOMBS" } },
+  { { "UNBEGRENZTE PFEILE", "UNLIMITED ARROWS" } }, { { "UNBEGRENZTE RUBINE", "UNLIMITED RUPEES" } },
+  { { "DURCH W[NDE GEHEN", "WALK THROUGH WALLS" }, { "MIT DER TASTE STRG+E", "WITH THE CTRL+E KEY" } },
+  { { "LINK T\\TEN", "KILL LINK" }, { "MIT DER TASTE STRG+K", "WITH THE CTRL+K KEY" } },
+  { { "AUFF]LLEN", "REFILL" }, { "MIT DER TASTE W", "WITH THE W KEY" } },
+  { { "SCHL]SSEL GEBEN", "GIVE KEYS" }, { "DIE TASTE O GIBT EINEN", "THE O KEY GIVES A KEY" } },
 };
 // The bits of those switches, in the order of the menu. The bit of the beep turns it off.
 const uint32 kRuleBit[13] = { kFeatures0_TurnWhileDashing, kFeatures0_CollectItemsWithSword, kFeatures0_BreakPotsWithSword, kFeatures0_MirrorToDarkworld, kFeatures0_SwitchLRLimit,
@@ -139,12 +154,12 @@ const uint32 kRuleBit[13] = { kFeatures0_TurnWhileDashing, kFeatures0_CollectIte
   kFeatures0_CancelBirdTravel, kFeatures0_MiscBugFixes, kFeatures0_GameChangingBugFixes };
 uint32 g_ini_features;  // as zelda3.ini has them
 // The pages. A low one shows three lines at the edge of the picture, so that what changes stays in view.
-enum Page { kMain, kGraphics, kCameraPage, kRoomCamPage, kOutCamPage, kEffectsPage, kFiltersPage, kTubePage, kTvPage, kSoundPage, kControlPage, kLanguagePage, kKeyList, kPadList, kTimePage, kSkyPage, kWorldPage, kSavePage, kLoadPage, kRulesPage, kPages };
+enum Page { kMain, kGraphics, kCameraPage, kRoomCamPage, kOutCamPage, kEffectsPage, kFiltersPage, kTubePage, kTvPage, kSoundPage, kControlPage, kLanguagePage, kKeyList, kPadList, kTimePage, kSkyPage, kWorldPage, kSavePage, kLoadPage, kRulesPage, kCheatsPage, kPages };
 const char *const kSeasonNames[4][2] = { { "FR]HLING", "SPRING" }, { "SOMMER", "SUMMER" }, { "HERBST", "AUTUMN" }, { "WINTER", "WINTER" } };
 struct PageOf { const char *title[2]; int parent; bool low; int count; int item[24]; };
 const PageOf kPage[kPages] = {
-  { { "EINSTELLUNGEN", "SETTINGS" }, -1, false, 13, { kToSave, kToLoad, kToFilters, kToTime, kToSky, kToWorld, kToGraphics, kToSound, kToControls, kToRules, kToLanguage, kDefaults, kQuit } },
-  { { "GRAFIK", "GRAPHICS" }, kMain, false, 9, { kView, kFull, kWindow, kVsync, kSharp, kFps, kToCamera, kToEffects, kBack } },
+  { { "EINSTELLUNGEN", "SETTINGS" }, -1, false, 14, { kToSave, kToLoad, kToFilters, kToTime, kToSky, kToWorld, kToGraphics, kToSound, kToControls, kToRules, kToLanguage, kToCheats, kDefaults, kQuit } },
+  { { "GRAFIK", "GRAPHICS" }, kMain, false, 10, { kView, kFull, kWindow, kVsync, kHighRefresh, kSharp, kFps, kToCamera, kToEffects, kBack } },
   { { "KAMERA", "CAMERA" }, kGraphics, false, 7, { kToRooms, kToOutside, kCamera, kSoft, kSeamless, kSeeLink, kBack } },
   { { "KAMERA INNEN", "CAMERA INDOORS" }, kCameraPage, false, 5, { kAngle, kWallAngle, kWallSteep, kLens, kBack } },
   { { "KAMERA DRAUSSEN", "CAMERA OUTDOORS" }, kCameraPage, false, 4, { kOutAngle, kOutWall, kOutLens, kBack } },
@@ -157,7 +172,7 @@ const PageOf kPage[kPages] = {
   { { "R\\HRE (CRT)", "TUBE (CRT)" }, kFiltersPage, true, 4, { kTube, kTubeShape, kTubeFine, kBack } },
   { { "TV-SIGNAL", "TV SIGNAL" }, kFiltersPage, true, 7, { kTv, kTune, kTune + 1, kTune + 2, kTune + 3, kTune + 4, kBack } },
   { { "TON", "SOUND" }, kMain, false, 4, { kVolume, kPlaces, kMusic, kBack } },
-  { { "STEUERUNG", "CONTROLS" }, kMain, false, 5, { kToKeys, kToPad, kItems, kRumble, kBack } },
+  { { "STEUERUNG", "CONTROLS" }, kMain, false, 7, { kToKeys, kToPad, kItems, kItemOnLR, kExtendedInv, kRumble, kBack } },
   { { "SPRACHE", "LANGUAGE" }, kMain, false, 3, { kGame, kLanguage, kBack } },
   { { "TASTEN", "KEYS" }, kControlPage, false, 13, {} },
   { { "CONTROLLER", "CONTROLLER" }, kControlPage, false, kPadControls + 1, {} },
@@ -167,6 +182,7 @@ const PageOf kPage[kPages] = {
   { { "SPIELSTAND SPEICHERN", "SAVE STATE" }, kMain, false, kHd2dStates, {} },
   { { "SPIELSTAND LADEN", "LOAD STATE" }, kMain, false, kHd2dStates, {} },
   { { "SPIELREGELN", "GAMEPLAY" }, kMain, false, 14, { kRule, kRule + 1, kRule + 2, kRule + 3, kRule + 4, kRule + 5, kRule + 6, kRule + 7, kRule + 8, kRule + 9, kRule + 10, kRule + 11, kRule + 12, kBack } },
+  { { "CHEATS", "CHEATS" }, kMain, false, 11, { kCheatLife, kCheatOneHit, kCheatMagic, kCheatBombs, kCheatArrows, kCheatRupees, kCheatClip, kCheatKill, kCheatRefill, kCheatKey, kBack } },
 };
 int PageBehind(int item) {  // the page this entry opens, or -1
   switch (item) {
@@ -187,6 +203,7 @@ int PageBehind(int item) {  // the page this entry opens, or -1
   case kToTube: return kTubePage;
   case kToTv: return kTvPage;
   case kToRules: return kRulesPage;
+  case kToCheats: return kCheatsPage;
   case kToKeys: return kKeyList;
   case kToPad: return kPadList;
   default: return -1;
@@ -242,7 +259,8 @@ int MusicFiles() {  // which kind of own music there is: 0 none
 }
 void ApplyRules() {
   const Hd2dPrefs &p = g_hd2d_prefs;
-  g_config.features0 = (g_ini_features & ~(uint32)(p.rules_set | kFeatures0_SwitchLR)) | (p.rules_on & p.rules_set) | (p.item_switch ? kFeatures0_SwitchLR : 0);
+  g_config.features0 = (g_ini_features & ~(uint32)(p.rules_set | kFeatures0_SwitchLR)) | (p.rules_on & p.rules_set) | (p.item_switch ? kFeatures0_SwitchLR : 0)
+    | (p.extended_inventory ? kFeatures0_ExtendedInventory : 0);
   g_wanted_zelda_features = g_config.features0;
 }
 void SwitchMusic() {
@@ -288,6 +306,19 @@ void Change(int item, int by) {  // by 0: the main button
   case kFull: p.fullscreen = (p.fullscreen + (by < 0 ? kScreens - 1 : 1)) % kScreens; break;  // main.c looks at it
   case kWindow: Hd2dWindow_Step(by); break;
   case kVsync: flip(p.vsync); break;
+  case kHighRefresh: flip(p.high_refresh); break;
+  case kItemOnLR: flip(p.item_on_lr); if (p.item_on_lr) p.item_switch = 0; ApplyRules(); break;  // the keys do one or the other
+  case kExtendedInv: flip(p.extended_inventory), ApplyRules(); break;
+  case kCheatLife: flip(p.cheat_life); break;
+  case kCheatOneHit: flip(p.cheat_onehit); break;
+  case kCheatMagic: flip(p.cheat_magic); break;
+  case kCheatBombs: flip(p.cheat_bombs); break;
+  case kCheatArrows: flip(p.cheat_arrows); break;
+  case kCheatRupees: flip(p.cheat_rupees); break;
+  case kCheatClip: flip(p.cheat_clip); break;
+  case kCheatKill: flip(p.cheat_kill); break;
+  case kCheatRefill: flip(p.cheat_refill); break;
+  case kCheatKey: flip(p.cheat_key); break;
   case kSharp: p.sharp = by < 0 ? p.sharp > 75 ? 75 : 50 : by > 0 ? p.sharp < 75 ? 75 : 100 : p.sharp > 75 ? 75 : p.sharp > 50 ? 50 : 100; break;
   case kFps: Hd2d_Switch(3); break;
   case kToEffects: case kAll: Hd2d_Switch(2); break;
@@ -343,18 +374,18 @@ void Change(int item, int by) {  // by 0: the main button
   case kPlaces: flip(p.place_sound); break;
   case kMusic: if (MusicFiles()) flip(p.own_music), SwitchMusic(); break;
   case kRumble: flip(p.rumble); break;
-  case kItems: flip(p.item_switch), ApplyRules(); break;
+  case kItems: flip(p.item_switch); if (p.item_switch) p.item_on_lr = 0; ApplyRules(); break;
   case kGame: Hd2dLanguage_Step(by); return;
   case kLanguage: step(p.menu_language, kMenu_Count); break;
   case kDefaults: {
     if (by) return;
     const int menu = p.menu_language, full = p.fullscreen, game = p.game_language;
     const bool music = p.own_music != 0;
-    const int window = p.window_h, screen = p.screen_h;
+    const int window = p.window_h, screen = p.screen_h, refresh = p.high_refresh;
     int figures[3];  // the other files keep theirs
     memcpy(figures, p.figure_of, sizeof(figures));
     p = WithStart({ 1, 1, 1, 1, 1, 1, full, 128, menu, 100, 0, 0, 0, 0, {}, 0, 0, 0, 0, 1, 0, {}, 1, 2, 1, 1, 5, 4, game, 0, 1, 2, 0, 2, 1, 1, 1, 1, 1, 1, 1 });
-    p.window_h = window, p.screen_h = screen;
+    p.window_h = window, p.screen_h = screen, p.high_refresh = refresh;
     p.rules_set = p.rules_on = 0;  // back to zelda3.ini
     if (!music) SwitchMusic();
     memcpy(p.figure_of, figures, sizeof(figures)), *LinkFigures_Chosen() = 0, LinkFigures_Use(0);
@@ -392,6 +423,19 @@ void ValueOf(int item, char *to, size_t size) {
     break;
   }
   case kVsync: text = p.vsync ? on : off; break;
+  case kHighRefresh: text = p.high_refresh ? on : off; break;
+  case kItemOnLR: text = p.item_on_lr ? on : off; break;
+  case kExtendedInv: text = p.extended_inventory ? on : off; break;
+  case kCheatLife: text = p.cheat_life ? on : off; break;
+  case kCheatOneHit: text = p.cheat_onehit ? on : off; break;
+  case kCheatMagic: text = p.cheat_magic ? on : off; break;
+  case kCheatBombs: text = p.cheat_bombs ? on : off; break;
+  case kCheatArrows: text = p.cheat_arrows ? on : off; break;
+  case kCheatRupees: text = p.cheat_rupees ? on : off; break;
+  case kCheatClip: text = p.cheat_clip ? on : off; break;
+  case kCheatKill: text = p.cheat_kill ? on : off; break;
+  case kCheatRefill: text = p.cheat_refill ? on : off; break;
+  case kCheatKey: text = p.cheat_key ? on : off; break;
   case kSharp: snprintf(to, size, "%d%%%s", p.sharp, p.sharp < 100 ? T(" (SCHNELLER)", " (FASTER)") : ""); return;
   case kFps: text = Hd2d_IsOn(3) ? on : off; break;
   case kToEffects: {
@@ -523,6 +567,11 @@ extern "C" void Hd2dSettings_Load(void) {
       for (int i = 0; i < 3; i++) if (!strncmp(name, "figure_", 7) && name[7] == '1' + i && !name[8]) p.figure_of[i] = v;
       if (!strcmp(name, "vsync")) p.vsync = v != 0;
       if (!strcmp(name, "seamless")) p.seamless = v != 0;
+      {
+        int *const at[] = { &p.item_on_lr, &p.extended_inventory, &p.high_refresh, &p.cheat_life, &p.cheat_onehit, &p.cheat_magic, &p.cheat_bombs, &p.cheat_arrows, &p.cheat_rupees, &p.cheat_kill, &p.cheat_clip, &p.cheat_refill, &p.cheat_key };
+        const char *const names[] = { "items_lr", "extended_inventory", "high_refresh", "cheat_life", "cheat_onehit", "cheat_magic", "cheat_bombs", "cheat_arrows", "cheat_rupees", "cheat_kill", "cheat_clip", "cheat_refill", "cheat_key" };
+        for (int i = 0; i < 13; i++) if (!strcmp(name, names[i])) *at[i] = v != 0;
+      }
       if (!strcmp(name, "angle")) p.angle = p.out_angle = std::min(std::max(v, (int)kHd2dAngle_Least), (int)kHd2dAngle_Most) - kHd2dAngle_Usual;  // a file from before has one angle for both
       if (!strcmp(name, "out_angle")) p.out_angle = std::min(std::max(v, (int)kHd2dAngle_Least), (int)kHd2dAngle_Most) - kHd2dAngle_Usual;
       if (!strcmp(name, "out_walls")) p.out_wall_less = kHd2dWall_Most - std::min(std::max(v, (int)kHd2dWall_Least), (int)kHd2dWall_Most);
@@ -543,6 +592,7 @@ extern "C" void Hd2dSettings_Load(void) {
     }
     fclose(f);
   }
+  if (p.item_switch) p.item_on_lr = 0;
   Hd2d_NoNotice();
   ApplyRules();
   Hd2dSettings_MusicAgain();
@@ -584,6 +634,7 @@ extern "C" void Hd2dSettings_Save(void) {
   fprintf(f, "out_angle %d\nout_walls %d\nout_lens %d\n", kHd2dAngle_Usual + p.out_angle, kHd2dWall_Most - p.out_wall_less, p.out_lens);
   fprintf(f, "seelink %d\nfigure_new %d\nfigure_1 %d\nfigure_2 %d\nfigure_3 %d\n", p.see_link, p.figure, p.figure_of[0], p.figure_of[1], p.figure_of[2]);
   fprintf(f, "vsync %d\nseamless %d\n", p.vsync, p.seamless);
+  fprintf(f, "items_lr %d\nextended_inventory %d\nhigh_refresh %d\ncheat_life %d\ncheat_onehit %d\ncheat_magic %d\ncheat_bombs %d\ncheat_arrows %d\ncheat_rupees %d\ncheat_kill %d\ncheat_clip %d\ncheat_refill %d\ncheat_key %d\n", p.item_on_lr, p.extended_inventory, p.high_refresh, p.cheat_life, p.cheat_onehit, p.cheat_magic, p.cheat_bombs, p.cheat_arrows, p.cheat_rupees, p.cheat_kill, p.cheat_clip, p.cheat_refill, p.cheat_key);
   for (int i = 0; i < kHd2dFx_Count; i++) if (p.effects_off >> i & 1) fprintf(f, "%s 0\n", kEffectKeys[i]);
   if (p.game_language >= 0) fprintf(f, "game_language %d\n", p.game_language);
   for (int i = 0; i < 5; i++) fprintf(f, "tune%d %d\n", i, p.tune[i]);

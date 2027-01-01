@@ -33,6 +33,10 @@
 #include "hd2d/terrain.h"
 extern "C" {
 #include "src/assets.h"
+#include "src/hud.h"
+#include "src/zelda_rtl.h"
+#include "src/variables.h"
+#include "snes/ppu.h"
 #include "src/tile_detect.h"
 }
 
@@ -549,6 +553,7 @@ private:
   void UploadHud(const Hd2dScene &s);
   bool DrawClock(const Hd2dScene &s, uint32_t *px);
   bool clock_on_ = false;
+  bool boxes_on_ = false;  // of the items on L and R, see DrawButtonItems
   void UploadCover(const Hd2dScene &s);
   void DrawGeometry(const Shader &sh);
   // A room is gone through once for each of its parts: 0 what is no other, 1 the southern walls, 2 and 4 the lid, 3 the
@@ -680,6 +685,7 @@ private:
   float charge_ = 0, haze_ = 0;  // haze_: how thick the smoke is that the lights shine through
   float dazzled_ = 0;            // next to a blast the day looks darker for a moment
   bool grand_ = false;           // a medallion, not only a weapon
+  int full_h_ = 224;             // rows of the picture at the full 3D resolution
   std::vector<Scorch> scorch_;
   GLuint key_tex_ = 0, key_fbo_ = 0;
   Shader *mirror_figure_sh_ = nullptr, *mirror_breath_sh_ = nullptr, *mirror_sh_ = nullptr, *mirror_soft_sh_ = nullptr, *mirror_mix_sh_ = nullptr;
@@ -963,8 +969,9 @@ static const uint16_t *PartTiles(const Hd2dScene &s, const Hd2dPart &p, int at) 
 }
 
 void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int height) {
-  // Screen pixels per pixel of a figure, a whole number.
-  const float scale = std::max(std::round(height / (2 * g_tan_half * g_distance)), 1.0f);
+  // Screen pixels per pixel of a figure, a whole number with the full 3D resolution. With less of it the figures stay as large
+  // as then, even if some of their pixels come out one wider than others.
+  const float scale = std::max(std::round(full_h_ / (2 * g_tan_half * g_distance)), 1.0f) * height / full_h_;
   const int kCols = 16, kCellPx = 16, tw = kCols * kCellPx, stones_y = std::max((s.num_parts + kCols - 1) / kCols, 8) * kCellPx, cloak_top = stones_y + kHd2dMaxStones / 8 * 32, casts_top = cloak_top + 64, crown_top = casts_top + 3 * 64, th = crown_top + 64;
   static uint32_t px[256 * (kHd2dMaxParts + kHd2dMaxStones * 4 + 64 + 192 + 64)];
   memset(px, 0, tw * th * sizeof(px[0]));
@@ -1485,6 +1492,62 @@ bool Renderer::DrawClock(const Hd2dScene &s, uint32_t *px) {
   return true;
 }
 
+// With items on the L and R keys (an option): a box for each below the one of the Y key, and in the item menu a letter on
+// the item of each. px: the layer with the counters, boxes: 40 x 72 pixels of rows 256 wide. Returns whether the boxes show.
+static bool DrawButtonItems(const Hd2dScene &s, uint32_t *px, uint32_t *boxes) {
+  for (int y = 0; y < 72; y++) memset(boxes + y * 256, 0, 40 * 4);
+  if (!Hud_ItemOnLR() || Hd2dSettings_Open()) return false;
+  auto tile = [&](uint16_t t, uint32_t *to, int x0, int y0, int w, int h) {
+    for (int y = 0; y < 8; y++) {
+      const uint16_t bits = s.vram[(s.hud_tile_addr + (t & 0x3ff) * 8 + (t & 0x8000 ? 7 - y : y)) & 0x7fff];
+      for (int x = 0; x < 8; x++) {
+        const int k = t & 0x4000 ? x : 7 - x, c = (bits >> k & 1) | (bits >> (k + 8) & 1) << 1;
+        if (c && x0 + x >= 0 && x0 + x < w && y0 + y >= 0 && y0 + y < h) to[(y0 + y) * 256 + x0 + x] = Rgba(s.cgram[(t >> 10 & 7) * 4 + c]);
+      }
+    }
+  };
+  static const char *const kLetters[2][7] = { { "#....", "#....", "#....", "#....", "#....", "#....", "#####" },
+                                              { "####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#" } };
+  auto letter = [&](int which, uint32_t *to, int x0, int y0, int w, int h) {
+    for (int pass = 0; pass < 2; pass++)  // first the dark rim
+      for (int y = 0; y < 7; y++)
+        for (int x = 0; x < 5; x++) {
+          if (kLetters[which][y][x] != '#') continue;
+          for (int j = -1; j < 2; j++)
+            for (int i = -1; i < 2; i++) {
+              const int px_ = x0 + x + i, py = y0 + y + j;
+              if ((pass ? !i && !j : 1) && px_ >= 0 && px_ < w && py >= 0 && py < h) to[py * 256 + px_] = pass ? 0xfff8f8f8u : 0xff000000u;
+            }
+        }
+  };
+  // the box of the Y key is there: the counters are shown
+  const bool counters = (s.vram[(s.hud_map_addr + 2 * 32 + 5) & 0x7fff] & 0x3ff) == 0x5b;
+  for (int b = 0; b < 2; b++) {
+    uint16_t icon[4];
+    const int at = Hud_ButtonIcon(2 + b, icon), top = b * 22;
+    if (counters) {
+      for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) {
+          const bool side = x == 0 || x == 3, end = y == 0 || y == 3;
+          uint16_t t = side && end ? 0x285c : side ? 0x285d : end ? 0x285b : 0x207f;
+          if (x == 0 && (side && end ? 1 : side)) t |= 0x4000;
+          if (y == 3) t = side ? t | 0x8000 : 0xa85b;
+          tile(t, boxes, x * 8, top + y * 8, 32, 72);
+        }
+      for (int k = 0; k < 4; k++) tile(icon[k], boxes, 8 + (k & 1) * 8, top + 8 + (k >> 1) * 8, 32, 72);
+      letter(b, boxes, 31, top + 12, 40, 72);  // right of the box, the magic meter stands left of it
+    }
+    if (at < 0) continue;
+    for (int page = 0; page < 2; page++) {  // the item menu: where its icon stands as the menu draws it
+      const int map = s.hud_map_addr + page * (s.hud_wide ? 0x800 : 0x400) + at;
+      if (s.vram[map & 0x7fff] != icon[0] || s.vram[(map + 33) & 0x7fff] != icon[3] || s.vram[(map + 1) & 0x7fff] != icon[1]) continue;
+      const int x = (at % 32) * 8 - s.hud_x, y = ((at / 32 + page * 32) * 8 - s.hud_y - 1) & (s.hud_high ? 511 : 255);
+      letter(b, px, x + (b ? 0 : 11), y + 9, 256, 224);  // both may lie on one item
+    }
+  }
+  return counters;
+}
+
 void Renderer::UploadHud(const Hd2dScene &s) {
   static uint32_t px[256 * 312];
   for (int y = 0; y < 224; y++) {
@@ -1506,6 +1569,7 @@ void Renderer::UploadHud(const Hd2dScene &s) {
   memset(px + 256 * 224, 0, 256 * 16 * 4);
   Hd2d_DrawFps(px, 256, 0, 225, 0);
   clock_on_ = DrawClock(s, px + 256 * 240);
+  boxes_on_ = DrawButtonItems(s, px, px + 256 * 240 + 64);
   glBindTexture(GL_TEXTURE_2D, hud_tex_);
   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 256, 312, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
 }
@@ -2788,7 +2852,8 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   // a pixel of a figure still is made of whole ones.
   const bool coarse = grand_ && g_hd2d_prefs.sharp > 50 &&
                       (height >= 1400 || (height >= 1000 && std::round(height / (2 * g_tan_half * g_distance)) == 2 * std::round(height / 2 / (2 * g_tan_half * g_distance))));
-  int rh = std::max((filters_ ? std::min(height, 1440) : height) * (coarse ? 50 : g_hd2d_prefs.sharp) / 100, 224), rw = rh == height ? width : (int)(rh * aspect + 0.5f);
+  full_h_ = std::max(filters_ ? std::min(height, 1440) : height, 224);
+  int rh = std::max(full_h_ * (coarse ? 50 : g_hd2d_prefs.sharp) / 100, 224), rw = rh == height ? width : (int)(rh * aspect + 0.5f);
   GatherLamps(s, time, dt);
   UploadSprites(s, vp, rw, rh);
   MoveRipples(std::min(dt, 0.05f));
@@ -2997,7 +3062,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   }
   final_sh_->Set("uWhite", s.warp ? s.white : -1.0f), final_sh_->Set("uGlow", glow);
   final_sh_->Set("uAspect", aspect), final_sh_->Set("uHudOn", s.hud_on || Hd2dSettings_Open() ? 1.0f : 0.0f), final_sh_->Set("uHudTop", Hd2dSettings_Open() ? 1000.0f : -1.0f - (float)(int16_t)(s.hud_y & 0x1ff ^ 0x100) + 256.0f);
-  final_sh_->Set("uClockOn", clock_on_ ? 1.0f : 0.0f);
+  final_sh_->Set("uClockOn", clock_on_ ? 1.0f : 0.0f), final_sh_->Set("uBoxesOn", boxes_on_ ? 1.0f : 0.0f);
   final_sh_->Set("uSize", (float)width, (float)height);
   final_sh_->Set("uFlatAspect", (float)flat_w / flat_h);
   final_sh_->Set("uSharp", 4), final_sh_->Set("uAo", 5);
@@ -3095,6 +3160,35 @@ void MakeSolid(GLuint tex) {
 
 }  // namespace
 }  // namespace hd2d
+
+// The same boxes and letters in the flat picture, in 2D: drawn right into it, where the shader of the 3D view has them.
+extern "C" void Hd2d_DrawButtonItemsFlat(unsigned *pixels, int width, int height) {
+  using namespace hd2d;
+  const Ppu *ppu = g_zenv.ppu;
+  if (!Hud_ItemOnLR() || ppu->forcedBlank || !(ppu->screenEnabled[0] & 4)) return;
+  static Hd2dScene s;  // only what the drawing looks at
+  static uint32_t px[256 * 224], boxes[256 * 72];
+  s.vram = ppu->vram, s.cgram = ppu->cgram;
+  s.hud_tile_addr = ppu->bgLayer[2].tileAdr, s.hud_map_addr = ppu->bgLayer[2].tilemapAdr;
+  s.hud_wide = ppu->bgLayer[2].tilemapWider, s.hud_high = ppu->bgLayer[2].tilemapHigher;
+  s.hud_x = ppu->bgLayer[2].hScroll, s.hud_y = ppu->bgLayer[2].vScroll;
+  memset(px, 0, sizeof(px));
+  const bool shown = DrawButtonItems(s, px, boxes);
+  const int scale = std::max(height / 224, 1), extra = (width / scale - 256) / 2;
+  auto put = [&](int x, int y, uint32_t c) {  // a dot of the game; c as the textures have it, red lowest
+    if (!c || x + extra < 0 || x + extra >= width / scale || y < 0 || y >= height / scale) return;
+    const uint32_t light = ppu->brightness, r = (c & 255) * light / 15, g = (c >> 8 & 255) * light / 15, b = (c >> 16 & 255) * light / 15;
+    for (int j = 0; j < scale; j++)
+      for (int i = 0; i < scale; i++) pixels[(y * scale + j) * width + (x + extra) * scale + i] = 0xff000000u | r << 16 | g << 8 | b;
+  };
+  for (int y = 0; y < 224; y++)
+    for (int x = 0; x < 256; x++) put(x, y, px[y * 256 + x]);
+  // below the box of the Y key and moving with the counters; a text box covers them
+  const int top = -1 - (int)(int16_t)(s.hud_y & 0x1ff ^ 0x100) + 256;
+  if (shown && !(main_module_index == 14 && submodule_index == 2))
+    for (int y = 0; y < 56; y++)
+      for (int x = 0; x < 40; x++) put(32 + x, top + 38 + y, boxes[y * 256 + x]);
+}
 
 extern "C" bool Hd2d_Draw(unsigned flat_tex, int flat_w, int flat_h, unsigned target, int width, int height) {
   using namespace hd2d;

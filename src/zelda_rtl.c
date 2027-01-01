@@ -1,6 +1,9 @@
 #include "hd2d/seamless.h"
 #include "hd2d/scene.h"
 #include "zelda_rtl.h"
+#include "hd_cheats.h"
+#include "hd_rewind.h"
+#include "hud.h"
 #include "variables.h"
 #include "misc.h"
 #include "nmi.h"
@@ -316,7 +319,7 @@ void ZeldaSetupEmuCallbacks(uint8 *emu_ram, ZeldaRunFrameFunc *func, ZeldaSyncAl
   g_emu_syncall = sync_all;
 }
 
-static void EmuSynchronizeWholeState() {
+void EmuSynchronizeWholeState() {
   if (g_emu_syncall)
     g_emu_syncall();
 }
@@ -355,10 +358,6 @@ void saveFunc(void *ctx_in, void *data, size_t data_size) {
   ByteArray_AppendData((ByteArray *)ctx_in, data, data_size);
 }
 
-typedef struct LoadFuncState {
-  uint8 *p, *pend;
-} LoadFuncState;
-
 void loadFunc(void *ctx, void *data, size_t data_size) {
   LoadFuncState *st = (LoadFuncState *)ctx;
   assert(st->pend - st->p >= data_size);
@@ -366,7 +365,7 @@ void loadFunc(void *ctx, void *data, size_t data_size) {
   st->p += data_size;
 }
 
-static void InternalSaveLoad(SaveLoadFunc *func, void *ctx) {
+void InternalSaveLoad(SaveLoadFunc *func, void *ctx) {
   uint8 junk[58] = { 0 };
   func(ctx, junk, 27);
   func(ctx, g_zenv.player->ram, 0x10000);  // apu ram
@@ -382,6 +381,8 @@ static void InternalSaveLoad(SaveLoadFunc *func, void *ctx) {
 }
 
 void ZeldaReset(bool preserve_sram) {
+  // the frames kept for the rewind belong to the old game
+  Rewind_Clear();
   frame_ctr_dbg = 0;
   dma_reset(g_zenv.dma);
   ppu_reset(g_zenv.ppu);
@@ -396,6 +397,8 @@ void ZeldaReset(bool preserve_sram) {
 }
 
 static void LoadSnesState(SaveLoadFunc *func, void *ctx) {
+  // the frames kept for the rewind belong to the old game
+  Rewind_Clear();
   // Do the actual loading
   ZeldaApuLock();
   InternalSaveLoad(func, ctx);
@@ -407,7 +410,7 @@ static void LoadSnesState(SaveLoadFunc *func, void *ctx) {
   EmuSynchronizeWholeState();
 }
 
-static void SaveSnesState(SaveLoadFunc *func, void *ctx) {
+void SaveSnesState(SaveLoadFunc *func, void *ctx) {
   memcpy(g_zenv.ram + 0x1b00, g_zenv.ram + 0x1DBA0, 224 * 2); // hdma table was moved
   ZeldaApuLock();
   ZeldaSaveMusicStateToRam_Locked();
@@ -415,23 +418,7 @@ static void SaveSnesState(SaveLoadFunc *func, void *ctx) {
   ZeldaApuUnlock();
 }
 
-typedef struct StateRecorder {
-  uint16 last_inputs;
-  uint32 frames_since_last;
-  uint32 total_frames;
-
-  // For replay
-  uint32 replay_pos, replay_pos_last_complete;
-  uint32 replay_frame_counter;
-  uint32 replay_next_cmd_at;
-  uint8 replay_cmd;
-  bool replay_mode;
-
-  ByteArray log;
-  ByteArray base_snapshot;
-} StateRecorder;
-
-static StateRecorder state_recorder;
+StateRecorder state_recorder;
 
 void StateRecorder_Init(StateRecorder *sr) {
   memset(sr, 0, sizeof(*sr));
@@ -729,9 +716,13 @@ bool ZeldaRunFrame(int inputs) {
 
       const uint32 wanted_features = g_wanted_zelda_features | (g_seamless_wanted ? kFeatures0_SeamlessWorld : 0);
       if (enhanced_features0 != wanted_features) {
+        uint32 changed = enhanced_features0 ^ wanted_features;
         enhanced_features0 = wanted_features;
         EmuSyncMemoryRegion(&enhanced_features0, sizeof(enhanced_features0));
         StateRecorder_RecordPatchByte(&state_recorder, kRam_Features0, (uint8 *)&enhanced_features0, 4);
+        // The inventory can change style during the game, as the menu does
+        if (changed & kFeatures0_ExtendedInventory)
+          Hud_ChangeInventoryStyle((enhanced_features0 & kFeatures0_ExtendedInventory) != 0);
       }
     }
   }
@@ -749,12 +740,14 @@ bool ZeldaRunFrame(int inputs) {
     EmuSyncMemoryRegion(&g_ram[kRam_CrystalRotateCounter], 1);
   }
 
+  Cheats_BeforeFrame();
   if (g_emu_runframe == NULL || enhanced_features0 != 0 || g_zenv.dialogue_flags) {
     // can't compare against real impl when running with extra features.
     ZeldaRunFrameInternal(inputs, run_what);
   } else {
     g_emu_runframe(inputs, run_what);
   }
+  Cheats_AfterFrame();
 
   LinkFigures_Frame();
   ZeldaPushApuState();
@@ -869,6 +862,8 @@ void PatchCommand(char c) {
     StateRecoderMultiPatch_Patch(&mp, 0xf360, rupees);  // link_rupees_goal
     StateRecoderMultiPatch_Patch(&mp, 0xf361, rupees >> 8);  // link_rupees_goal
   } else if (c == 'k') {
+    // the frames kept hold positions in the old key log
+    Rewind_Clear();
     StateRecorder_ClearKeyLog(&state_recorder);
   } else if (c == 'o') {
     StateRecoderMultiPatch_Patch(&mp, 0xf36f, 1);

@@ -1,5 +1,6 @@
 #include "player.h"
 #include "zelda_rtl.h"
+#include "hd_cheats.h"
 #include "variables.h"
 #include "tile_detect.h"
 #include "ancilla.h"
@@ -146,15 +147,22 @@ void Link_Main() {  // 878000
 }
 
 void Link_ControlHandler() {  // 87807f
+  // cheat "Kill Link": a damage equal to the hearts left (not with the cape)
+  bool kill = !link_cape_mode && Cheats_TakeKill();
+  if (kill)
+    link_give_damage = link_health_current;
   if (link_give_damage) {
     if (link_cape_mode) {
       link_give_damage = 0;
       link_auxiliary_state = 0;
       link_incapacitated_timer = 0;
     } else {
-      if (!link_disable_sprite_damage) {
+      if (!link_disable_sprite_damage || kill) {
         uint8 dmg = link_give_damage;
         link_give_damage = 0;
+        // cheat "Infinite life": Link is hit but does not lose hearts
+        if (Cheats_InfiniteLife() && !kill)
+          dmg = 0;
         if (ancilla_type[0] == 5 && player_handler_timer == 0 && link_delay_timer_spin_attack) {
           ancilla_type[0] = 0;
           flag_for_boomerang_in_place = 0;
@@ -1567,6 +1575,8 @@ void HandleLayerOfDestination() {  // 8794f1
 
 void DungeonPitDoDamage() {  // 879502
   submodule_index = 20;
+  if (Cheats_InfiniteLife())
+    return;
   link_health_current -= 8;
   if (link_health_current >= 0xa8)
     link_health_current = 0;
@@ -2005,8 +2015,15 @@ void Link_HandleYItem() {  // 879b0e
         static const uint8 kButtonIndexKeys[4] = { 0, kJoypadL_X, kJoypadL_L, kJoypadL_R };
         filtered_joypad_H = old_pressed | ((filtered_joypad_L & kButtonIndexKeys[btn_index]) ? kJoypadH_Y : 0);
       }
+    } else if (link_cape_mode && current_item_active == 19 && Hud_ItemOnSpecialButton(kHudItem_Cape)) {
+      // The cape on X, L or R stays on once the button is let go, as on Y
+      item = 19;
     }
   }
+  // The wait before the cape can be worn again was counted only while its
+  // button was held: on X, L or R the press always came too early
+  if (item != 19 && !link_cape_mode && (int8)link_bunny_transform_timer > 0 && Hud_ItemOnSpecialButton(kHudItem_Cape))
+    link_bunny_transform_timer--;
 
   if (item != current_item_active) {
     if (current_item_active == 8 && (link_item_flute & 2))
@@ -3294,7 +3311,8 @@ void Link_HandleCape_passive_LiftCheck() {  // 87ae88
 
 void Player_CheckHandleCapeStuff() {  // 87ae8f
   if (link_cape_mode && current_item_active == 19) {
-    if (current_item_active == current_item_y) {
+    // The cape on X, L or R keeps draining magic, as on Y
+    if (current_item_active == current_item_y || Hud_ItemOnSpecialButton(kHudItem_Cape)) {
       if (--cape_decrement_counter)
         return;
       cape_decrement_counter = kCapeDepletionTimers[link_magic_consumption];

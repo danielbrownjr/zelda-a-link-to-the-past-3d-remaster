@@ -536,6 +536,7 @@ static int Render(int slot, int first, int frames, int every, int buttons, int w
       if (getenv("PPU")) printf("at %d: module %d.%d.%d story %d.%d mode %d blank %d bright %d screens %x/%x room %x bg2 %d,%d ok %d\n", i, main_module_index, submodule_index, subsubmodule_index, attract_sequence, attract_state, g_zenv.ppu->mode, g_zenv.ppu->forcedBlank, g_zenv.ppu->brightness, g_zenv.ppu->screenEnabled[0], g_zenv.ppu->screenEnabled[1], dungeon_room_index, BG2HOFS_copy, BG2VOFS_copy, Hd2dScene_Available());
     }
     ZeldaDrawPpuFrame((uint8 *)g_pix, 256 * 4, kPpuRenderFlags_NewRenderer | kPpuRenderFlags_NoSpriteLimits);
+    if (getenv("FLAT")) Hd2d_DrawButtonItemsFlat((unsigned *)g_pix, 256, 224);
     glBindTexture(GL_TEXTURE_2D, tex[0]);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, 224, 0, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, g_pix);
     uint64 t = SDL_GetPerformanceCounter();

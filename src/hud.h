@@ -11,6 +11,8 @@ enum kHudItems {
   kHudItem_BottleOld = 16,
   
   kHudItem_Shovel = 16,
+  kHudItem_CaneOfByrna = 18,
+  kHudItem_Cape = 19,
   kHudItem_Bottle1 = 21,
   kHudItem_Bottle2 = 22,
   kHudItem_Bottle3 = 23,
@@ -58,5 +60,18 @@ void Hud_Rebuild();
 const uint16 *Hud_GetItemBoxPtr(int item);
 int GetCurrentItemButtonIndex();
 uint8 *GetCurrentItemButtonPtr(int i);
+// The L and R keys can be given items in the item menu
+bool Hud_ItemOnLR(void);
+// What is on L (button 2) or R (3), for the picture: the tiles of its icon,
+// and where the item menu draws it, as a place in its tilemap. -1: nothing
+int Hud_ButtonIcon(int button, uint16 tiles[4]);
+bool Hud_ItemOnLR(void);
+// The item is assigned to X, L or R
+bool Hud_ItemOnSpecialButton(uint8 item);
+// The one rule for who waits for an item of Link: true while the button of
+// the item is held, or with pressed only as it goes down
+bool Hud_ItemButtonDown(uint8 item, bool pressed);
 
 void Hud_HandleItemSwitchInputs();
+// The inventory changes style during the game, when the menu does (zelda_rtl.c)
+void Hud_ChangeInventoryStyle(bool extended);

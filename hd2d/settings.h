@@ -47,6 +47,15 @@ typedef struct Hd2dPrefs {
   int room_lens;    // in rooms: the camera is further away with a longer lens, 0 as outside, each step half as far again
   int out_angle, out_wall_less, out_lens;  // the camera outside; angle, wall_less and room_lens then only count indoors
   int screen_h;     // of the picture in full screen and borderless, in pixels; 0: as the screen has them
+  int high_refresh; // draw at the refresh rate of the screen above 60 Hz
+  int item_on_lr;   // the L and R keys can be given items in the item menu, in place of item_switch
+  int extended_inventory;    // the inventory of 6 columns with 24 items, instead of the 5 of 20
+  // Cheats, see hd_cheats.c
+  int cheat_life;    // Link does not lose hearts
+  int cheat_onehit;  // any hit kills the enemy
+  int cheat_magic, cheat_bombs, cheat_arrows, cheat_rupees;  // never get less
+  int cheat_kill;    // the Ctrl+K key kills Link
+  int cheat_clip, cheat_refill, cheat_key;  // the keys of zelda3.ini: through walls, full hearts, a key. On to start
 } Hd2dPrefs;
 enum { kHd2dAngle_Usual = 41, kHd2dAngle_Least = 40, kHd2dAngle_Most = 55 };
 enum { kHd2dWall_Least = 45, kHd2dWall_Most = 60 };  // the wall height, as the degrees their drawn 45 are raised to

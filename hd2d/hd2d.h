@@ -25,6 +25,8 @@ void Hd2d_DrawNotice(unsigned *pixels, int width, int height, int red_shift);
 void Hd2d_ToggleFps(void);
 void Hd2d_CountPicture(void);
 void Hd2d_DrawFps(unsigned *pixels, int width, int x, int y, int red_shift);
+// The boxes of the items on L and R in the flat picture, see renderer.cpp
+void Hd2d_DrawButtonItemsFlat(unsigned *pixels, int width, int height);
 void Hd2d_SetEnabled(bool on, bool immediately);
 // 0: 3D, 1: picture effects, 2: what is in the air, 3: frame rate
 bool Hd2d_IsOn(int what);

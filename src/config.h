@@ -20,6 +20,7 @@ enum {
   kKeys_CheatKeys,
   kKeys_CheatEquipment,
   kKeys_CheatWalkThroughWalls,
+  kKeys_CheatKillLink,
   kKeys_ClearKeyLog,
   kKeys_StopReplay,
   kKeys_Fullscreen,
@@ -38,6 +39,7 @@ enum {
   kKeys_ToggleHd2dFilters,
   kKeys_ToggleHd2dEffects,
   kKeys_Settings,
+  kKeys_Rewind,
   kKeys_Total,
 };
 
@@ -123,3 +125,5 @@ int GetControlButton(int control);
 bool SetControlButton(int control, int button);  // false: that button does something else already
 bool ControlButtonChanged(int control);
 void ResetControlButtons(void);
+// The key bound to a command, or 0 when none is bound to it
+int Config_GetKeyForCmd(int cmd);

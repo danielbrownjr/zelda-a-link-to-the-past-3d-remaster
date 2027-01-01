@@ -37,6 +37,8 @@
 #include "hd2d/figures.h"
 #include "crash.h"
 #include "hd2d/teleport.h"
+#include "hd_cheats.h"
+#include "hd_rewind.h"
 static SDL_GameController *g_gamepad;  // the last one that was plugged in
 
 static bool g_run_without_emu = 0;
@@ -71,11 +73,21 @@ static int g_screen;  // 0 a window, 1 full screen, 2 a window without a frame t
 static SDL_Rect g_window_was;
 
 static uint8 g_paused, g_turbo, g_replay_turbo = true, g_cursor = true;
+static bool g_rewind_held;
+
+// The frames for the rewind are kept only with a key for it (the pad has no
+// button for it here: the shoulders are L1 and R1)
+static bool RewindBound(void) {
+  return Config_GetKeyForCmd(kKeys_Rewind) != 0;
+}
 static uint8 g_current_window_scale;
 static uint8 g_gamepad_buttons;
 static int g_input1_state;
 static bool g_display_perf;
 static int g_curr_fps;
+static int g_display_refresh = 60;
+static uint64 g_hr_last_counter;
+static double g_hr_acc;
 static int g_ppu_render_flags = 0;
 static int g_snes_width, g_snes_height;
 #define g_sdl_audio_mixer_volume g_hd2d_prefs.volume
@@ -182,6 +194,20 @@ void Hd2dWindow_Step(int by) {  // by 0: the next one, after the largest the sma
   if (full) g_hd2d_prefs.screen_h = to < dh ? to : 0;
   else SetWindowHeight(g_hd2d_prefs.window_h = to);
 }
+
+// Refresh rate of the monitor that holds the window, for drawing faster than 60 Hz.
+static void UpdateDisplayRefresh(void) {
+  SDL_DisplayMode mode;
+  int display = SDL_GetWindowDisplayIndex(g_window);
+  if (SDL_GetCurrentDisplayMode(display < 0 ? 0 : display, &mode) == 0 && mode.refresh_rate > 0)
+    g_display_refresh = mode.refresh_rate;
+}
+
+static bool HighRefreshActive(void) {
+  return g_hd2d_prefs.high_refresh && g_display_refresh > 62;
+}
+
+static void Hd2dHighRefresh_Reset(void) { g_hr_last_counter = 0, g_hr_acc = 0; }
 
 // Some features of screens and other programs only work with 2: there the graphics driver never takes the screen for itself.
 static void SetScreen(int to) {
@@ -485,6 +511,7 @@ int main(int argc, char** argv) {
   SDL_SetWindowHitTest(window, HitTestCallback, NULL);
   if (g_hd2d_prefs.window_h && !g_hd2d_prefs.fullscreen) SetWindowHeight(g_hd2d_prefs.window_h);
   SetScreen(g_hd2d_prefs.fullscreen);
+  UpdateDisplayRefresh();
 
   if (!g_renderer_funcs.Initialize(window))
     return 1;
@@ -589,6 +616,7 @@ int main(int argc, char** argv) {
     }
 
     Hd2dLanguage_Frame();
+    if ((frameCtr & 127) == 0) UpdateDisplayRefresh();
     if (g_paused != audiopaused) {
       audiopaused = g_paused;
       if (device)
@@ -603,6 +631,7 @@ int main(int argc, char** argv) {
     }
 
     if (g_paused) {
+      Hd2dHighRefresh_Reset();
       SDL_Delay(16);
       continue;
     }
@@ -617,6 +646,79 @@ int main(int argc, char** argv) {
       // With vsync the picture has already waited for the screen, a fixed pause on top would miss every other one.
       const uint32 spent = SDL_GetTicks() - began;
       if (spent < 16) SDL_Delay(16 - spent);
+      Hd2dHighRefresh_Reset();
+      lastTick = SDL_GetTicks();
+      continue;
+    }
+
+    // Rewind held: one game frame back for each frame shown, 60 per second
+    // (at the oldest frame kept the game stays still); released, the game
+    // goes on from there. When drawing takes longer than a frame, more than
+    // one goes back for each drawn
+    static uint64 rewind_next;  // when the next frame back is due
+    if (g_rewind_held) {
+      uint64 freq = SDL_GetPerformanceFrequency(), now = SDL_GetPerformanceCounter();
+      if (rewind_next == 0 || now > rewind_next + freq / 4)
+        rewind_next = now;
+      int steps = 0;
+      do {
+        SDL_LockMutex(g_audio_mutex);
+        Rewind_Step();
+        SDL_UnlockMutex(g_audio_mutex);
+        rewind_next += freq / 60;
+        now = SDL_GetPerformanceCounter();
+      } while (++steps < 3 && now > rewind_next);
+      DrawPpuFrameWithPerf();
+      now = SDL_GetPerformanceCounter();
+      if (now < rewind_next)
+        SDL_Delay((uint32)((rewind_next - now) * 1000 / freq));
+      lastTick = SDL_GetTicks();
+      continue;
+    }
+    rewind_next = 0;
+    SDL_LockMutex(g_audio_mutex);
+    Rewind_End();
+    SDL_UnlockMutex(g_audio_mutex);
+
+    // Above 60 Hz the game still steps at 60 Hz, while each screen refresh draws a picture.
+    if (HighRefreshActive() && !g_turbo) {
+      uint64 now = SDL_GetPerformanceCounter();
+      const double freq = (double)SDL_GetPerformanceFrequency();
+      if (g_hr_last_counter == 0) g_hr_last_counter = now;
+      g_hr_acc += (now - g_hr_last_counter) / freq;
+      g_hr_last_counter = now;
+      const double kFramePeriod = 1.0 / 60.0;
+      if (g_hr_acc > kFramePeriod * 4) g_hr_acc = kFramePeriod * 4;  // no endless catch-up after a stall
+      int frames = 0;
+      while (g_hr_acc >= kFramePeriod && frames < 3) {
+        int hr_inputs = g_input1_state;
+        if (g_input1_state & 0xf0) g_gamepad_buttons = 0;
+        hr_inputs |= g_gamepad_buttons;
+        SDL_LockMutex(g_audio_mutex);
+        ZeldaRunFrame(hr_inputs);
+        if (RewindBound()) Rewind_Record();
+        Hd2dDrama_Frame();
+        Hd2dSound_Frame();
+        int rumble_ms;
+        const float rumble = Hd2dDrama_Rumble(&rumble_ms);
+        if (rumble > 0 && g_gamepad) SDL_GameControllerRumble(g_gamepad, (Uint16)(rumble * 52000), (Uint16)(rumble * 30000), rumble_ms);
+        SDL_UnlockMutex(g_audio_mutex);
+        frameCtr++;
+        g_hr_acc -= kFramePeriod;
+        frames++;
+      }
+      DrawPpuFrameWithPerf();
+      if (g_config.display_perf_title) {
+        char title[60];
+        snprintf(title, sizeof(title), "%s | FPS: %d", kWindowTitle, g_curr_fps);
+        SDL_SetWindowTitle(g_window, title);
+      }
+      // With VSync off, keep the monitor's pace instead of filling the frame with draws.
+      if (g_config.disable_frame_delay || !g_hd2d_prefs.vsync) {
+        const double spent = (SDL_GetPerformanceCounter() - now) / freq;
+        const double interval = 1.0 / g_display_refresh;
+        if (spent < interval) SDL_Delay((uint32)((interval - spent) * 1000.0));
+      }
       lastTick = SDL_GetTicks();
       continue;
     }
@@ -629,6 +731,7 @@ int main(int argc, char** argv) {
 
     SDL_LockMutex(g_audio_mutex);
     bool is_replay = ZeldaRunFrame(inputs);
+    if (RewindBound()) Rewind_Record();
     Hd2dDrama_Frame();
     Hd2dSound_Frame();
     int rumble_ms;
@@ -639,6 +742,7 @@ int main(int argc, char** argv) {
     frameCtr++;
 
     if ((g_turbo ^ (is_replay & g_replay_turbo)) && (frameCtr & (g_turbo ? 0xf : 0x7f)) != 0) {
+      Hd2dHighRefresh_Reset();
       continue;
     }
 
@@ -761,6 +865,11 @@ static void HandleCommand(uint32 j, bool pressed) {
     return;
   }
 
+  if (j == kKeys_Rewind) {  // held: the main loop goes back
+    g_rewind_held = pressed;
+    return;
+  }
+
   // Everything that might access audio state
   // (like SaveLoad and Reset) must have the lock.
   SDL_LockMutex(g_audio_mutex);
@@ -792,10 +901,12 @@ static void HandleCommand_Locked(uint32 j, bool pressed) {
     SaveLoadSlot(kSaveLoad_Replay, 256 + j - kKeys_ReplayRef);
   } else {
     switch (j) {
-    case kKeys_CheatLife: PatchCommand('w'); break;
-    case kKeys_CheatEquipment: PatchCommand('W'); break;
-    case kKeys_CheatKeys: PatchCommand('o'); break;
-    case kKeys_CheatWalkThroughWalls: PatchCommand('E'); break;
+    // cheats: the keys work only when turned on in the settings menu
+    case kKeys_CheatLife: if (g_hd2d_prefs.cheat_refill) PatchCommand('w'); break;
+    case kKeys_CheatEquipment: if (g_hd2d_prefs.cheat_refill) PatchCommand('W'); break;
+    case kKeys_CheatKeys: if (g_hd2d_prefs.cheat_key) PatchCommand('o'); break;
+    case kKeys_CheatWalkThroughWalls: if (g_hd2d_prefs.cheat_clip) PatchCommand('E'); break;
+    case kKeys_CheatKillLink: Cheats_RequestKill(); break;
     case kKeys_ClearKeyLog: PatchCommand('k'); break;
     case kKeys_StopReplay: PatchCommand('l'); break;
     case kKeys_Settings: Hd2dSettings_Ask(); break;
@@ -843,6 +954,7 @@ static void SettingsKey(int key, int cmd) {
   Hd2dSettings_Key(key, cmd);
   SDL_UnlockMutex(g_audio_mutex);
   SetScreen(g_hd2d_prefs.fullscreen);
+  UpdateDisplayRefresh();
 }
 
 static void HandleInput(int keyCode, int keyMod, bool pressed) {

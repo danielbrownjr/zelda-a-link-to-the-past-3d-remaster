@@ -1218,7 +1218,7 @@ void main() {
 static const char kFinalFs[] = R"(#version 330 core
 )" HD2D_REFINE_GLSL R"(
 in vec2 uv; out vec4 o;
-uniform sampler2D uTex, uBloom, uHud, uFlat, uSharp, uAo; uniform float uBrightness, uMix, uAspect, uHudOn, uHudTop, uClockOn, uFlatAspect, uFilters, uWhite, uExposure; uniform vec2 uSize; uniform vec4 uGlow; uniform vec3 uIris;
+uniform sampler2D uTex, uBloom, uHud, uFlat, uSharp, uAo; uniform float uBrightness, uMix, uAspect, uHudOn, uHudTop, uClockOn, uBoxesOn, uFlatAspect, uFilters, uWhite, uExposure; uniform vec2 uSize; uniform vec4 uGlow; uniform vec3 uIris;
 vec3 tone(vec3 x) { x *= 0.92; return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main() {
   vec3 c;
@@ -1248,6 +1248,11 @@ void main() {
   float hs = max(floor(uSize.y / 224.0), 1.0);
   vec2 h = (vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y) - floor((uSize - vec2(256, 224) * hs) * 0.5)) / hs, part = fract(h);
   h = floor(h);
+  // The boxes of the items on L and R, below the one of the Y key and moving with the counters. Texts lie over them.
+  ivec2 box = ivec2(int(floor(gl_FragCoord.x / hs)) + 14 - 32, int(h.y + 8.0 - uHudTop) - 38);
+  if (uBoxesOn > 0.5 && uHudOn > 0.5 && box.x >= 0 && box.x < 40 && box.y >= 0 && box.y < 56) {
+    vec4 t = texelFetch(uHud, ivec2(64, 240) + box, 0); c = mix(c, t.rgb, t.a);
+  }
   // The counters go to the upper left corner and the hearts to the upper right one. Texts and the menu stay in the
   // middle. uHudTop: the row in which the counters begin, it moves when the menu opens.
   float row = h.y + 8.0 - uHudTop;

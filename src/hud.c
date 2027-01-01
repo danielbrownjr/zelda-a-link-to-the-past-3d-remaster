@@ -1,13 +1,14 @@
 #include "hud.h"
 #include "zelda_rtl.h"
 
+#include "hd2d/settings.h"  // g_hd2d_prefs: item_on_lr
 #include "variables.h"
 #include "messaging.h"
 
-enum {
-  kNewStyleInventory = 0,
-  kHudItemCount = kNewStyleInventory ? 24 : 20,
-};
+// The inventory of 6 columns with 24 items (option extended_inventory),
+// otherwise the original one of 5 columns with 20
+#define kNewStyleInventory ((enhanced_features0 & kFeatures0_ExtendedInventory) != 0)
+#define kHudItemCount (kNewStyleInventory ? 24 : 20)
 
 typedef struct ItemBoxGfx {
   uint16 v[4];
@@ -22,6 +23,8 @@ static void Hud_ReorderItem(int direction);
 static void Hud_Update_Magic();
 static void Hud_Update_Inventory();
 static void Hud_Update_Hearts();
+static void Hud_UpdateItemBox();
+static const ItemBoxGfx *Hud_GetIconForItem(int i);
 
 const uint8 kMaxBombsForLevel[] = { 10, 15, 20, 25, 30, 35, 40, 50 };
 const uint8 kMaxArrowsForLevel[] = { 30, 35, 40, 45, 50, 55, 60, 70 };
@@ -594,12 +597,56 @@ static void Hud_EquipItemBelow(uint8 *item) {  // 8ddf00
   } while (!Hud_DoWeHaveThisItem(*item));
 }
 
-int GetCurrentItemButtonIndex() {
-  if (enhanced_features0 & kFeatures0_SwitchLR) {
-    return (joypad1L_last & kJoypadL_X) ? 1 :
-           (joypad1L_last & kJoypadL_L) ? 2 :
-           (joypad1L_last & kJoypadL_R) ? 3 : 0;
+// The option "items on the L and R keys" (item_on_lr), in place of switching
+// items with them. X never takes an item, it stays the key of the map
+bool Hud_ItemOnLR(void) { return g_hd2d_prefs.item_on_lr != 0; }
+
+static bool Hud_ButtonTakesItems(int i) {
+  return i == 0 || (i != 1 && Hud_ItemOnLR());
+}
+
+// Empty X, and L and R while their option is off: an old save or state may
+// have items there. One item may be on several keys, as before
+static void Hud_ClearUnusedButtonItems(void) {
+  for (int i = 1; i < 4; i++)
+    if (!Hud_ButtonTakesItems(i))
+      *GetCurrentItemButtonPtr(i) = 0;
+}
+
+// The item is assigned to X, L or R
+bool Hud_ItemOnSpecialButton(uint8 item) {
+  for (int i = 1; i < 4; i++) {
+    if (Hud_ButtonTakesItems(i) && *GetCurrentItemButtonPtr(i) == item)
+      return true;
   }
+  return false;
+}
+
+// The one rule for who waits for an item of Link (the tablets and the stone
+// for the Book, the witch for the Mushroom, the flute boy and his father):
+// true while the button of the item is held, or with pressed only as it
+// goes down. The game looked at Y alone, and on X, L or R the item did
+// nothing. Y comes first, as in Link_HandleYItem
+bool Hud_ItemButtonDown(uint8 item, bool pressed) {
+  static const uint8 kKeys[4] = { 0, kJoypadL_X, kJoypadL_L, kJoypadL_R };
+  if (joypad1H_last & kJoypadH_Y)
+    return hud_cur_item == item && (!pressed || (filtered_joypad_H & kJoypadH_Y));
+  int i = GetCurrentItemButtonIndex();
+  return i != 0 && *GetCurrentItemButtonPtr(i) == item && (!pressed || (filtered_joypad_L & kKeys[i]));
+}
+
+int Hud_ButtonIcon(int button, uint16 tiles[4]) {
+  uint8 item = *GetCurrentItemButtonPtr(button);
+  if (!item || !Hud_DoWeHaveThisItem(item))
+    item = 0;
+  memcpy(tiles, Hud_GetIconForItem(item)->v, 4 * sizeof(uint16));
+  return item ? kHudItemInVramPtr[Hud_GetItemPosition(item)] : -1;
+}
+
+int GetCurrentItemButtonIndex() {
+  if (Hud_ItemOnLR())
+    return (joypad1L_last & kJoypadL_L) ? 2 :
+           (joypad1L_last & kJoypadL_R) ? 3 : 0;
   return 0;
 }
 
@@ -639,6 +686,7 @@ void Hud_NormalMenu() {  // 8ddf15
       Hud_ReorderItem(1);
     }
   } else if (!BYTE(hud_tmp1)) {
+    Hud_ClearUnusedButtonItems();
     // If Special Key button is down, then move their circle
     int btn_index = GetCurrentItemButtonIndex();
     uint8 *item_p = GetCurrentItemButtonPtr(btn_index);
@@ -691,6 +739,66 @@ uint8 Hud_LookupInventoryItem(uint8 item) {
     19, 20,11, 11, 11, 11, // 11 means bottle
   };
   return kNewStyleInventory ? kHudItemToItemNew[item] : kHudItemToItemOrg[item];
+}
+
+// The inventory changes style during the game (the menu): the items of the
+// buttons pass from one layout to the other (16 is the bottle in the
+// original, the shovel in the extended one; the extended bottles are 21-24)
+static uint8 Hud_ConvertItem(uint8 item, bool extended, bool is_y) {
+  if (extended) {
+    if (item == kHudItem_BottleOld)
+      return kHudItem_Bottle1 + (link_item_bottle_index >= 1 && link_item_bottle_index <= 4 ? link_item_bottle_index - 1 : 0);
+    if (item == kHudItem_Flute && link_item_flute == 1)
+      return kHudItem_Shovel;
+  } else {
+    if (item >= kHudItem_Bottle1 && item <= kHudItem_Bottle4) {
+      if (is_y)
+        link_item_bottle_index = item - kHudItem_Bottle1 + 1;
+      return kHudItem_BottleOld;
+    }
+    if (item == kHudItem_Shovel)
+      return kHudItem_Flute;
+  }
+  return item;
+}
+
+// The item menu open while the inventory style changes (the option menu):
+// the two styles have their boxes in different places, so the whole menu is
+// cleared and drawn again, as when it opens. The bottle menu, if open,
+// closes: its box is not in the extended style
+static void Hud_RedrawOpenMenu(void) {
+  if (main_module_index != 14 || submodule_index != 1 || overworld_map_state < 2 || overworld_map_state > 12)
+    return;
+  uint16 *target = (uint16 *)&g_ram[0x1000];
+  for (int i = 0; i < 1024; i++)
+    target[i] = 0x207f;
+  Hud_SearchForEquippedItem();
+  Hud_DrawYButtonItems();
+  Hud_DrawAbilityBox();
+  Hud_DrawProgressIcons();
+  Hud_DrawEquipmentBox();
+  Hud_DrawSelectedYButtonItem();
+  if (overworld_map_state >= 7)
+    overworld_map_state = 4;
+  timer_for_flashing_circle = 16;
+  nmi_subroutine_index = 1;
+  BYTE(nmi_load_target_addr) = 0x22;
+}
+
+void Hud_ChangeInventoryStyle(bool extended) {
+  hud_cur_item_x = Hud_ConvertItem(hud_cur_item_x, extended, false);
+  hud_cur_item_l = Hud_ConvertItem(hud_cur_item_l, extended, false);
+  hud_cur_item_r = Hud_ConvertItem(hud_cur_item_r, extended, false);
+  uint8 item = Hud_ConvertItem(hud_cur_item, extended, true);
+  if (item != hud_cur_item && (main_module_index == 7 || main_module_index == 9)) {
+    hud_cur_item = item;
+    Hud_UpdateEquippedItem();
+    Hud_UpdateItemBox();
+    flag_update_hud_in_nmi++;
+  } else {
+    hud_cur_item = item;
+  }
+  Hud_RedrawOpenMenu();
 }
 
 void Hud_UpdateEquippedItem() {  // 8ddfaf
@@ -1504,14 +1612,19 @@ const uint16 *Hud_GetItemBoxPtr(int item) {
 }
 
 void Hud_HandleItemSwitchInputs() {
+  Hud_ClearUnusedButtonItems();
+  // "Switch items with L and R": L and R scroll the items of Y, when they
+  // have no item assigned to them
   if (!(enhanced_features0 & kFeatures0_SwitchLR))
     return;
   
   bool direction;
-  
-  if (filtered_joypad_L & kJoypadL_L && (hud_cur_item_l == 0))
+  uint8 l = filtered_joypad_L;
+
+  // A key with an item of its own is an item button and does not switch
+  if (l & kJoypadL_L && (hud_cur_item_l == 0))
     direction = (hud_cur_item_r != 0);
-  else if (filtered_joypad_L & kJoypadL_R && (hud_cur_item_r == 0))
+  else if (l & kJoypadL_R && (hud_cur_item_r == 0))
     direction = true;
   else
     return;
@@ -1522,7 +1635,8 @@ void Hud_HandleItemSwitchInputs() {
       Hud_GotoPrevItem(&item, 1);
     else
       Hud_GotoNextItem(&item, 1);
-    if (Hud_DoWeHaveThisItem(item) && (!(enhanced_features0 & kFeatures0_SwitchLRLimit) || Hud_GetItemPosition(item) <= 3)) {
+    if (Hud_DoWeHaveThisItem(item) &&
+        (!(enhanced_features0 & kFeatures0_SwitchLRLimit) || Hud_GetItemPosition(item) <= 3)) {
       if (item != hud_cur_item) {
         hud_cur_item = item;
         sound_effect_2 = 32;

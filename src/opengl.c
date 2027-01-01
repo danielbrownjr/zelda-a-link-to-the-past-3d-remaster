@@ -39,12 +39,13 @@ static void GL_APIENTRY MessageCallback(GLenum source,
 }
 
 // Waiting for the screen keeps pictures whole. The main loop still keeps the time: a picture that comes late
-// is followed by one left out, and on a faster screen the game is not faster.
+// is followed by one left out, and on a faster screen the game is not faster. A late picture is shown at once where
+// the system can do that (-1): waiting for the next turn of the screen would halve the rate for a few ms too many.
 static void SwapWindow(void) {
   static int interval = -1;
   const int wanted = g_config.disable_frame_delay || g_hd2d_prefs.vsync;
-  if (wanted != interval)
-    SDL_GL_SetSwapInterval(interval = wanted);
+  if (wanted != interval && ((interval = wanted) == 0 || g_config.disable_frame_delay || SDL_GL_SetSwapInterval(-1) != 0))
+    SDL_GL_SetSwapInterval(wanted);
   SDL_GL_SwapWindow(g_window);
 }
 
@@ -260,6 +261,8 @@ static void OpenGLRenderer_EndDraw() {
   static bool was_3d;  // the 3D view shows the frame rate itself
   if (!was_3d && g_draw_height > 40)
     Hd2d_DrawFps((unsigned *)g_screen_buffer, g_draw_width, 4, g_draw_height - 19, 16);
+  if (!was_3d && !Hd2dSettings_Open())  // the items on L and R, which the 3D view shows itself
+    Hd2d_DrawButtonItemsFlat((unsigned *)g_screen_buffer, g_draw_width, g_draw_height);
   glBindTexture(GL_TEXTURE_2D, g_texture.gl_texture);
   if (g_draw_width == g_texture.width && g_draw_height == g_texture.height) {
     if (!g_opengl_es)
