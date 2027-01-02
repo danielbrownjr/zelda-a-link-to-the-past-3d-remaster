@@ -6,6 +6,9 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 modules = Path(__file__).resolve().parents[1] / "app/build/python/sources/debug"
+# A subsequent gate build packages this same staging tree. Keep the
+# compiler probe from adding host __pycache__ entries to app.imy.
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(modules))
 import prepare_game
 import util
