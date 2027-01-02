@@ -155,6 +155,7 @@ The filters are off by default. The "Before" pictures are the original 2D view w
 - Ambient sound: wind, water, birds, crickets, echo in caves and dungeons
 - Quick item switching or items on L and R, controller rumble, support for MSU-1 music
 - Turn back time, and a page of cheats
+- Save and play on from the in-game menu, quit the game from the settings
 - A tube television (CRT) with curved glass and glowing dots, and picture filters like those of classic emulators
 - Settings menu inside the game, in English, German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian, Japanese, Korean and Chinese
 - The story in [your language](#other-languages), taken from your own copy in that language

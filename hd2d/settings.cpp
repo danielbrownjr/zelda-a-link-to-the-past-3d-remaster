@@ -43,7 +43,7 @@ bool g_sure;                 // a used slot was chosen to be saved: once more an
 
 // Everything the menu can show. kPart and kTune are the first of a run.
 enum Item {
-  kToSave, kToLoad, kToGraphics, kToSound, kToControls, kToLanguage, kDefaults, kQuit, kBack,
+  kToSave, kToLoad, kToGraphics, kToSound, kToControls, kToLanguage, kDefaults, kQuit, kToExit, kExit, kBack,
   kView, kFull, kWindow, kVsync, kSharp, kFps, kToCamera, kToEffects, kToFilters,
   kToRooms, kToOutside, kAngle, kWallAngle, kWallSteep, kLens, kOutAngle, kOutWall, kOutLens, kCamera, kSoft, kSeamless,
   kAll, kGlow, kDay, kHour, kHeadLight, kHeadWeather, kHeadWorld, kHeadFight, kAllParts,
@@ -67,7 +67,7 @@ struct Entry { const char *name[2], *help[2]; };
 const Entry kEntries[kItemCount] = {
   { { "SPIELSTAND SPEICHERN...", "SAVE STATE..." } }, { { "SPIELSTAND LADEN...", "LOAD STATE..." } },
   { { "GRAFIK...", "GRAPHICS..." } }, { { "TON...", "SOUND..." } }, { { "STEUERUNG...", "CONTROLS..." } }, { { "SPRACHE...", "LANGUAGE..." } },
-  { { "ALLES ZUR]CKSETZEN", "RESET EVERYTHING" } }, { { "ZUR]CK ZUM SPIEL", "BACK TO THE GAME" } }, { { "ZUR]CK", "BACK" }, { "EINE SEITE ZUR]CK", "ONE PAGE BACK" } },
+  { { "ALLES ZUR]CKSETZEN", "RESET EVERYTHING" } }, { { "ZUR]CK ZUM SPIEL", "BACK TO THE GAME" } }, { { "SPIEL BEENDEN...", "QUIT GAME..." } }, { { "JA, BEENDEN", "YES, QUIT" } }, { { "ZUR]CK", "BACK" }, { "EINE SEITE ZUR]CK", "ONE PAGE BACK" } },
   { { "3D-ANSICHT", "3D VIEW" } }, { { "VOLLBILD", "FULL SCREEN" } }, { { "AUFL\\SUNG", "RESOLUTION" }, { "GR\\SSE DES BILDES IN PIXELN", "SIZE OF THE PICTURE IN PIXELS" } }, { { "VSYNC", "VSYNC" } }, { { "3D-AUFL\\SUNG", "3D RESOLUTION" } }, { { "BILDRATE ZEIGEN", "SHOW FRAME RATE" } },
   { { "KAMERA...", "CAMERA..." } }, { { "EFFEKTE...", "EFFECTS..." } }, { { "BILDFILTER...", "PICTURE FILTERS..." } },
   { { "INNENR[UME...", "INDOORS..." } }, { { "OBERWELT...", "OVERWORLD..." } },
@@ -153,11 +153,11 @@ const uint32 kRuleBit[13] = { kFeatures0_TurnWhileDashing, kFeatures0_CollectIte
   kFeatures0_CancelBirdTravel, kFeatures0_MiscBugFixes, kFeatures0_GameChangingBugFixes };
 uint32 g_ini_features;  // as zelda3.ini has them
 // The pages. A low one shows three lines at the edge of the picture, so that what changes stays in view.
-enum Page { kMain, kGraphics, kCameraPage, kRoomCamPage, kOutCamPage, kEffectsPage, kFiltersPage, kTubePage, kTvPage, kSoundPage, kControlPage, kLanguagePage, kKeyList, kPadList, kTimePage, kSkyPage, kWorldPage, kSavePage, kLoadPage, kRulesPage, kCheatsPage, kPages };
+enum Page { kMain, kGraphics, kCameraPage, kRoomCamPage, kOutCamPage, kEffectsPage, kFiltersPage, kTubePage, kTvPage, kSoundPage, kControlPage, kLanguagePage, kKeyList, kPadList, kTimePage, kSkyPage, kWorldPage, kSavePage, kLoadPage, kRulesPage, kCheatsPage, kExitPage, kPages };
 const char *const kSeasonNames[4][2] = { { "FR]HLING", "SPRING" }, { "SOMMER", "SUMMER" }, { "HERBST", "AUTUMN" }, { "WINTER", "WINTER" } };
 struct PageOf { const char *title[2]; int parent; bool low; int count; int item[24]; };
 const PageOf kPage[kPages] = {
-  { { "EINSTELLUNGEN", "SETTINGS" }, -1, false, 14, { kToSave, kToLoad, kToFilters, kToTime, kToSky, kToWorld, kToGraphics, kToSound, kToControls, kToRules, kToLanguage, kToCheats, kDefaults, kQuit } },
+  { { "EINSTELLUNGEN", "SETTINGS" }, -1, false, 15, { kToSave, kToLoad, kToFilters, kToTime, kToSky, kToWorld, kToGraphics, kToSound, kToControls, kToRules, kToLanguage, kToCheats, kDefaults, kQuit, kToExit } },
   { { "GRAFIK", "GRAPHICS" }, kMain, false, 10, { kView, kFull, kWindow, kVsync, kHighRefresh, kSharp, kFps, kToCamera, kToEffects, kBack } },
   { { "KAMERA", "CAMERA" }, kGraphics, false, 7, { kToRooms, kToOutside, kCamera, kSoft, kSeamless, kSeeLink, kBack } },
   { { "KAMERA INNEN", "CAMERA INDOORS" }, kCameraPage, false, 5, { kAngle, kWallAngle, kWallSteep, kLens, kBack } },
@@ -182,10 +182,13 @@ const PageOf kPage[kPages] = {
   { { "SPIELSTAND LADEN", "LOAD STATE" }, kMain, false, kHd2dStates, {} },
   { { "SPIELREGELN", "GAMEPLAY" }, kMain, false, 14, { kRule, kRule + 1, kRule + 2, kRule + 3, kRule + 4, kRule + 5, kRule + 6, kRule + 7, kRule + 8, kRule + 9, kRule + 10, kRule + 11, kRule + 12, kBack } },
   { { "CHEATS", "CHEATS" }, kMain, false, 11, { kCheatLife, kCheatOneHit, kCheatMagic, kCheatBombs, kCheatArrows, kCheatRupees, kCheatClip, kCheatKill, kCheatRefill, kCheatKey, kBack } },
+  // (the first line, which the cursor starts on, leaves the game running)
+  { { "SPIEL BEENDEN?", "QUIT THE GAME?" }, kMain, false, 2, { kBack, kExit } },
 };
 int PageBehind(int item) {  // the page this entry opens, or -1
   switch (item) {
   case kToSave: return kSavePage;
+  case kToExit: return kExitPage;
   case kToLoad: return kLoadPage;
   case kToGraphics: return kGraphics;
   case kToSound: return kSoundPage;
@@ -296,6 +299,14 @@ void Change(int item, int by) {  // by 0: the main button, for a slider: back to
   auto step = [&](int &v, int count) { v = (v + (by < 0 ? count - 1 : 1)) % count; };
   if (item == kBack) { if (!by) Back(); return; }
   if (item == kQuit) { if (!by) g_open = false; return; }
+  if (item == kExit) {  // as closing the window: main.c ends the game
+    if (!by) {
+      SDL_Event quit = {};
+      quit.type = SDL_QUIT;
+      g_open = false, SDL_PushEvent(&quit);
+    }
+    return;
+  }
   const int page = PageBehind(item);
   if (page >= 0 && !by) { g_page = page, g_row = 0, g_turned = 0, g_sure = false; return; }
   if (Needs(item)) return;
@@ -844,6 +855,7 @@ extern "C" void Hd2dSettings_Draw(unsigned *pixels, int width, int height, int r
   const char *told = Hd2d_TextShown(), *help = told;
   if (!help) {
     if (keys) help = g_wait >= 0 ? pad ? T("L3: DOCH NICHT", "L3: KEEP IT") : T("ESC: DOCH NICHT", "ESC: KEEP IT") : pad ? T("BEST[TIGEN: NEUER KNOPF  ESC: ZUR]CK", "CONFIRM: NEW BUTTON   ESC: BACK") : T("ENTER: NEUE TASTE   ESC: ZUR]CK", "ENTER: NEW KEY   ESC: BACK");
+    else if (g_page == kExitPage) help = "";  // two lines that speak for themselves
     else if (here_item == kGame) help = Hd2dLanguage_Others() ? T("WEITERE: ROM INS FENSTER ZIEHEN", "MORE: DROP A ROM ONTO THE WINDOW") : T("ANDERE: ROM INS FENSTER ZIEHEN", "OTHERS: DROP A ROM ONTO THE WINDOW");
     else if (g_page == kRulesPage && here_item >= kRule) help = Needs(here_item) ? Needs(here_item) : Say(kEntries[here_item].help);
     else if (g_page == kMain) help = T("ENTER: \\FFNEN   ESC: SCHLIESSEN", "ENTER: OPEN   ESC: CLOSE");
