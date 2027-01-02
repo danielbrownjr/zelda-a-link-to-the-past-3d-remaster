@@ -183,6 +183,7 @@ There is no Android version of this project. Someone else has made a port based 
    | **Mac**, M1 or later | `macOS-arm64.zip` | *Zelda 3 HD-2D* |
    | **Mac** with Intel | `macOS-x86_64.zip` | *Zelda 3 HD-2D* |
    | **Linux** | `Linux-x86_64.tar.gz` | `./zelda3` in a terminal |
+   | **Linux** on ARM | `Linux-aarch64.tar.gz` | `./zelda3` in a terminal |
 
    The programs are not signed, so your system warns you the first time. On Windows choose **More info → Run anyway**. On a Mac open **System Settings → Privacy & Security** and choose **Open Anyway**.
 2. Drop your game file onto the window, or click to choose it. The game data is prepared once, on your computer. Nothing is uploaded.
