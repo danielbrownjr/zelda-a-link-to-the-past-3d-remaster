@@ -355,6 +355,23 @@ void Module0E_09_BluePotion() {  // 80f918
     submodule_index = 4;
 }
 
+static bool Text_HasThreeChoices(void);
+
+// Saves as Save and Quit does, but Link keeps his hearts and nothing counts as a death
+static void SaveAndContinue(void) {
+  uint8 follower = follower_indicator, dark = savegame_is_darkworld;
+  if (player_is_indoors) {
+    Dungeon_FlagRoomData_Quadrants();
+    SaveDungeonKeys();
+  }
+  if (follower == 6 || follower == 9 || follower == 10 || follower == 13)
+    follower_indicator = 0;  // those who do not stay with him through a save
+  if (sram_progress_indicator < 3)
+    savegame_is_darkworld = 0;
+  SaveGameFile();
+  follower_indicator = follower, savegame_is_darkworld = dark;
+}
+
 void Module0E_0B_SaveMenu() {  // 80f9fa
   // This is the continue / save and quit menu
   if (!player_is_indoors)
@@ -369,7 +386,10 @@ void Module0E_0B_SaveMenu() {  // 80f9fa
   if (!submodule_index) {
     subsubmodule_index = 0;
     nmi_load_bg_from_vram = 1;
-    if (choice_in_multiselect_box) {
+    if (Text_HasThreeChoices() && choice_in_multiselect_box == 1) {
+      SaveAndContinue();
+      choice_in_multiselect_box = choice_in_multiselect_box_bak;
+    } else if (choice_in_multiselect_box) {
       sound_effect_ambient = 15;
       main_module_index = 23;
       submodule_index = 1;
@@ -2271,6 +2291,8 @@ uint32 Text_DecodeCmd(uint8 a, const uint8 *src) {
 }
 
 // Perform initial parsing of the string, expanding words, processing some commands, etc.
+static void Text_AddSaveAndContinue(void);
+
 void Text_LoadCharacterBuffer() {  // 8ec4e2
   MemBlk dictionary = FindIndexInMemblk(g_zenv.dialogue_blk, 0);
   MemBlk dialogue = FindIndexInMemblk(g_zenv.dialogue_blk, 1);
@@ -2316,6 +2338,80 @@ void Text_LoadCharacterBuffer() {  // 8ec4e2
   }
   *dst = 0x7f;
   dialogue_msg_read_pos = 0;
+  if (dialogue_message_index == 0x186)
+    Text_AddSaveAndContinue();
+}
+
+// The save menu has three lines, the middle one saves and plays on. The words
+// are the game's own, so they are there in every language: the menu of the game
+// over has them. Everything else is taken from the messages of the two menus.
+static const uint8 *Text_FindCmd(const uint8 *p, int cmd) {  // NULL: not in the message
+  for (;;) {
+    uint32 c = Text_DecodeCmd(*p, p + 1);
+    if (TEXTCMD_CMD(c) == cmd)
+      return p;
+    if (TEXTCMD_CMD(c) == kTextCmd_EndMessage)
+      return NULL;
+    p += 1 + TEXTCMD_MULTIBYTE(c);
+  }
+}
+
+static int Text_CmdSize(const uint8 *p) {
+  return 1 + TEXTCMD_MULTIBYTE(Text_DecodeCmd(*p, p + 1));
+}
+
+static void Text_AddSaveAndContinue(void) {
+  static uint8 menu[256], over[256];
+  uint16 index = dialogue_message_index;
+  memcpy(menu, messaging_text_buffer, sizeof(menu));
+  dialogue_message_index = 6;  // the cursor of three lines
+  Text_LoadCharacterBuffer();
+  const uint8 *three = Text_FindCmd(messaging_text_buffer, kTextCmd_Choose3);
+  uint8 choose[2] = { 0 };
+  int choose_size = three ? Text_CmdSize(three) : 0;
+  if (three)
+    memcpy(choose, three, choose_size);
+  dialogue_message_index = 3;  // the menu of the game over
+  Text_LoadCharacterBuffer();
+  memcpy(over, messaging_text_buffer, sizeof(over));
+  dialogue_message_index = index;
+
+  const uint8 *line2 = Text_FindCmd(menu, kTextCmd_2), *end = Text_FindCmd(menu, kTextCmd_Choose2);
+  const uint8 *words = over, *words_end = Text_FindCmd(over, kTextCmd_2);
+  uint8 *dst = messaging_text_buffer;
+  if (!three || !line2 || !end || !words_end) {  // a translation that is built differently keeps its two lines
+    memcpy(dst, menu, sizeof(menu));
+    return;
+  }
+  const uint8 *second = line2 + Text_CmdSize(line2);
+  const uint8 space = *second;  // (the line starts with the room of the cursor)
+  int indent = 0;
+  while (second + indent < end && second[indent] == space)
+    indent++;
+  // (commands before the words, as the speed, stay out: the first line has them)
+  while (words < words_end && TEXTCMD_CMD(Text_DecodeCmd(*words, words + 1)) != kTextCmd_IsLetter)
+    words += Text_CmdSize(words);
+  while (words < words_end && *words == space)
+    words++;
+
+  memcpy(dst, menu, line2 - menu), dst += line2 - menu;
+  memcpy(dst, line2, Text_CmdSize(line2)), dst += Text_CmdSize(line2);
+  memset(dst, space, indent), dst += indent;
+  memcpy(dst, words, words_end - words), dst += words_end - words;
+  const uint8 *line3 = Text_FindCmd(over, kTextCmd_3);
+  if (!line3) {
+    memcpy(messaging_text_buffer, menu, sizeof(menu));
+    return;
+  }
+  memcpy(dst, line3, Text_CmdSize(line3)), dst += Text_CmdSize(line3);
+  memcpy(dst, second, end - second), dst += end - second;
+  memcpy(dst, choose, choose_size), dst += choose_size;
+  memcpy(dst, end + Text_CmdSize(end), 1);  // what ends the message
+  dialogue_msg_read_pos = 0;
+}
+
+static bool Text_HasThreeChoices(void) {
+  return Text_FindCmd(messaging_text_buffer, kTextCmd_Choose3) != NULL;
 }
 
 uint8 *Text_WritePlayerName(uint8 *p) {  // 8ec5b3
