@@ -2063,6 +2063,8 @@ static void TestSimulation(const char *condition, bool seamless) {
   const bool draw = is("flat") || is("narrow") || is("wide") || is("skip");
 #ifdef POCKET_MEASURE
   const bool observe = std::getenv("HYRULE_TEST_MEASURE") != nullptr;
+  constexpr int kSampleSteps = 18;
+  unsigned expected_presentations = 0;
   Qual_Start();
   Qual_Enable(observe);
 #endif
@@ -2096,7 +2098,10 @@ static void TestSimulation(const char *condition, bool seamless) {
     const uint64_t before = GameplayDigest();
     if (draw && (!is("skip") || i % 5 == 0)) {
 #ifdef POCKET_MEASURE
-      if (observe) Qual_BeginRender();
+      if (observe) {
+        ++expected_presentations;  // Pacing records one presentation per drawn step, even in wide mode.
+        Qual_BeginRender();
+      }
 #endif
       ZeldaDrawPpuFrame(reinterpret_cast<uint8 *>(fixture_pixels), 256 * 4, 0);
       DrawColorFrame(funcs, false, false);
@@ -2106,10 +2111,23 @@ static void TestSimulation(const char *condition, bool seamless) {
 #ifdef POCKET_MEASURE
     if (observe) {
       Qual_EndStep();
-      if (i % 18 == 17) {
+      if ((i + 1) % kSampleSteps == 0) {
         char sample[kQualJsonSize];
         Require(Qual_Poll(sample, sizeof(sample), true) && std::strstr(sample, "\"windows\":[{") &&
-                (!draw || !std::strstr(sample, "\"presented\":0,")), "collect actual swaps in measured traces");
+                std::strstr(sample, "\"live\":null"), "collect measured trace windows");
+        // A five-second boundary can leave a final window containing only skipped draws.
+        // Check the entire 18-step sample, including any windows sealed before this poll.
+        unsigned steps = 0, presented = 0;
+        for (const char *p = sample; (p = std::strstr(p, "\"steps\":")); ++p) {
+          unsigned n, swaps;
+          Require(std::sscanf(p, "\"steps\":%u,\"presented\":%u", &n, &swaps) == 2 && swaps <= n,
+                  "valid measured window counts");
+          steps += n;
+          presented += swaps;
+        }
+        Require(steps == kSampleSteps && presented == expected_presentations && (!draw || presented),
+                "collect actual swaps in measured traces");
+        expected_presentations = 0;
       }
     }
 #endif
