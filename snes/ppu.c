@@ -15,7 +15,7 @@ static const uint8 kSpriteSizes[8][2] = {
 
 static void ppu_handlePixel(Ppu* ppu, int x, int y);
 static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b);
-static int ppu_getPixelForBgLayer(Ppu *ppu, int x, int y, int layer, bool priority);
+static int ppu_getPixelForBgLayer(Ppu *ppu, int x, int y, int layer, bool priority, const PpuBg2Page **sampled);
 static void ppu_calculateMode7Starts(Ppu* ppu, int y);
 static int ppu_getPixelForMode7(Ppu* ppu, int x, int layer, bool priority);
 static bool ppu_getWindowState(Ppu* ppu, int layer, int x);
@@ -35,6 +35,7 @@ enum {
 
 Ppu* ppu_init() {
   Ppu* ppu = (Ppu * )malloc(sizeof(Ppu));
+  ppu->bg2Pages = NULL;
   ppu->extraLeftRight = kPpuExtraLeftRight;
   return ppu;
 }
@@ -44,6 +45,7 @@ void ppu_free(Ppu* ppu) {
 }
 
 void ppu_reset(Ppu* ppu) {
+  ppu->bg2Pages = NULL;
   memset(ppu->vram, 0, sizeof(ppu->vram));
   ppu->lastBrightnessMult = 0xff;
   ppu->lastMosaicModulo = 0xff;
@@ -269,6 +271,47 @@ static void PpuWindows_Calc(PpuWindows *win, Ppu *ppu, uint layer) {
   win->bits = w1_bits | w2_bits;
 }
 
+static inline const uint16 *Bg2Row(const PpuBg2Page *page, unsigned tile, unsigned row) {
+  if (!page->chars || tile - page->liveFirst < page->liveCount) return NULL;
+  return page->chars + tile * 16 + row;
+}
+
+// Remember the page of the actual sample, including mosaic and clipped
+// windows. Its palette applies only if BG2 wins the priority test.
+static inline uint32 Read4bpp(Ppu *ppu, unsigned layer, bool sub, unsigned y,
+                              const PpuZbufType *dst, int width, unsigned ta, unsigned tile) {
+  const uint16 *addr = &ppu->vram[(ta + tile * 16) & 0x7fff];
+  if (layer == 1 && ppu->bg2Pages) {
+    const int i = dst - ppu->bgBuffers[sub].data;
+    const unsigned x = i - kPpuExtraLeftRight + ppu->bgLayer[1].hScroll;
+    const unsigned page = PpuBg2PageIndex(x, y);
+    memset(&ppu->bg2Pages->line[sub][i], page, width);
+    const uint16 *row = Bg2Row(&ppu->bg2Pages->page[page], tile, ta & 7);
+    if (row) addr = row;
+  }
+  return addr[0] | (uint32)addr[8] << 16;
+}
+
+// Transparent BG2 borrows a page backdrop only if no other layer won.
+// Keep the backdrop layer ID intact for clipping and colour math.
+static inline uint16 PageColor(const Ppu *ppu, const PpuBg2Page *page, unsigned layer, unsigned pixel) {
+  if (page) {
+    if (layer == 1 && page->colors) return page->colors[pixel & 0x7f];
+    if (layer == 5 && page->hasBackdrop) return page->backdrop;
+  }
+  return ppu->cgram[pixel & 0xff];
+}
+
+static inline uint16 PixelColor(const Ppu *ppu, bool sub, unsigned i) {
+  const uint16 z = ppu->bgBuffers[sub].data[i];
+  if (ppu->bg2Pages) {
+    const unsigned page = ppu->bg2Pages->line[sub][i];
+    if (page < 4)
+      return PageColor(ppu, &ppu->bg2Pages->page[page], (z >> 8) & 15, z);
+  }
+  return ppu->cgram[z & 0xff];
+}
+
 // Draw a whole line of a 4bpp background layer into bgBuffers
 static void PpuDrawBackground_4bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZbufType zhi, PpuZbufType zlo) {
 #define DO_PIXEL(i) do { \
@@ -277,7 +320,6 @@ static void PpuDrawBackground_4bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZb
 #define DO_PIXEL_HFLIP(i) do { \
   pixel = (bits >> (7 - i)) & 1 | (bits >> (14 - i)) & 2 | (bits >> (21 - i)) & 4 | (bits >> (28 - i)) & 8; \
   if ((bits & (0x80808080 >> i)) && z > dstz[i]) dstz[i] = z + pixel; } while (0)
-#define READ_BITS(ta, tile) (addr = &ppu->vram[((ta) + (tile) * 16) & 0x7fff], addr[0] | addr[8] << 16)
   enum { kPaletteShift = 6 };
   if (!IS_SCREEN_ENABLED(ppu, sub, layer))
     return;  // layer is completely hidden
@@ -294,7 +336,6 @@ static void PpuDrawBackground_4bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZb
   };
   int tileadr = ppu->bgLayer[layer].tileAdr, pixel;
   int tileadr1 = tileadr + 7 - (y & 0x7), tileadr0 = tileadr + (y & 0x7);
-  const uint16 *addr;
   for (size_t windex = 0; windex < win.nr; windex++) {
     if (win.bits & (1 << windex))
       continue;  // layer is disabled for this window part
@@ -313,7 +354,7 @@ static void PpuDrawBackground_4bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZb
       NEXT_TP();
       int ta = (tile & 0x8000) ? tileadr1 : tileadr0;
       PpuZbufType z = (tile & 0x2000) ? zhi : zlo;
-      uint32 bits = READ_BITS(ta, tile & 0x3ff);
+      uint32 bits = Read4bpp(ppu, layer, sub, y, dstz, curw, ta, tile & 0x3ff);
       if (bits) {
         z += ((tile & 0x1c00) >> kPaletteShift);
         if (tile & 0x4000) {
@@ -333,7 +374,7 @@ static void PpuDrawBackground_4bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZb
       NEXT_TP();
       int ta = (tile & 0x8000) ? tileadr1 : tileadr0;
       PpuZbufType z = (tile & 0x2000) ? zhi : zlo;
-      uint32 bits = READ_BITS(ta, tile & 0x3ff);
+      uint32 bits = Read4bpp(ppu, layer, sub, y, dstz, 8, ta, tile & 0x3ff);
       if (bits) {
         z += ((tile & 0x1c00) >> kPaletteShift);
         if (tile & 0x4000) {
@@ -351,7 +392,7 @@ static void PpuDrawBackground_4bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZb
       uint32 tile = *tp;
       int ta = (tile & 0x8000) ? tileadr1 : tileadr0;
       PpuZbufType z = (tile & 0x2000) ? zhi : zlo;
-      uint32 bits = READ_BITS(ta, tile & 0x3ff);
+      uint32 bits = Read4bpp(ppu, layer, sub, y, dstz, w, ta, tile & 0x3ff);
       if (bits) {
         z += ((tile & 0x1c00) >> kPaletteShift);
         if (tile & 0x4000) {
@@ -362,7 +403,6 @@ static void PpuDrawBackground_4bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZb
       }
     }
   }
-#undef READ_BITS
 #undef DO_PIXEL
 #undef DO_PIXEL_HFLIP
 }
@@ -472,7 +512,6 @@ static void PpuDrawBackground_2bpp(Ppu *ppu, uint y, bool sub, uint layer, PpuZb
 static void PpuDrawBackground_4bpp_mosaic(Ppu *ppu, uint y, bool sub, uint layer, PpuZbufType zhi, PpuZbufType zlo) {
 #define GET_PIXEL() pixel = (bits) & 1 | (bits >> 7) & 2 | (bits >> 14) & 4 | (bits >> 21) & 8
 #define GET_PIXEL_HFLIP() pixel = (bits >> 7) & 1 | (bits >> 14) & 2 | (bits >> 21) & 4 | (bits >> 28) & 8
-#define READ_BITS(ta, tile) (addr = &ppu->vram[((ta) + (tile) * 16) & 0x7fff], addr[0] | addr[8] << 16)
   enum { kPaletteShift = 6 };
   if (!IS_SCREEN_ENABLED(ppu, sub, layer))
     return;  // layer is completely hidden
@@ -489,7 +528,6 @@ static void PpuDrawBackground_4bpp_mosaic(Ppu *ppu, uint y, bool sub, uint layer
   };
   int tileadr = ppu->bgLayer[layer].tileAdr, pixel;
   int tileadr1 = tileadr + 7 - (y & 0x7), tileadr0 = tileadr + (y & 0x7);
-  const uint16 *addr;
   for (size_t windex = 0; windex < win.nr; windex++) {
     if (win.bits & (1 << windex))
       continue;  // layer is disabled for this window part
@@ -506,7 +544,7 @@ static void PpuDrawBackground_4bpp_mosaic(Ppu *ppu, uint y, bool sub, uint layer
       uint32 tile = *tp;
       int ta = (tile & 0x8000) ? tileadr1 : tileadr0;
       PpuZbufType z = (tile & 0x2000) ? zhi : zlo;
-      uint32 bits = READ_BITS(ta, tile & 0x3ff);
+      uint32 bits = Read4bpp(ppu, layer, sub, y, dstz, w, ta, tile & 0x3ff);
       if (tile & 0x4000) bits >>= x, GET_PIXEL(); else bits <<= x, GET_PIXEL_HFLIP();
       if (pixel) {
         pixel += (tile & 0x1c00) >> kPaletteShift;
@@ -522,7 +560,6 @@ static void PpuDrawBackground_4bpp_mosaic(Ppu *ppu, uint y, bool sub, uint layer
       w = ppu->mosaicSize;
     } while (dstz_end - dstz != 0);
   }
-#undef READ_BITS
 #undef GET_PIXEL
 #undef GET_PIXEL_HFLIP
 }
@@ -853,6 +890,8 @@ static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
   }
 
   // Default background is backdrop
+  // Windowed or disabled BG2 must not inherit the preceding scanline's page.
+  if (ppu->bg2Pages) memset(ppu->bg2Pages->line, 0xff, sizeof(ppu->bg2Pages->line));
   ClearBackdrop(&ppu->bgBuffers[0]);
 
   // Render main screen
@@ -896,7 +935,7 @@ static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
       // Math is disabled (or has no effect), so can avoid the per-pixel maths check
       uint32 i = left;
       do {
-        uint32 color = ppu->cgram[ppu->bgBuffers[0].data[i] & 0xff];
+        uint32 color = PixelColor(ppu, false, i);
         dst[0] = ppu->brightnessMult[color & clip_color_mask] << 16 |
                  ppu->brightnessMult[(color >> 5) & clip_color_mask] << 8 |
                  ppu->brightnessMult[(color >> 10) & clip_color_mask];
@@ -908,7 +947,7 @@ static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
       // Need to check for each pixel whether to use math or not based on the main screen layer.
       uint32 i = left;
       do {
-        uint32 color = ppu->cgram[ppu->bgBuffers[0].data[i] & 0xff], color2;
+        uint32 color = PixelColor(ppu, false, i), color2;
         uint8 main_layer = (ppu->bgBuffers[0].data[i] >> 8) & 0xf;
         uint32 r = color & clip_color_mask;
         uint32 g = (color >> 5) & clip_color_mask;
@@ -917,7 +956,7 @@ static NOINLINE void PpuDrawWholeLine(Ppu *ppu, uint y) {
         if (math_enabled_cur & (1 << main_layer)) {
           if (math_enabled_cur & 0x100) {  // addSubscreen ?
             if ((ppu->bgBuffers[1].data[i] & 0xff) != 0)
-              color2 = ppu->cgram[ppu->bgBuffers[1].data[i] & 0xff], color_map = half_color_map;
+              color2 = PixelColor(ppu, true, i), color_map = half_color_map;
             else  // Don't halve if ppu->addSubscreen && backdrop
               color2 = fixed_color;
           } else {
@@ -1061,6 +1100,7 @@ static int ppu_getPixel(Ppu *ppu, int x, int y, bool sub, int *r, int *g, int *b
   int actMode = ppu->mode == 1 ? 8 : ppu->mode;
   actMode = ppu->mode == 7 && ppu->m7extBg_always_zero ? 9 : actMode;
   int layer = 5;
+  const PpuBg2Page *sampled = NULL;
   int pixel = 0;
   for (int i = 0; i < layerCountPerMode[actMode]; i++) {
     int curLayer = layersPerMode[actMode][i];
@@ -1091,7 +1131,7 @@ static int ppu_getPixel(Ppu *ppu, int x, int y, bool sub, int *r, int *g, int *b
           ly += ppu->bgLayer[curLayer].vScroll;
           pixel = ppu_getPixelForBgLayer(
             ppu, lx & 0x3ff, ly & 0x3ff,
-            curLayer, curPriority
+            curLayer, curPriority, &sampled
           );
         }
       } else {
@@ -1106,7 +1146,7 @@ static int ppu_getPixel(Ppu *ppu, int x, int y, bool sub, int *r, int *g, int *b
       break;
     }
   }
-  uint16_t color = ppu->cgram[pixel & 0xff];
+  uint16_t color = PageColor(ppu, sampled, layer, pixel);
   *r = color & 0x1f;
   *g = (color >> 5) & 0x1f;
   *b = (color >> 10) & 0x1f;
@@ -1116,7 +1156,7 @@ static int ppu_getPixel(Ppu *ppu, int x, int y, bool sub, int *r, int *g, int *b
 }
 
 
-static int ppu_getPixelForBgLayer(Ppu *ppu, int x, int y, int layer, bool priority) {
+static int ppu_getPixelForBgLayer(Ppu *ppu, int x, int y, int layer, bool priority, const PpuBg2Page **sampled) {
   BgLayer *layerp = &ppu->bgLayer[layer];
   // figure out address of tilemap word and read it
   bool wideTiles = ppu->mode == 5 || ppu->mode == 6;
@@ -1144,13 +1184,15 @@ static int ppu_getPixelForBgLayer(Ppu *ppu, int x, int y, int layer, bool priori
   if (ppu->mode == 0) paletteNum += 8 * layer;
   // plane 1 (always)
   int paletteSize = 4;
-  uint16_t plane1 = ppu->vram[(layerp->tileAdr + ((tileNum & 0x3ff) * 4 * bitDepth) + row) & 0x7fff];
+  const PpuBg2Page *page = layer == 1 && ppu->bg2Pages ? &ppu->bg2Pages->page[PpuBg2PageIndex(x, y)] : NULL;
+  const uint16 *data = page ? Bg2Row(page, tileNum, row) : NULL;
+  uint16_t plane1 = data ? data[0] : ppu->vram[(layerp->tileAdr + ((tileNum & 0x3ff) * 4 * bitDepth) + row) & 0x7fff];
   int pixel = (plane1 >> col) & 1;
   pixel |= ((plane1 >> (8 + col)) & 1) << 1;
   // plane 2 (for 4bpp, 8bpp)
   if (bitDepth > 2) {
     paletteSize = 16;
-    uint16_t plane2 = ppu->vram[(layerp->tileAdr + ((tileNum & 0x3ff) * 4 * bitDepth) + 8 + row) & 0x7fff];
+    uint16_t plane2 = data ? data[8] : ppu->vram[(layerp->tileAdr + ((tileNum & 0x3ff) * 4 * bitDepth) + 8 + row) & 0x7fff];
     pixel |= ((plane2 >> col) & 1) << 2;
     pixel |= ((plane2 >> (8 + col)) & 1) << 3;
   }
@@ -1165,6 +1207,7 @@ static int ppu_getPixelForBgLayer(Ppu *ppu, int x, int y, int layer, bool priori
     pixel |= ((plane4 >> (8 + col)) & 1) << 7;
   }
   // return cgram index, or 0 if transparent, palette number in bits 10-8 for 8-color layers
+  if (page) *sampled = page;
   return pixel == 0 ? 0 : paletteSize * paletteNum + pixel;
 }
 

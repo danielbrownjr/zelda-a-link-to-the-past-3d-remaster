@@ -77,6 +77,17 @@ test-terrain: tests/terrain-test.out
 tests/terrain-test.out: tests/terrain-test.cpp hd2d/terrain.o hd2d/rooms.o hd2d/towers.o hd2d/grove.o hd2d/pipes.o
 	$(CXX) -std=c++17 $(CFLAGS) $^ -o $@ $(LDFLAGS)
 
+# ROM-free neighbouring graphics and palette ownership on both Classic PPUs.
+.PHONY: test-classic-bg2
+test-classic-bg2: tests/classic-bg2.c tests/main-under-test.o $(filter-out src/main.o,$(OBJS))
+	@set -eu; work=$$(mktemp -d); trap 'rm -f "$$work/probe.o" "$$work/check"; rmdir "$$work"' EXIT; \
+	$(CC) $(CFLAGS) -c $< -o "$$work/probe.o"; \
+	$(CXX) "$$work/probe.o" $(filter %.o,$^) -o "$$work/check" $(LDFLAGS) \
+	  -Wl,--wrap=PpuBeginDrawing,--wrap=Overworld_DecompressAndDrawAllQuadrants,--wrap=Overworld_DecompressAndDrawOneQuadrant \
+	  -Wl,--wrap=Overworld_HandleOverlaysAndBombDoors,--wrap=OverworldLoadScreensPaletteSet,--wrap=Palette_SetOwBgColor \
+	  -Wl,--wrap=Overworld_LoadPalettes,--wrap=InitializeTilesets,--wrap=DecompressAnimatedOverworldTiles $(SDLFLAGS); \
+	cd "$$work"; ./check
+
 # Linux, SDL2 and JDK 17. Use the Android input path with the host engine.
 .PHONY: test-quick-routing
 test-quick-routing: $(filter-out src/main.o,$(OBJS))

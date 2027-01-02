@@ -2686,6 +2686,13 @@ void Overworld_SetFixedColAndScrollIfNeeded() {
     Overworld_SetFixedColAndScroll();
 }
 
+// Ordinary overworld screens only. Special areas 80/81 use room state.
+uint16 Overworld_AreaBackdrop(uint16 si) {
+  if (si == 0x5b || (si & 0xbf) == 3 || (si & 0xbf) == 5 || (si & 0xbf) == 7)
+    return 0;
+  return si & 0x40 ? 0x2A32 : 0x2669;
+}
+
 void Overworld_SetFixedColAndScroll() {  // 8bfe70
   TS_copy = 0;
   uint16 p = 0x19C6;
@@ -2696,9 +2703,7 @@ void Overworld_SetFixedColAndScroll() {  // 8bfe70
       p = si & 0x40 ? 0x2A32 : 0x2669;
     }
   } else if (si != 0x81) {
-    p = 0;
-    if (si != 0x5b && (si & 0xbf) != 3 && (si & 0xbf) != 5 && (si & 0xbf) != 7)
-      p = si & 0x40 ? 0x2A32 : 0x2669;
+    p = Overworld_AreaBackdrop(si);
   }
   main_palette_buffer[0] = p;
   aux_palette_buffer[0] = p;

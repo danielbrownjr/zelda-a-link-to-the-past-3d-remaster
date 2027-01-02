@@ -238,6 +238,53 @@ static void ConfigurePpuSideSpace() {
   PpuSetExtraSideSpace(g_zenv.ppu, extra_left, extra_right, extra_bottom);
 }
 
+// Use the picture's CGRAM while a filter owns the background rows.
+// The target can itself be black (death) or white (warp) at completion.
+// Skip the backdrop slot when testing for a solid endpoint.
+static bool TerrainPaletteReady(const Ppu *ppu) {
+  if (memcmp(ppu->cgram + 32, aux_palette_buffer + 32, 96 * sizeof(uint16)))
+    return false;
+  const uint16 first = ppu->cgram[33];
+  if (first != 0 && first != 0x7fff) return true;
+  for (int i = 34; i < 128; i++)
+    if (ppu->cgram[i] != first) return true;
+  return false;
+}
+
+// The ring holds tile numbers. At an area boundary the same number can
+// denote different tiles on either side. Resolve each visible page once,
+// including the world selected by the outgoing mirror phase.
+static void PrepareTerrainPages(Ppu *ppu, PpuBg2Pages *pages, unsigned *seen,
+                                int world, int y, int left, int right) {
+  for (int x = left & ~511; x < right; x += 512) {
+    const unsigned i = PpuBg2PageIndex(x, y);
+    if (*seen & (1u << i)) continue;
+    *seen |= 1u << i;
+    const int area = Seamless_AreaAt(x, y);
+    if (area < 0 || area == (overworld_screen_index & 0x3f)) continue;
+    bool same_mountain;
+    const int next = area | world;
+    const int cur = (overworld_screen_index & 0x3f) | world;
+    const Hd2dLook *look = Hd2dScene_NeighborLook(next, &same_mountain);
+    PpuBg2Page *page = &pages->page[i];
+    if (look) {
+      page->chars = look->chars;
+      page->liveFirst = kHd2dMovingTile;
+      page->liveCount = same_mountain ? kHd2dMovingTiles : 0;
+    }
+    // A mirror may still display the outgoing world. Use its live colours.
+    if (cur == overworld_screen_index && TerrainPaletteReady(ppu)) {
+      if (look && (!same_mountain || kOverworldBgPalettes[next] != kOverworldBgPalettes[cur]))
+        page->colors = look->colours;
+      // The backdrop can differ even when both areas share a tileset and palette.
+      page->backdrop = Overworld_AreaBackdrop(next);
+      page->hasBackdrop = page->backdrop != Overworld_AreaBackdrop(cur);
+    }
+    if (!look && !page->hasBackdrop) continue;
+    ppu->bg2Pages = pages;
+  }
+}
+
 // Expand a visible row into the scratch PPU's 512-pixel BG2 ring.
 static void DrawTerrainRow(Ppu *ppu, const uint16 *map8, size_t block_count,
                            int world, int y, int left, int right) {
@@ -289,12 +336,16 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
       ((hdma_chans[0].table && hdma_chans[0].ppu_addr == (uint8)BG2HOFS) ||
        (hdma_chans[1].table && hdma_chans[1].ppu_addr == (uint8)BG2HOFS));
   const BgLayer *bg = &display_ppu.bgLayer[1];
+  PpuBg2Pages pages = {0};
+  unsigned seen = 0;
   const int width = 256 + display_ppu.extraRightCur;
   if (map8) {
     Seamless_SetPreview(true);
     if (!wave) {
       const int x = WorldScroll(BG2HOFS_copy, bg->hScroll);
       const int y = WorldScroll(BG2VOFS_copy, bg->vScroll);
+      for (int row = y & ~511; row <= y + height; row += 512)
+        PrepareTerrainPages(&display_ppu, &pages, &seen, world, row, x - display_ppu.extraLeftCur, x + width);
       for (int row = y & ~15; row <= y + height; row += 16)
         DrawTerrainRow(&display_ppu, map8, block_count, world, row,
                        (x - display_ppu.extraLeftCur) & ~15, x + width);
@@ -330,6 +381,7 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
       const int left = (x - display_ppu.extraLeftCur) & ~15;
       const int end = (x + width + 15) & ~15;
       if (row != last_row || left != last_left || end != last_end) {
+        PrepareTerrainPages(&display_ppu, &pages, &seen, world, row, left, end);
         DrawTerrainRow(&display_ppu, map8, block_count, world, row, left, end);
         last_row = row, last_left = left, last_end = end;
       }
@@ -345,6 +397,7 @@ void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags) {
     SimpleHdma_DoLine(&hdma_chans[1]);
   }
   if (map8) Seamless_SetPreview(preview);
+  display_ppu.bg2Pages = NULL;
   g_zenv.ppu = live_ppu;
   g_zenv.dma = live_dma;
 }

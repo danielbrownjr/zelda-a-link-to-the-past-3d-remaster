@@ -132,6 +132,7 @@ void MirrorBonk_RecoverChangedTiles();
 void DecompressEnemyDamageSubclasses();
 int Decompress_bank02(uint8 *dst, const uint8 *src);
 uint8 Overworld_ReadTileAttribute(uint16 x, uint16 y);
+uint16 Overworld_AreaBackdrop(uint16 si);
 void Overworld_SetFixedColAndScroll();
 void Overworld_SetFixedColAndScrollIfNeeded();
 void Overworld_Memorize_Map16_Change(uint16 pos, uint16 value);

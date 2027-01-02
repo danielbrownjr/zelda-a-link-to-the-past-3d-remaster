@@ -123,14 +123,13 @@ static bool OnMountain(int s) {
 // The game's own routines make them; whatever they change is put back at once.
 static Hd2dLook g_looks[kHd2dMaxLooks];
 
-static int LookOf(int s, bool always) {
+static int LookOf(int s, int cur) {
   static struct { bool used; uint8 tiles, colours, dark, mountain; } made[kHd2dMaxLooks];
   static uint8 ram[0x20000];
   static uint16 vram[0x8000];
-  int cur = overworld_screen_index;
   s = HeadOf(s);
   uint8 tiles = kOverworldAuxTileThemeIndexes[s], colours = kOverworldBgPalettes[s];
-  if (!always && OnMountain(s) == OnMountain(cur) && tiles == kOverworldAuxTileThemeIndexes[cur] && colours == kOverworldBgPalettes[cur])
+  if (cur >= 0 && OnMountain(s) == OnMountain(cur) && tiles == kOverworldAuxTileThemeIndexes[cur] && colours == kOverworldBgPalettes[cur])
     return 0;
   int k = 0;
   for (; k < kHd2dMaxLooks && made[k].used; k++) {
@@ -159,6 +158,17 @@ static int LookOf(int s, bool always) {
     memcpy(g_zenv.vram, vram, sizeof(vram));
   }
   return k + 1;
+}
+
+const Hd2dLook *Hd2dScene_NeighborLook(int area, bool *live_animation) {
+  // During a mirror wave the game can already point at the incoming world.
+  const int cur = (overworld_screen_index & 0x3f) | (area & 0x40);
+  const unsigned last = area > cur ? area : cur;
+  if (last >= kOverworldAuxTileThemeIndexes_SIZE || last >= kOverworldBgPalettes_SIZE)
+    return NULL;
+  const int id = LookOf(area, cur);
+  *live_animation = OnMountain(area) == OnMountain(overworld_screen_index);
+  return id ? &g_looks[id - 1] : NULL;
 }
 
 // Beyond the known map: mirror sideways, repeat the outermost strip up and down
@@ -286,7 +296,7 @@ static void CaptureMap(Hd2dScene *s) {
       } else if (!special && wx >= 0 && wy >= 0 && wx < 256 && wy < 256) {
         int s2 = (wy >> 5) << 3 | wx >> 5;
         if (looks[s2] < 0) {
-          looks[s2] = LookOf(half | s2, false);
+          looks[s2] = LookOf(half | s2, overworld_screen_index);
           if (looks[s2] && OnMountain(half | s2) == OnMountain(overworld_screen_index))
             s->moving_looks |= (uint64)1 << (looks[s2] - 1);
         }
@@ -2441,7 +2451,7 @@ static void CrossingTiles(uint16 *vram, const uint16 *chars) {
 
 static void OwnTiles(uint16 *vram, uint16 *colours) {  // of the new area
   const Ppu *ppu = g_zenv.ppu;
-  const int id = LookOf(overworld_screen_index, true);
+  const int id = LookOf(overworld_screen_index, -1);
   memcpy(vram, ppu->vram, sizeof(ppu->vram));
   if (!id) {  // exhausted look cache, use the game's palette and tiles
     memcpy(colours, ppu->cgram, sizeof(ppu->cgram));

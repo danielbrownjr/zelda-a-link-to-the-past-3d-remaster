@@ -108,6 +108,8 @@ typedef struct Hd2dLook {
   uint16_t chars[1024 * 16];
   uint16_t colours[128];
 } Hd2dLook;
+// NULL when the loaded tiles and colours already match.
+const Hd2dLook *Hd2dScene_NeighborLook(int area, bool *live_animation);
 // The same for the figures of a neighbouring area: the second half of their tiles and all of their colours.
 typedef struct Hd2dSheet {
   uint16_t tiles[0x1000];

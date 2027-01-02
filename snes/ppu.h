@@ -45,6 +45,24 @@ enum {
 };
 
 
+// Optional Mode 1 display sources for the four 512px pages of the 10-bit
+// scroll space. A null page uses the original VRAM and CGRAM.
+typedef struct PpuBg2Page {
+  const uint16_t *chars, *colors;
+  unsigned liveFirst, liveCount;
+  uint16_t backdrop;
+  bool hasBackdrop;
+} PpuBg2Page;
+
+typedef struct PpuBg2Pages {
+  PpuBg2Page page[4];
+  uint8_t line[2][kPpuXPixels];  // page sampled by BG2, before main/sub composition
+} PpuBg2Pages;
+
+static inline unsigned PpuBg2PageIndex(unsigned x, unsigned y) {
+  return ((x >> 9) & 1) | ((y >> 8) & 2);
+}
+
 struct Ppu {
   bool lineHasSprites;
   uint8_t lastBrightnessMult;
@@ -125,6 +143,7 @@ struct Ppu {
   PpuPixelPrioBufs bgBuffers[2];
   PpuPixelPrioBufs objBuffer;
   uint16_t vram[0x8000];
+  PpuBg2Pages *bg2Pages;  // scratch presentation only, never serialized
 };
 
 Ppu* ppu_init();
