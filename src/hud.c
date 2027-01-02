@@ -656,12 +656,43 @@ uint8 *GetCurrentItemButtonPtr(int i) {
          (i == 2) ? &hud_cur_item_l : &hud_cur_item_r;
 }
 
+// With the items on L and R: a short press of L or R alone puts the highlighted
+// item on that key. Held, the key still moves its own cursor with the pad
+static uint8 g_tap_button, g_tap_frames;  // the key pressed, 2 for L and 3 for R
+
+static void Hud_TapToAssign(void) {
+  if (!Hud_ItemOnLR()) {
+    g_tap_button = 0;
+    return;
+  }
+  if (filtered_joypad_L & (kJoypadL_L | kJoypadL_R))
+    g_tap_button = (filtered_joypad_L & kJoypadL_L) ? 2 : 3, g_tap_frames = 0;
+  if (!g_tap_button)
+    return;
+  uint8 held = joypad1L_last & (kJoypadL_L | kJoypadL_R);
+  uint8 own = g_tap_button == 2 ? kJoypadL_L : kJoypadL_R;
+  if (BYTE(joypad1H_last) || (held & ~own) || g_tap_frames >= 20) {
+    g_tap_button = 0;
+  } else if (held) {
+    g_tap_frames++;
+  } else {
+    uint8 *item_p = GetCurrentItemButtonPtr(g_tap_button);
+    if (hud_cur_item && *item_p != hud_cur_item && Hud_DoWeHaveThisItem(hud_cur_item)) {
+      *item_p = hud_cur_item;
+      timer_for_flashing_circle = 16;
+      sound_effect_2 = 32;
+    }
+    g_tap_button = 0;
+  }
+}
+
 void Hud_NormalMenu() {  // 8ddf15
   timer_for_flashing_circle++;
   if (!BYTE(joypad1H_last))
     BYTE(hud_tmp1) = 0;
 
   if (filtered_joypad_H & kJoypadH_Start) {
+    g_tap_button = 0;
     overworld_map_state = 5;
     sound_effect_2 = 18;
     return;
@@ -669,12 +700,14 @@ void Hud_NormalMenu() {  // 8ddf15
 
   // Allow select to open the save/exit thing
   if (joypad1H_last & kJoypadH_Select && sram_progress_indicator) {
+    g_tap_button = 0;
     BG3VOFS_copy2 = -8;
     Hud_CloseMenu();
     DisplaySelectMenu();
     return;
   }
 
+  Hud_TapToAssign();
   if (joypad1H_last & kJoypadH_Y && !(joypad1L_last & kJoypadL_X) && (enhanced_features0 & kFeatures0_SwitchLR)) {
     if (filtered_joypad_H & kJoypadH_Up) {
       Hud_ReorderItem(kNewStyleInventory ? -6 : -5);
