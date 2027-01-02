@@ -12,7 +12,11 @@
 extern "C" {
 Hd2dPrefs g_hd2d_prefs = {};  // rooms.o reads wall_steep, whose default is zero
 float g_hd2d_dev_zoom = 1.0f;
-const uint16_t *Dungeon_ObjectTiles(int) {
+const uint16_t *Dungeon_ObjectTiles(int index) {
+  static constexpr uint16_t peg[] = {0x210, 0x211, 0x212, 0x213};
+  static constexpr uint16_t pillar[8] = {0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff};
+  if (index == 0x96) return peg;
+  if (index == 5 || index == 6 || index == 0x65 || index == 0x66) return pillar;
   std::abort();
 }
 }
@@ -96,6 +100,38 @@ void TestFittingModels() {
   TestModel("Model fitting both edges exactly", 40, 41, true);
 }
 
+void TestHammerPeg() {
+  SetCapture(64, 0, 0, true);
+  scene.indoors = scene.skulls = true;
+  scene.num_rooms = 1;
+  scene.rooms[0].number = 1;
+  scene.bg_tile_addr = 0;
+  for (int i = 0; i < 64 * 64; i++) {
+    const int x = i % 64, y = i / 64;
+    const bool wall = x < 5 || y < 5 || x >= 59 || y >= 59;
+    scene.attr[i] = wall;
+    scene.words[i] = wall ? 0x102 : 0xe0;
+  }
+  colours[1] = 31;
+  // A peg beside a pot. Both get replacement slots. Only the last tile differs.
+  for (int i = 0; i < 4; i++) {
+    const int at = (24 + i % 2) * 64 + 24 + i / 2;
+    scene.words[at] = Dungeon_ObjectTiles(0x96)[i] | 0x2000;
+    scene.words[at + 2] = Dungeon_ObjectTiles(0x96)[i] + (i == 3);
+    scene.attr[at] = 0x70;
+    scene.attr[at + 2] = 0x71;
+  }
+  for (int tile = 0x210; tile <= 0x214; tile++) std::fill_n(vram + tile * 16, 8, 0xff);
+  hd2d::Terrain terrain;
+  terrain.Build(scene);
+  Check(terrain.skull_pots().size() == 1 && terrain.skull_pots()[0].x == 26 * 8,
+        "only the pot should be replaced with a skull");
+  Check(std::any_of(terrain.vertices().begin(), terrain.vertices().end(), [](const hd2d::Vertex &v) {
+    return v.material == hd2d::kMatObject && v.x > 24 * 8 && v.x < 26 * 8 && v.y > 0;
+  }), "the hammer peg should keep its raised tile drawing");
+  std::puts("PASS dark-world hammer peg and adjacent pot");
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -125,4 +161,5 @@ int main(int argc, char **argv) {
   TestModel("Model clipped at bottom edge", 40, 40, false);
   TestModel("Model with only its anchor in the capture", 1, 1, false);
   std::puts("PASS terrain model bounds");
+  TestHammerPeg();
 }
