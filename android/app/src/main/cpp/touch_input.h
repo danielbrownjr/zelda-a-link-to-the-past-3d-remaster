@@ -51,6 +51,7 @@ typedef struct {
 // Game thread only. A zero-initialized instance is disabled.
 typedef struct {
   TouchLayout layout;
+  float density;  // layout units per dp, fixed for this generation
   TouchStream stream;
 } TouchInput;
 

@@ -178,11 +178,15 @@ void TouchBridge_SetActive(bool active) {
   if (active) {
     if (!marker) marker = SDL_RegisterEvents(1);
 #ifdef POCKET_TOUCH_CONFIG
-    const TouchLayout *layout = &TouchSession_Current()->layout;
+    const TouchSnapshot *snapshot = TouchSession_Current();
+    const TouchLayout *layout = &snapshot->layout;
 #else
     const TouchLayout *layout = &kTouchTestLayout;
 #endif
     if (marker == (Uint32)-1 || !layout->count || !TouchInput_Configure(&input, layout)) return;
+#ifdef POCKET_TOUCH_CONFIG
+    input.density = snapshot->density;
+#endif
     atomic_store(&opened, SDL_GetTicks64());
   } else {
 #ifdef POCKET_TOUCH_PRESENTATION

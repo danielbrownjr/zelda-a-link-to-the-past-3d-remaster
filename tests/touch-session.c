@@ -131,6 +131,52 @@ static void Modes(void) {
   puts("PASS six mode transitions, four themes, both styles, shared movement, opacity, reduced motion and physical hold");
 }
 
+static void ActionDrift(void) {
+  TouchSnapshot saved = config;
+  const float densities[] = {1, 1.5f, 2, 2.625f, 3.5f};
+  for (int i = 0; i < SDL_arraysize(densities); ++i) {
+    float d = densities[i];
+    config.density = d;
+    config.layout = kTouchTestLayout;
+    config.layout.width = (int)ceilf(config.layout.width * d);
+    config.layout.height = (int)ceilf(config.layout.height * d);
+    for (int j = 0; j < config.layout.count; ++j) {
+      TouchTarget *t = &config.layout.targets[j];
+      t->x *= d;
+      t->y *= d;
+      t->width *= d;
+      t->height *= d;
+    }
+    Install(kTouchVisible);
+    const TouchTarget *b = &config.layout.targets[4];
+    int time = 300000;
+    uint64_t token = TouchBridge_Begin(config.layout.width, config.layout.height, time);
+    for (int edge = 0; edge < 4; ++edge) {
+      TouchPacket p = {.device = 2, .count = 1, .changed = 1};
+      // Down, approach the limit, leave, then return and lift without rearming.
+      const float drift[] = {0, 9.5f, 10, 10.5f, 0, 0};
+      for (int step = 0; step < SDL_arraysize(drift); ++step) {
+        p.action = step == 0 ? kTouchDown : step == 5 ? kTouchUp : kTouchMove;
+        p.points[0] = (TouchPoint){1, b->x, b->y};
+        if (drift[step]) {
+          int sign = edge % 2 ? 1 : -1;
+          if (edge < 2) p.points[0].x += sign * (b->width / 2 + drift[step] * d);
+          else p.points[0].y += sign * (b->height / 2 + drift[step] * d);
+        }
+        assert(TouchBridge_Post(token, ++time, &p));
+        SDL_Event event;
+        assert(SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_USEREVENT, SDL_LASTEVENT) == 1);
+        assert(TouchBridge_Event(&event));
+        assert(TouchBridge_Peek() == (step <= 2 ? 1 : 0));
+        assert(TouchBridge_Sample(1) == 1);  // physical B remains held independently
+      }
+      assert(!TouchBridge_Sample(0));
+    }
+  }
+  config = saved;
+  puts("PASS B drift at 1/1.5/2/2.625/3.5x, four edges, 9.5/10 dp held, 10.5 dp released, physical hold preserved");
+}
+
 static void AutoHide(void) {
   config.analog = false;
   attached = 4; // two actual controllers, one virtual and one unopened
@@ -286,6 +332,7 @@ int main(void) {
   config = (TouchSnapshot){.layout = kTouchTestLayout, .density = 1, .opacity = .82f,
       .groups = {.5f,.2f,1,1}, .reduced = true, .auto_hide = true, .haptics = true};
   if (POCKET_TOUCH_GAMEPLAY) {
+    ActionDrift();
     Modes();
     AutoHide();
 #if POCKET_TOUCH_GAMEPLAY

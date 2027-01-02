@@ -52,6 +52,7 @@ bool TouchInput_Configure(TouchInput *input, const TouchLayout *layout) {
     return layout == NULL;
   }
   input->layout = *layout;
+  input->density = 1;  // standalone test layouts use dp
   return true;
 }
 
@@ -185,6 +186,7 @@ bool TouchInput_Event(TouchInput *input, const TouchPacket *p) {
   }
   double scale_x = (double)input->layout.width / p->width;
   double scale_y = (double)input->layout.height / p->height;
+  double action_slop = 10.0 * input->density;
   int fresh = -1;
   // Update old owners before acquisition so Android index order cannot
   // decide which targets are free. Retired contacts remain unclaimed.
@@ -201,7 +203,8 @@ bool TouchInput_Event(TouchInput *input, const TouchPacket *p) {
     double dx = point->x * scale_x - t->x, dy = point->y * scale_y - t->y;
     if (t->control == kTouchMovement)
       Move(s, 2 * dx / t->width, 2 * dy / t->height);
-    else if (t->control != kTouchQD && (fabs(dx) > t->width / 2 + 10 || fabs(dy) > t->height / 2 + 10))
+    else if (t->control != kTouchQD &&
+             (fabs(dx) > t->width / 2 + action_slop || fabs(dy) > t->height / 2 + action_slop))
       Release(input, contact, false);
   }
   if (fresh >= 0) {
