@@ -87,6 +87,16 @@ public final class TouchEditorTest implements TouchEditor.Listener {
         layout();
     }
 
+    @Test public void availabilityAndVisibleHintFollowThePackagedGate() {
+        open();
+        boolean enabled = host.get().getResources().getBoolean(R.bool.touch_gameplay);
+        String active = "Gameplay touch available", preview = "Preview only. Gameplay touch is off.";
+        assertNotNull(get(enabled ? active : preview));
+        assertNull(find(editor, enabled ? preview : active));
+        assertNotNull(get(enabled ? "Show controls and accept touches during play."
+                : "Apply saves this mode for a touch-enabled build."));
+    }
+
     @Test public void editDoesNotPublishUntilApplyAndRetainsFailedDraft() {
         original.mode = TouchConfig.DISABLED;
         open();

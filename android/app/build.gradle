@@ -3,6 +3,12 @@ plugins {
     id 'com.chaquo.python'
 }
 
+// One value for the launcher's availability text and the entire native engine.
+def touchGameplay = providers.gradleProperty('pocketTouchGameplay').getOrElse('0')
+if (!(touchGameplay in ['0', '1'])) {
+    throw new GradleException('pocketTouchGameplay must be 0 or 1')
+}
+
 def sdl = rootProject.file('.deps/SDL2-2.32.10')
 def abi = providers.gradleProperty('pocketHyruleEmulator').isPresent() ? 'x86_64' : 'arm64-v8a'
 if (!new File(sdl, 'CMakeLists.txt').isFile()) {
@@ -25,10 +31,12 @@ android {
         def revision = providers.gradleProperty("qualificationBuild").getOrElse("local")
         if (!(revision ==~ /local|[0-9a-f]{40}/)) throw new GradleException("Invalid build revision")
         buildConfigField 'String', 'QUALIFICATION_BUILD', '"' + revision + '"'
+        resValue 'bool', 'touch_gameplay', (touchGameplay == '1').toString()
         ndk { abiFilters abi }
         externalNativeBuild {
             cmake {
-                arguments '-DANDROID_STL=c++_static', "-DPOCKET_SDL_SOURCE=${sdl.absolutePath}"
+                arguments '-DANDROID_STL=c++_static', "-DPOCKET_SDL_SOURCE=${sdl.absolutePath}",
+                        "-DPOCKET_TOUCH_GAMEPLAY=${touchGameplay}"
                 targets 'pocket_hyrule', 'SDL2'
             }
         }

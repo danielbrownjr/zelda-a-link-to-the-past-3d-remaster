@@ -27,5 +27,7 @@ set_source_files_properties("${engine}/hd2d/rooms.cpp" "${engine}/hd2d/terrain.c
     COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 set_source_files_properties("${engine}/hd2d/figures.c" PROPERTIES
     COMPILE_DEFINITIONS POCKET_HYRULE_ANDROID_FIGURES=1)
-target_compile_definitions(pocket_hyrule PRIVATE SYSTEM_VOLUME_MIXER_AVAILABLE=0 POCKET_TOUCH_PRESENTATION=1 POCKET_TOUCH_CONFIG=1)
+option(POCKET_TOUCH_GAMEPLAY "Admit gameplay touch after session validation" OFF)
+target_compile_definitions(pocket_hyrule PRIVATE SYSTEM_VOLUME_MIXER_AVAILABLE=0
+    POCKET_TOUCH_PRESENTATION=1 POCKET_TOUCH_CONFIG=1 POCKET_TOUCH_GAMEPLAY=$<BOOL:${POCKET_TOUCH_GAMEPLAY}>)
 target_link_libraries(pocket_hyrule PRIVATE SDL2::SDL2 android log m)

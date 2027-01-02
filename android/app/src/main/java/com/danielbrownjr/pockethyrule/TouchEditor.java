@@ -32,6 +32,7 @@ final class TouchEditor extends LinearLayout implements TouchPreview.Drag {
     private static final int NONE = 0, HIDE = 1, RESTORE = 2;
     private static final int WRAP = LayoutParams.WRAP_CONTENT, FILL = LayoutParams.MATCH_PARENT;
     private final Listener listener;
+    private final boolean gameplay;
     private final String warning;
     private final ArrayDeque<TouchConfig> history = new ArrayDeque<>();
     private final int text, muted, gold, tile, selected;
@@ -85,7 +86,9 @@ final class TouchEditor extends LinearLayout implements TouchPreview.Drag {
         if (stacked) heading.addView(title, FILL, WRAP);
         else heading.addView(title, new LayoutParams(0, WRAP, 1));
         title.addView(label("Touch controls", 21, text, true));
-        title.addView(label("Gameplay touch is off in this build.", 14, muted, false));
+        gameplay = getResources().getBoolean(R.bool.touch_gameplay);
+        title.addView(label(gameplay ? "Gameplay touch available" : "Preview only. Gameplay touch is off.",
+                14, muted, false));
         LinearLayout actions = row();
         heading.addView(actions, stacked ? FILL : WRAP, WRAP);
         undo = button("Undo", this::undo);
@@ -379,7 +382,9 @@ final class TouchEditor extends LinearLayout implements TouchPreview.Drag {
         for (int i = 0; i < tabs.length; i++) choose(tabs[i], TABS[i], page == i);
         if (confirm == HIDE) {
             heading("Invisible touch regions");
-            hint("The outlined areas still respond. Buttons disappear during play. The item wheel stays visible while open.");
+            hint(gameplay
+                    ? "The outlined areas still respond. Buttons disappear during play. The item wheel stays visible while open."
+                    : "In a touch-enabled build these areas respond without visible buttons.");
             hint("Use Menu or system Back, then Touch controls, Visible and Apply. The launcher also has Touch controls.");
             action("Go back", this::back);
             action("Apply Invisible", this::apply);
@@ -414,10 +419,10 @@ final class TouchEditor extends LinearLayout implements TouchPreview.Drag {
         for (int mode : new int[]{1, 2, 0}) {
             tools.addView(choice(names[mode], draft.mode == mode, () -> draft.mode = mode), params(FILL, WRAP));
         }
-        hint(switch (draft.mode) {
+        hint(!gameplay ? "Apply saves this mode for a touch-enabled build." : switch (draft.mode) {
             case TouchConfig.INVISIBLE -> "The item wheel still appears when opened. Menu or Back restores access.";
             case TouchConfig.DISABLED -> "Game touches are off. Menu and Back still work. Choose Visible and Apply to restore controls.";
-            default -> "Show controls and accept touches when gameplay touch is enabled.";
+            default -> "Show controls and accept touches during play.";
         });
         heading("Quick Draw");
         pair("Gesture", "Tap selection", draft.tapSelect, () -> draft.tapSelect = !draft.tapSelect);
