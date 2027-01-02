@@ -88,6 +88,10 @@ static void SwapWindow(int width, int height) {
       false;
 #endif
   if (!draw_error) {
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+    TouchOverlay_Protect(width, height, g_draw_width, g_draw_height, g_was_3d,
+                         g_config.ignore_aspect_ratio, Hd2d_NoticeSpan(), Hd2d_FpsOn());
+#endif
     unsigned error = TouchOverlay_Present(g_opengl_es, width, height, diagnostic);
     if (error) {
       fprintf(stderr, "Touch overlay disabled (GL 0x%x).\n", error);

@@ -45,6 +45,9 @@ bool Hd2d_Shows(int fx);
 void Hd2d_Switch(int what);
 bool Hd2d_FpsOn(void);
 void Hd2d_NoNotice(void);
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+int Hd2d_NoticeSpan(void);  // Last painted width, zero if absent or -1 for the physical wheel
+#endif
 void Hd2d_ShowText(const char *text);   // up to 40 letters
 const char *Hd2d_TextShown(void);       // or NULL
 void Hd2d_ShowHint(void);   // how to come to the settings

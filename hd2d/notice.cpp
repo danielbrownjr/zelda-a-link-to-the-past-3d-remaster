@@ -285,10 +285,21 @@ static void DrawWheel(unsigned *pixels, int width, int height, int shift, const 
   label(cx, cy + 12, pages > 1 ? page : selected ? "RELEASE" : "CANCEL", mint);
 }
 
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+static int last_notice;
+extern "C" int Hd2d_NoticeSpan(void) { return last_notice; }
+#endif
+
 extern "C" void Hd2d_DrawNotice(unsigned *pixels, int width, int height, int red_shift) {
   using namespace hd2d;
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+  last_notice = 0;
+#endif
   if (Hd2dSettings_Open()) { Hd2dSettings_Draw(pixels, width, height, red_shift); return; }
   if (const QuickWheel *wheel = QuickDraw_View()) {
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+    last_notice = -1;
+#endif
     DrawWheel(pixels, width, height, red_shift, *wheel);
     return;
   }
@@ -296,5 +307,8 @@ extern "C" void Hd2d_DrawNotice(unsigned *pixels, int width, int height, int red
   const unsigned gold = 0xff000000u | 0xd8u << red_shift | 0xa8u << 8 | 0x30u << (16 - red_shift);
   const char *text = g_text[0] ? g_text : g_hint ? Hd2d_T("ESC: EINSTELLUNGEN", "ESC: SETTINGS") : g_effects ? g_on ? Hd2d_T("EFFEKTE: AN", "EFFECTS: ON") : Hd2d_T("EFFEKTE: AUS", "EFFECTS: OFF") :
     g_filter ? g_on ? Hd2d_T("LEUCHTEN: AN", "GLOW: ON") : Hd2d_T("LEUCHTEN: AUS", "GLOW: OFF") : g_on ? Hd2d_T("3D: AN", "3D: ON") : Hd2d_T("3D: AUS", "3D: OFF");
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+  last_notice = TextWidth(text) + 7;
+#endif
   Box(pixels, width, (width - TextWidth(text) - 7) / 2, height - 24, text, gold, 0xfff8f8f8u);
 }

@@ -9,6 +9,16 @@
 #define POCKET_TOUCH_TEST_LAYOUT 0
 #endif
 
+// The app has a separate build gate. Test layouts can never select it.
+#ifndef POCKET_TOUCH_GAMEPLAY
+#define POCKET_TOUCH_GAMEPLAY 0
+#endif
+#ifdef POCKET_TOUCH_CONFIG
+#define POCKET_TOUCH_ACTIVE POCKET_TOUCH_GAMEPLAY
+#else
+#define POCKET_TOUCH_ACTIVE POCKET_TOUCH_TEST_LAYOUT
+#endif
+
 // Game thread. Closing admission retires virtual state, never physical state.
 void TouchBridge_SetActive(bool active);
 // Game thread only. Retire the entire epoch before making the surface pass through.

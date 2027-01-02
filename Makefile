@@ -158,3 +158,19 @@ test-touch-presentation: tests/main-under-test.o $(TOUCH_OBJECTS)
 	  -o "$$work/show" $(LDFLAGS) -Wl,--wrap=Hd2dScene_Capture,--wrap=Hd2dStage_Capture,--wrap=Hd2d_Draw,--wrap=Hd2d_DrawFlat \
 	  -Wl,--wrap=GlslShader_Render,--wrap=SDL_GL_SwapWindow,--wrap=Hd2dStates_Frame $(SDLFLAGS); \
 	$(PYTHON) tests/touch-presentation.py "$$work/show" $(if $(TOUCH_OUTPUT),--output "$(TOUCH_OUTPUT)")
+
+# Same surface snapshot, transport and renderer as the Android application.
+# The opt-in switch is confined to disposable host objects.
+.PHONY: test-touch-session
+test-touch-session: tests/main-under-test.o src/opengl.o $(TOUCH_OBJECTS)
+	@set -eu; work=$$(mktemp -d); trap 'rm -rf -- "$$work"' EXIT; \
+	jdk=$${JAVA_HOME:-$$(dirname "$$(dirname "$$(readlink -f "$$(command -v javac)")")")}; \
+	export SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=1 POCKET_TOUCH_ASSETS="$$PWD/android/app/src/main/assets/touch"; \
+	for gate in 0 1; do \
+	  for unit in tests/touch-session.c android/app/src/main/cpp/touch_input.c android/app/src/main/cpp/touch_bridge.c; do \
+	    $(CC) $(CFLAGS) $(TOUCH_FLAGS) -DPOCKET_TOUCH_BRIDGE_FIXTURE=1 -DPOCKET_TOUCH_CONFIG=1 -DPOCKET_TOUCH_GAMEPLAY=$$gate \
+	      -I"$$jdk/include" -I"$$jdk/include/linux" -c "$$unit" -o "$$work/$$(basename "$$unit").o"; \
+	  done; \
+	  $(CXX) "$$work/"*.o $^ -o "$$work/session" $(LDFLAGS) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc $(SDLFLAGS); \
+	  (cd "$$work"; MESA_GLES_VERSION_OVERRIDE=3.0 ./session); \
+	done

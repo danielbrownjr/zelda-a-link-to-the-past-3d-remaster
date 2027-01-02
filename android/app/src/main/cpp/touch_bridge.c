@@ -23,7 +23,29 @@ static struct {
 
 static TouchInput input;
 static uint32_t applied;
-static _Atomic bool enabled = POCKET_TOUCH_TEST_LAYOUT != 0;
+#ifdef POCKET_TOUCH_CONFIG
+#include "touch_session.h"
+#include "src/input_state.h"
+static _Atomic bool enabled;
+static _Atomic uint64_t feedback;
+static uint16_t fresh_actions;
+
+// Called by the producer before publishing a replacement. No old marker or
+// tick can survive the generation change, even before the next SDL pump.
+void TouchBridge_Fence(void) {
+  atomic_store(&enabled, false);
+  atomic_fetch_add(&generation, 2);
+  atomic_store(&feedback, 0);
+}
+
+bool TouchBridge_TakeTick(void) {
+  uint64_t stamp = atomic_exchange(&feedback, 0);
+  return stamp && (uint32_t)(stamp >> 32) == atomic_load(&generation) &&
+      atomic_load(&enabled) && SDL_GetTicks() - (uint32_t)stamp <= 150;
+}
+#else
+static _Atomic bool enabled = POCKET_TOUCH_ACTIVE != 0;
+#endif
 
 #ifdef POCKET_TOUCH_PRESENTATION
 static _Atomic bool presented;
@@ -45,7 +67,7 @@ void TouchBridge_Invalidate(uint64_t token) {
 
 uint64_t TouchBridge_Begin(int width, int height, int64_t uptime) {
   uint32_t g = atomic_load(&generation);
-  if (!(g & 1)) return 0;
+  if (!(g & 1) || !atomic_load(&enabled)) return 0;
 #ifdef POCKET_TOUCH_PRESENTATION
   if (!atomic_load(&presented)) return 0;
 #endif
@@ -58,7 +80,7 @@ uint64_t TouchBridge_Begin(int width, int height, int64_t uptime) {
     if (producer.width == width && producer.height == height) return Token();
     TouchBridge_Invalidate(Token());
     g = atomic_load(&generation);
-    if (!(g & 1)) return 0;
+    if (!(g & 1) || !atomic_load(&enabled)) return 0;
   }
   producer.session++;
   producer.generation = g;
@@ -114,6 +136,10 @@ static void Synchronize(void) {
   uint32_t end = atomic_load(&written), g = atomic_load(&generation);
   if (g != applied) {
     TouchInput_Cancel(&input);
+#ifdef POCKET_TOUCH_CONFIG
+    fresh_actions = 0;
+    atomic_store(&feedback, 0);
+#endif
     applied = g;
   }
   uint32_t pos = atomic_load(&read_pos);
@@ -123,21 +149,26 @@ static void Synchronize(void) {
 
 void TouchBridge_SetEnabled(bool allow) {
   TouchBridge_SetActive(false);
-  atomic_store(&enabled, POCKET_TOUCH_TEST_LAYOUT && allow);
+  atomic_store(&enabled, POCKET_TOUCH_ACTIVE && allow);
 }
 
 const TouchInput *TouchBridge_View(void) {
-  if (!POCKET_TOUCH_TEST_LAYOUT) return NULL;
+  if (!POCKET_TOUCH_ACTIVE) return NULL;
   Synchronize();
   return (applied & 1) ? &input : NULL;
 }
 
 void TouchBridge_SetActive(bool active) {
-  if (!POCKET_TOUCH_TEST_LAYOUT || (active && !atomic_load(&enabled))) return;
+  if (!POCKET_TOUCH_ACTIVE || (active && !atomic_load(&enabled))) return;
   if (active == (bool)(atomic_load(&generation) & 1)) return;
   if (active) {
     if (!marker) marker = SDL_RegisterEvents(1);
-    if (marker == (Uint32)-1 || !TouchInput_Configure(&input, &kTouchTestLayout)) return;
+#ifdef POCKET_TOUCH_CONFIG
+    const TouchLayout *layout = &TouchSession_Current()->layout;
+#else
+    const TouchLayout *layout = &kTouchTestLayout;
+#endif
+    if (marker == (Uint32)-1 || !layout->count || !TouchInput_Configure(&input, layout)) return;
     atomic_store(&opened, SDL_GetTicks64());
   } else {
 #ifdef POCKET_TOUCH_PRESENTATION
@@ -150,7 +181,7 @@ void TouchBridge_SetActive(bool active) {
 }
 
 bool TouchBridge_Event(const SDL_Event *event) {
-  if (!POCKET_TOUCH_TEST_LAYOUT || !marker || event->type != marker) return false;
+  if (!POCKET_TOUCH_ACTIVE || !marker || event->type != marker) return false;
   Synchronize();
   if (!(applied & 1) || event->user.windowID != applied) return true;
   uint32_t pos = atomic_load(&read_pos);
@@ -162,19 +193,39 @@ bool TouchBridge_Event(const SDL_Event *event) {
     Synchronize();
     return true;
   }
+#ifdef POCKET_TOUCH_CONFIG
+  // Only an accepted fresh contact reveals the artwork. An off-key down
+  // remains unclaimed and cannot produce haptics by sliding in.
+  if (packet->action == kTouchDown || packet->action == kTouchPointerDown) {
+    int target = input.stream.contacts[input.stream.count - 1].target;
+    if (target >= 0) {
+      TouchSession_Acquired();
+      int key = input.layout.targets[target].control;
+      if (key != kTouchMovement && TouchSession_Current()->haptics)
+        fresh_actions |= InputControlMask(key);
+    }
+  }
+  fresh_actions &= TouchInput_Peek(&input);
+  if (packet->action == kTouchPointerAbort) atomic_store(&feedback, 0);
+#endif
   atomic_store(&read_pos, pos + 1);
   return true;
 }
 
 uint16_t TouchBridge_Peek(void) {
-  if (!POCKET_TOUCH_TEST_LAYOUT) return 0;
+  if (!POCKET_TOUCH_ACTIVE) return 0;
   Synchronize();
   return TouchInput_Peek(&input);
 }
 
 int TouchBridge_Sample(int physical) {
-  if (!POCKET_TOUCH_TEST_LAYOUT) return physical;
+  if (!POCKET_TOUCH_ACTIVE) return physical;
   Synchronize();
+#ifdef POCKET_TOUCH_CONFIG
+  if (fresh_actions && (TouchInput_Peek(&input) & fresh_actions))
+    atomic_store(&feedback, ((uint64_t)applied << 32) | SDL_GetTicks());
+  fresh_actions = 0;
+#endif
   int merged = TouchInput_Sample(&input, physical);
   // Cancellation can arrive after the last marker and before this step.
   return applied == atomic_load(&generation) ? merged : physical;

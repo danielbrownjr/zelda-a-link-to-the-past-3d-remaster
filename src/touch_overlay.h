@@ -20,6 +20,10 @@ void TouchOverlay_Release(bool current);
 // Returns GL_NO_ERROR or the graphics error consumed during the overlay pass.
 unsigned TouchOverlay_Present(bool es, int width, int height, bool diagnostic);
 unsigned TouchOverlay_Submissions(void);
+#ifdef POCKET_TOUCH_CONFIG
+void TouchOverlay_Protect(int w, int h, int source_w, int source_h, bool hd,
+                          bool stretch, int notice, bool fps);
+#endif
 
 #if defined(POCKET_TOUCH_PRESENTATION) && !defined(__ANDROID__)
 // Host fixture uses the production layout, router and draw code.

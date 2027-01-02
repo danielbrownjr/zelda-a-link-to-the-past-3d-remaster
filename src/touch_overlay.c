@@ -14,6 +14,9 @@
 #if defined(__ANDROID__) || defined(POCKET_TOUCH_BRIDGE_FIXTURE)
 #include "android/app/src/main/cpp/touch_bridge.h"
 #define USE_BRIDGE 1
+#ifdef POCKET_TOUCH_CONFIG
+#include "android/app/src/main/cpp/touch_session.h"
+#endif
 #endif
 
 typedef struct {
@@ -32,6 +35,9 @@ static struct {
   GLuint texture, program, vao, vbo, ebo;
   int theme;
   bool srgb;
+#ifdef POCKET_TOUCH_CONFIG
+  GLint protected_area;
+#endif
   void (GL_APIENTRY *bind_sampler)(GLuint, GLuint);
   void (GL_APIENTRY *disable_i)(GLenum, GLuint);
   void (GL_APIENTRY *blend_i)(GLuint, GLenum, GLenum, GLenum, GLenum);
@@ -45,7 +51,7 @@ static struct {
   uint32_t last;
   float press[kTouchMaxTargets];
 } view = {
-#if defined(USE_BRIDGE) && POCKET_TOUCH_TEST_LAYOUT
+#if defined(USE_BRIDGE) && POCKET_TOUCH_TEST_LAYOUT && !defined(POCKET_TOUCH_CONFIG)
   .mode = kTouchVisible,
 #endif
   .theme = kTouchRoyal, .opacity = .88f
@@ -74,7 +80,7 @@ bool TouchOverlay_Configure(int mode, int theme, bool analog, float opacity) {
   bool valid = (unsigned)mode <= kTouchInvisible && (unsigned)theme < kTouchThemeCount &&
                opacity >= .05f && opacity <= 1;
 #ifdef USE_BRIDGE
-  if (!POCKET_TOUCH_TEST_LAYOUT && mode != kTouchDisabled) valid = false;
+  if (!POCKET_TOUCH_ACTIVE && mode != kTouchDisabled) valid = false;
 #endif
   if (!valid) mode = kTouchDisabled;
   if (view.mode != mode || !valid) {
@@ -197,6 +203,39 @@ static GLuint Compile(GLenum kind, bool es, const char *body) {
   return 0;
 }
 
+#ifdef POCKET_TOUCH_CONFIG
+// Transient stock UI stays above configurable artwork. Coordinates are in
+// framebuffer pixels, bottom origin. The scissor and input plane stay intact.
+static float protected_area[8];
+
+void TouchOverlay_Protect(int w, int h, int source_w, int source_h, bool hd,
+                          bool stretch, int notice, bool fps) {
+  memset(protected_area, 0, sizeof(protected_area));
+  if (w <= 0 || h <= 0 || source_w <= 0 || source_h <= 0) return;
+  float x = (float)w / source_w, y = (float)h / source_h;
+  if (hd) {
+    source_w = 256;
+    source_h = 224;
+    x = y = h < 224 ? 1 : h / 224;
+  } else if (!stretch) x = y = fminf(x, y);
+  float cx = w * .5f, bottom = (h - source_h * y) * .5f;
+  if (notice) {
+    bool wheel_open = notice < 0;
+    float half = (wheel_open ? 121 : notice * .5f) * x + 2;
+    protected_area[0] = cx - half;
+    protected_area[2] = cx + half;
+    protected_area[1] = wheel_open ? h * .5f - 101 * y - 2 : bottom + 7 * y - 2;
+    protected_area[3] = wheel_open ? h * .5f + 32 * y + 2 : bottom + 26 * y + 2;
+  }
+  if (fps) {
+    protected_area[4] = cx - source_w * x * .5f - 2;
+    protected_area[5] = bottom;
+    protected_area[6] = protected_area[4] + 154 * x + 4;
+    protected_area[7] = bottom + 24 * y + 2;
+  }
+}
+#endif
+
 static bool Program(bool es) {
   GLuint vs = Compile(GL_VERTEX_SHADER, es,
     "layout(location=0) in vec4 corner; layout(location=1) in vec2 tint;"
@@ -204,13 +243,27 @@ static bool Program(bool es) {
     "void main(){gl_Position=vec4(corner.xy,0.,1.);uv=corner.zw;shade=tint;}");
   GLuint fs = Compile(GL_FRAGMENT_SHADER, es,
     "uniform sampler2D atlas; in vec2 uv; in vec2 shade; out vec4 result;"
-    "void main(){vec4 p=texture(atlas,uv);result=vec4(p.rgb*shade.y,p.a)*shade.x;}");
+#ifdef POCKET_TOUCH_CONFIG
+    "uniform vec4 keep[2];"
+    "bool insideRect(vec4 r){vec2 p=gl_FragCoord.xy;"
+    "return all(greaterThanEqual(p,r.xy)) && all(lessThan(p,r.zw));}"
+    "void main(){if(insideRect(keep[0]) || insideRect(keep[1])) discard;"
+#else
+    "void main(){"
+#endif
+    "vec4 p=texture(atlas,uv);result=vec4(p.rgb*shade.y,p.a)*shade.x;}");
   GLint ok = 0;
   if (vs && fs && (page.program = glCreateProgram()) != 0) {
     glAttachShader(page.program, vs);
     glAttachShader(page.program, fs);
     glLinkProgram(page.program);
     glGetProgramiv(page.program, GL_LINK_STATUS, &ok);
+#ifdef POCKET_TOUCH_CONFIG
+    if (ok) {
+      page.protected_area = glGetUniformLocation(page.program, "keep[0]");
+      if (page.protected_area < 0) ok = 0;
+    }
+#endif
   }
   if (vs) glDeleteShader(vs);
   if (fs) glDeleteShader(fs);
@@ -401,6 +454,27 @@ static void Artwork(int part, float x, float y, float w, float h, float light) {
   Quad(part, x, y, a->w * scale, a->h * scale, 0, light);
 }
 
+#ifdef POCKET_TOUCH_CONFIG
+// Reuse a clipped copy of the face in the same batch. For opaque lettering
+// the two over operations give a combined alpha of at least 90%.
+static void ProtectLabel(int group) {
+  if (batch.opacity >= .9f || !batch.count || batch.count == kQuads) return;
+  float x = group == 1 ? .31f : group == 2 ? .175f : .09f;
+  float y = group == 1 ? .17f : .22f;
+  Vertex *src = &batch.vertices[(batch.count - 1) * 4];
+  Vertex *dst = src + 4;
+  for (int i = 0; i < 4; ++i) {
+    Vertex a = src[i], b = src[(i + 2) % 4];
+    dst[i] = (Vertex){
+      (a.x + b.x) / 2 + x * (a.x - b.x), (a.y + b.y) / 2 + y * (a.y - b.y),
+      (a.u + b.u) / 2 + x * (a.u - b.u), (a.v + b.v) / 2 + y * (a.v - b.v),
+      (.90f - batch.opacity) / (1 - batch.opacity), a.light
+    };
+  }
+  ++batch.count;
+}
+#endif
+
 static void Unavailable(int part, float x, float y, float w, float h) {
   Artwork(part, x, y, w, h, .58f);
   Artwork(kTouchArt_Mark, x + w * .32f, y + h * .24f, h * .40f, h * .40f, 1);
@@ -441,6 +515,10 @@ static void Compose(const TouchInput *input, int width, int height, uint32_t now
   batch.opacity = view.opacity;
   for (int i = 0; i < layout->count; i++) {
     const TouchTarget *t = &layout->targets[i];
+#ifdef POCKET_TOUCH_CONFIG
+    int group = !i ? 0 : i < 3 ? 1 : i < 7 ? 2 : 3;
+    batch.opacity = fmaxf(.20f, view.opacity * TouchSession_Current()->groups[group]);
+#endif
     float x = roundf(t->x * sx), y = roundf(t->y * sy);
     float w = t->width * sx, h = t->height * sy;
     if (t->control == kTouchMovement) {
@@ -458,10 +536,17 @@ static void Compose(const TouchInput *input, int width, int height, uint32_t now
     for (int j = 0; j < s->count; j++) down |= s->contacts[j].target == i;
     float p = view.press[i];
     p = down ? fminf(1, p + elapsed / 45.f) : fmaxf(0, p - elapsed / 75.f);
-    if (view.theme == kTouchClear) p = down ? 1 : 0;
+    bool immediate = view.theme == kTouchClear;
+#ifdef POCKET_TOUCH_CONFIG
+    immediate |= TouchSession_Current()->reduced;
+#endif
+    if (immediate) p = down ? 1 : 0;
     view.press[i] = p;
     float scale = 1 - .06f * p;
     Artwork(parts[t->control - 4], x, y, w * scale, h * scale, 1 - .16f * p);
+#ifdef POCKET_TOUCH_CONFIG
+    ProtectLabel(group);
+#endif
     if (down) {
       float d = .48f * fminf(w, h);
       Artwork(kTouchArt_Press, x, y - h * .33f, d, d / 3, 1);
@@ -479,6 +564,9 @@ static void Draw(int width, int height) {
   glEnablei(GL_BLEND, 0);
   Blend(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_FUNC_ADD, GL_FUNC_ADD);
   glUseProgram(page.program);
+#ifdef POCKET_TOUCH_CONFIG
+  glUniform4fv(page.protected_area, 2, protected_area);
+#endif
   page.bind_sampler(0, 0);
   glBindTexture(GL_TEXTURE_2D, page.texture);
   glBindVertexArray(page.vao);
@@ -509,6 +597,13 @@ unsigned TouchOverlay_Present(bool es, int width, int height, bool diagnostic) {
 #endif
     return GL_NO_ERROR;
   }
+#ifdef POCKET_TOUCH_CONFIG
+  if (TouchSession_Hidden(&input->stream, SDL_GetTicks())) {
+    ResetPressed();
+    TouchBridge_Presented();
+    return GL_NO_ERROR;
+  }
+#endif
   State state;
   Save(&state);
   bool prepared = Prepare(es);

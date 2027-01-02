@@ -32,6 +32,9 @@
 #include <errno.h>
 #include "lifecycle.h"
 #include "touch_bridge.h"
+#ifdef POCKET_TOUCH_CONFIG
+#include "touch_session.h"
+#endif
 #include "qualification.h"
 #endif
 #include "audio.h"
@@ -107,6 +110,10 @@ static void ClearHeldInput(void) {
 
 static bool AndroidInputFilter(PocketLifecycle *lifecycle, SDL_Event event) {
   PocketLifecycle_Event(lifecycle, &event);
+#ifdef POCKET_TOUCH_CONFIG
+  if (POCKET_TOUCH_GAMEPLAY && (!lifecycle->foreground || !lifecycle->focused ||
+      event.type == SDL_RENDER_DEVICE_RESET)) TouchSession_ResetPads();
+#endif
   if (event.type == SDL_RENDER_DEVICE_RESET ||
       (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED))
     TouchBridge_SetActive(false);
@@ -156,7 +163,7 @@ static bool AndroidGameStep(int inputs, bool measure) {
   }
   // All physical holds and thumb pulses are resolved first. Replay and
   // settings never consume virtual taps or carry them into the next game.
-  if (POCKET_TOUCH_TEST_LAYOUT) {
+  if (POCKET_TOUCH_ACTIVE) {
     if (g_paused || Hd2dSettings_Busy() || ZeldaReplayActive()) TouchBridge_SetActive(false);
     inputs = TouchBridge_Sample(inputs);
   }
@@ -752,6 +759,9 @@ int main(int argc, char** argv) {
       case SDL_CONTROLLERBUTTONDOWN:
       case SDL_CONTROLLERBUTTONUP:
         ZeldaHandleControllerEvent(&event);
+#ifdef POCKET_TOUCH_CONFIG
+        if (POCKET_TOUCH_GAMEPLAY) TouchSession_Controller(&event);
+#endif
         break;
       case SDL_MOUSEWHEEL:
         if (SDL_GetModState() & KMOD_CTRL && event.wheel.y != 0)
@@ -805,8 +815,14 @@ int main(int argc, char** argv) {
 #ifdef __ANDROID__
     if (!pause && PocketLifecycle_TakeSettings() && !Hd2dSettings_Open()) Hd2dSettings_Ask();
     const bool mute = pause || Hd2dSettings_Open();
-    if (POCKET_TOUCH_TEST_LAYOUT)
-      TouchBridge_SetActive(!pause && !Hd2dSettings_Busy() && !ZeldaReplayActive());
+    if (POCKET_TOUCH_ACTIVE) {
+      bool ready = !pause && !Hd2dSettings_Busy() && !ZeldaReplayActive();
+#ifdef POCKET_TOUCH_CONFIG
+      TouchSession_Frame(ready);
+#else
+      TouchBridge_SetActive(ready);
+#endif
+    }
 #else
     const bool mute = pause;
 #endif

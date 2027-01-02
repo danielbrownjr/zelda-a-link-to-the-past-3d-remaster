@@ -17,7 +17,7 @@ add_library(pocket_hyrule SHARED
     "${engine}/third_party/gl_core/gl_core_3_1.c"
     "${engine}/third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c"
     asset_validation.c bootstrap.c diagnostics.c graphics_check.c graphics_report.c lifecycle.c
-    touch_input.c touch_bridge.c)
+    touch_input.c touch_bridge.c touch_session.c)
 target_include_directories(pocket_hyrule PRIVATE "${engine}" "${CMAKE_CURRENT_LIST_DIR}")
 target_compile_features(pocket_hyrule PRIVATE c_std_17 cxx_std_17)
 # Preserve symbols and the default simulation flags. Scene capture, HUD
@@ -27,5 +27,5 @@ set_source_files_properties("${engine}/hd2d/rooms.cpp" "${engine}/hd2d/terrain.c
     COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
 set_source_files_properties("${engine}/hd2d/figures.c" PROPERTIES
     COMPILE_DEFINITIONS POCKET_HYRULE_ANDROID_FIGURES=1)
-target_compile_definitions(pocket_hyrule PRIVATE SYSTEM_VOLUME_MIXER_AVAILABLE=0 POCKET_TOUCH_PRESENTATION=1)
+target_compile_definitions(pocket_hyrule PRIVATE SYSTEM_VOLUME_MIXER_AVAILABLE=0 POCKET_TOUCH_PRESENTATION=1 POCKET_TOUCH_CONFIG=1)
 target_link_libraries(pocket_hyrule PRIVATE SDL2::SDL2 android log m)
