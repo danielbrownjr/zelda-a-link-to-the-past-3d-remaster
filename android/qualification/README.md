@@ -150,7 +150,10 @@ Run these from the repository root on Linux with the [desktop dependencies](../.
 GNU ld, a C17 compiler with UBSan, JDK 17, Python 3.10+ and the existing
 [Android build environment](../../docs/android-bootstrap.md) with Python 3.13 and SDL prepared.
 The probes use temporary synthetic data and build products. Measure overhead on a quiet host.
-For installation builds use the existing private Android user home and verify the signer.
+For a local continuity check use the existing private Android user home and the archived
+alpha.5.6 APK (code 13) as the second argument. The verifier checks its exact SHA-256
+and requires both signatures to match the pinned update certificate. Preparation builds
+retain the alpha.5.6 version and code. This check alone does not qualify an upgrade.
 
 ```sh
 sh android/tests/run-qualification.sh
@@ -163,7 +166,7 @@ test -z "$(git status --porcelain)"
 export QUALIFICATION_COMMIT="$(git rev-parse HEAD)"
 cd android
 ./gradlew --no-daemon --max-workers=2 -PqualificationBuild="$QUALIFICATION_COMMIT" :app:testDebugUnitTest :app:assembleDebug
-./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.5.5.apk
+./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.5.6.apk
 ```
 
 The Robolectric timestamp test writes a synthetic PNG and JSONL export to
