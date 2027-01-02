@@ -31,6 +31,7 @@
 #ifdef __ANDROID__
 #include <errno.h>
 #include "lifecycle.h"
+#include "touch_bridge.h"
 #include "qualification.h"
 #endif
 #include "audio.h"
@@ -94,6 +95,7 @@ static uint16 g_gamepad_last_cmd[kGamepadBtn_Count];
 // Preserve one logical tap when a user explicitly binds one to a game button.
 static int g_thumb_taps;
 static void ClearHeldInput(void) {
+  TouchBridge_SetActive(false);
   QuickDraw_Cancel();
   Hd2dSettings_CancelPending();
   g_thumb_taps = 0;
@@ -105,6 +107,15 @@ static void ClearHeldInput(void) {
 
 static bool AndroidInputFilter(PocketLifecycle *lifecycle, SDL_Event event) {
   PocketLifecycle_Event(lifecycle, &event);
+  if (event.type == SDL_RENDER_DEVICE_RESET ||
+      (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED))
+    TouchBridge_SetActive(false);
+  if (TouchBridge_Event(&event)) {
+    // A virtual action competes with an existing wheel just like an ordinary
+    // game action, without impersonating a pad or claiming its captured ups.
+    if (TouchBridge_Peek() & ~0xf0) QuickDraw_Cancel();
+    return true;
+  }
   if (event.type == SDL_APP_WILLENTERBACKGROUND || event.type == SDL_APP_DIDENTERBACKGROUND ||
       event.type == SDL_CONTROLLERDEVICEREMOVED ||
       (event.type == SDL_WINDOWEVENT && (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
@@ -129,7 +140,16 @@ static bool AndroidInputFilter(PocketLifecycle *lifecycle, SDL_Event event) {
 }
 
 static bool AndroidGameStep(int inputs, bool measure) {
-  if (PocketLifecycle_TakeQuickDrawInterrupt()) QuickDraw_Cancel();
+  if (PocketLifecycle_TakeQuickDrawInterrupt()) {
+    TouchBridge_SetActive(false);
+    QuickDraw_Cancel();
+  }
+  // All physical holds and thumb pulses are resolved first. Replay and
+  // settings never consume virtual taps or carry them into the next game.
+  if (POCKET_TOUCH_TEST_LAYOUT) {
+    if (g_paused || Hd2dSettings_Busy() || ZeldaReplayActive()) TouchBridge_SetActive(false);
+    inputs = TouchBridge_Sample(inputs);
+  }
   if (measure) Qual_BeginStep(Qual_Classify(main_module_index, submodule_index));
   return ZeldaRunFrame(inputs);
 }
@@ -779,6 +799,8 @@ int main(int argc, char** argv) {
 #ifdef __ANDROID__
     if (!pause && PocketLifecycle_TakeSettings() && !Hd2dSettings_Open()) Hd2dSettings_Ask();
     const bool mute = pause || Hd2dSettings_Open();
+    if (POCKET_TOUCH_TEST_LAYOUT)
+      TouchBridge_SetActive(!pause && !Hd2dSettings_Busy() && !ZeldaReplayActive());
 #else
     const bool mute = pause;
 #endif
@@ -908,6 +930,7 @@ int main(int argc, char** argv) {
     }
   }
 #ifdef __ANDROID__
+  TouchBridge_SetActive(false);
   Qual_Boundary(kQualEnd);
 #endif
   if (g_config.autosave)
@@ -1029,6 +1052,9 @@ static void HandleCommand_Locked(uint32 j, bool pressed) {
     return;
 #ifdef __ANDROID__
   // Keep snapshot I/O, replays and resets out of the next observed frame interval.
+  if (j <= kKeys_ReplayRef_Last || j == kKeys_Reset || j == kKeys_Pause ||
+      j == kKeys_PauseDimmed || j == kKeys_Settings)
+    TouchBridge_SetActive(false);
   if (j <= kKeys_ReplayRef_Last || j == kKeys_Reset) Qual_Boundary(kQualLoading);
 #endif
   if (j <= kKeys_Load_Last) {
@@ -1190,8 +1216,11 @@ static void HandleGamepadInput(int device, int button, bool pressed, Uint32 tick
   // A held ordinary command keeps its release even if remapped in settings.
   if (pressed && (g_gamepad_modifiers & (1 << button))) return;
   QuickDraw_Tick(ticks);
-  if (QuickDraw_Button(device, button, pressed, ticks, !g_paused && !Hd2dSettings_Busy() &&
-                       !(g_input1_state & ~0xf0))) return;
+  bool allow = !g_paused && !Hd2dSettings_Busy() && !(g_input1_state & ~0xf0);
+#ifdef __ANDROID__
+  if (TouchBridge_Peek() & ~0xf0) allow = false;
+#endif
+  if (QuickDraw_Button(device, button, pressed, ticks, allow)) return;
   if (!!(g_gamepad_modifiers & (1 << button)) == pressed)
     return;
   g_gamepad_modifiers ^= 1 << button;

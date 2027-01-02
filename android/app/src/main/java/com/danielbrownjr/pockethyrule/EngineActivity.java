@@ -1,12 +1,15 @@
 package com.danielbrownjr.pockethyrule;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.WindowInsets;
@@ -20,6 +23,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLControllerManager;
+import org.libsdl.app.SDLSurface;
 
 public final class EngineActivity extends SDLActivity implements SurfaceHolder.Callback {
     static final String GRAPHICS_CHECK = "graphicsCheck";
@@ -33,6 +37,8 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
     private AppStorage storage;
     private ScheduledExecutorService monitor;
     private GameMenu returnDialog;
+    private TouchSurfaceBridge touch;
+    private boolean resumed;
     private GameDiagnostics gameplay;
     private OnBackInvokedCallback backCallback;
     private final ThumbButtons thumbs = new ThumbButtons();
@@ -65,6 +71,36 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
         }
         // SDL queues its initial window style during onCreate.
         mSurface.post(this::enterImmersive);
+    }
+
+    @Override
+    protected SDLSurface createSDLSurface(Context context) {
+        touch = TouchSurfaceBridge.create(arguments != null && !graphicsCheck, TouchSurfaceBridge.NATIVE);
+        if (touch == null) return super.createSDLSurface(context);
+        // SDL registers the surface itself as listener, including on every resume.
+        // Preserve the original listener and intercept cancellation before SDL maps it to up.
+        return new SDLSurface(context) {
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                boolean ready = resumed && hasWindowFocus() && mIsSurfaceReady && returnDialog == null;
+                return touch.handle(event, getWidth(), getHeight(), ready) || super.onTouch(view, event);
+            }
+
+            @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+                touch.interrupt();
+                super.surfaceChanged(holder, format, width, height);
+            }
+
+            @Override public void surfaceDestroyed(SurfaceHolder holder) {
+                touch.interrupt();
+                super.surfaceDestroyed(holder);
+            }
+        };
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        if (touch != null) touch.interrupt();
+        super.onConfigurationChanged(configuration);
     }
 
     @Override
@@ -136,6 +172,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
+        if (touch != null) touch.interrupt();
         super.onWindowFocusChanged(hasFocus);
         if (gameplay != null) gameplay.boundary(hasFocus ? "window_focus_gained" : "window_focus_lost");
         if (hasFocus) enterImmersive();
@@ -145,6 +182,8 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
+        if (touch != null) touch.interrupt();
         if (gameplay != null) gameplay.resume();
         enterImmersive();
         if (diagnostic != null && monitor == null) {
@@ -155,6 +194,8 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
 
     @Override
     protected void onPause() {
+        resumed = false;
+        if (touch != null) touch.interrupt();
         if (gameplay != null) gameplay.pause();
         thumbs.clear();
         if (monitor != null) {
@@ -224,6 +265,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
             return;
         }
         // A release may reach SDL before the dialog takes window focus.
+        if (touch != null) touch.interrupt();
         interruptQuickDraw();
         // A separate dialog window takes focus, so SDL suspends gameplay and audio.
         thumbs.clear();
@@ -236,6 +278,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
 
     @Override
     protected void onDestroy() {
+        if (touch != null) touch.interrupt();
         if (returnDialog != null) returnDialog.dismiss();
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null)
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback);

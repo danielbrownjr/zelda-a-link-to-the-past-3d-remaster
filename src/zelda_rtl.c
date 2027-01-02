@@ -985,6 +985,10 @@ static void RecordEquipment(uint8 *bytes, int size) {
   StateRecorder_RecordPatchByte(&state_recorder, (uint32)(bytes - g_ram), bytes, size);
 }
 
+bool ZeldaReplayActive(void) {
+  return state_recorder.replay_mode;
+}
+
 bool ZeldaRunFrame(int inputs) {
 
   // Avoid up/down and left/right from being pressed at the same time

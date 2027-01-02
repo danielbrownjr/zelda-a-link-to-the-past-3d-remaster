@@ -97,7 +97,8 @@ test-classic-bg2: tests/classic-bg2.c tests/main-under-test.o $(filter-out src/m
 test-quick-routing: $(filter-out src/main.o,$(OBJS))
 	@set -eu; work=$$(mktemp -d); trap 'rm -rf -- "$$work"' EXIT; \
 	jdk=$${JAVA_HOME:-$$(dirname "$$(dirname "$$(readlink -f "$$(command -v javac)")")")}; \
-	for unit in android/tests/quick-routing.c android/app/src/main/cpp/lifecycle.c; do \
+	for unit in android/tests/quick-routing.c android/app/src/main/cpp/lifecycle.c \
+	            android/app/src/main/cpp/touch_input.c android/app/src/main/cpp/touch_bridge.c; do \
 	  $(CC) $(CFLAGS) -D__ANDROID__ -DSDL_MAIN_HANDLED -ffunction-sections -iquote src \
 	    -Iandroid/app/src/main/cpp -I"$$jdk/include" -I"$$jdk/include/linux" \
 	    -c "$$unit" -o "$$work/$$(basename "$$unit").o"; \
