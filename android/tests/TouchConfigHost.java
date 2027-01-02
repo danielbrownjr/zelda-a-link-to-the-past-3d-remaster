@@ -182,6 +182,18 @@ public final class TouchConfigHost {
         TouchStore s = new TouchStore(root.toFile());
         Files.write(file, legacy(64));
         assert !s.read().usable; // Unknown flag under the old schema, even with a valid CRC.
+        // A stored opt-out must override the new default across both schemas.
+        byte[] optedOut = legacy(63 & ~4);
+        Files.write(file, optedOut);
+        TouchConfig saved = s.read().config;
+        assert !saved.autoHide && Arrays.equals(optedOut, Files.readAllBytes(file));
+        assert s.apply(saved.copy(), STANDARD, false).config.revision == 28;
+        TouchConfig reopened = new TouchStore(root.toFile()).read().config;
+        assert !reopened.autoHide && reopened.revision == 28;
+        assert Arrays.deepEquals(saved.sizes, reopened.sizes) && Arrays.deepEquals(saved.anchors, reopened.anchors);
+        assert Arrays.equals(optedOut, Files.readAllBytes(previous));
+        Files.delete(previous);
+        System.out.println("PASS v1 auto-hide opt-out and four profiles preserved across v2 Apply and restart");
         byte[] v1 = legacy(63);
         Files.write(file, v1);
         TouchStore.Result r = s.read();
@@ -230,7 +242,9 @@ public final class TouchConfigHost {
         TouchStore s = new TouchStore(root.toFile());
         TouchConfig c = s.read().config;
         assert !Files.exists(file) && c.mode == 1 && c.theme == 0 && c.opacity == 82 &&
-                !c.autoHide && !c.haptics && !c.analog && !c.left;
+                c.autoHide && !c.tapSelect && !c.haptics && !c.analog && !c.left &&
+                !c.contrast && !c.reducedMotion && c.preset == TouchConfig.PHONE;
+        System.out.println("PASS fresh Visible, hide on pad use, Royal Relic 82%, Gesture");
         long revision = 0;
         for (int mode = 0; mode < 3; mode++) for (int preset = 0; preset < 2; preset++)
             for (int hand = 0; hand < 2; hand++) {

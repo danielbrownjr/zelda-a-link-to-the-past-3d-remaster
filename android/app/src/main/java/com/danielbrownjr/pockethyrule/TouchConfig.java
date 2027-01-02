@@ -10,7 +10,7 @@ final class TouchConfig {
 
     long revision;
     int mode = VISIBLE, theme, opacity = 82, preset;
-    boolean left, analog, autoHide, haptics, contrast, reducedMotion, tapSelect;
+    boolean left, analog, autoHide = true, haptics, contrast, reducedMotion, tapSelect;
     final int[] groupOpacity = {100, 100, 100, 100};
 
     // One independent layout for each (phone/tablet, right/left) preset.

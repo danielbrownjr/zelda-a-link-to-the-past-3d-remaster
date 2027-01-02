@@ -40,7 +40,7 @@ final class TouchSurfaceBridge {
         return gameplay && transport.available() ? new TouchSurfaceBridge(transport) : null;
     }
 
-    // Installed only in integration builds. Runtime Disabled delegates to SDL.
+    // Installed only when gameplay touch is compiled in. Runtime Disabled delegates to SDL.
     static TouchSurfaceBridge session() { return new TouchSurfaceBridge(NATIVE); }
 
     private final Transport transport;

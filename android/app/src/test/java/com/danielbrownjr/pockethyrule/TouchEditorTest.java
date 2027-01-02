@@ -110,6 +110,9 @@ public final class TouchEditorTest implements TouchEditor.Listener {
         click("Access");
         click("Reduced motion");
         click("High contrast");
+        assertTrue(editor.draft().autoHide);
+        click("Hide on pad use");
+        assertFalse(editor.draft().autoHide);
         click("Hide on pad use");
         click("Touch haptics");
         assertNull(applied);

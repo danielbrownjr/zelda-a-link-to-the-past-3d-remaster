@@ -4,7 +4,7 @@ plugins {
 }
 
 // One value for the launcher's availability text and the entire native engine.
-def touchGameplay = providers.gradleProperty('pocketTouchGameplay').getOrElse('0')
+def touchGameplay = providers.gradleProperty('pocketTouchGameplay').getOrElse('1')
 if (!(touchGameplay in ['0', '1'])) {
     throw new GradleException('pocketTouchGameplay must be 0 or 1')
 }

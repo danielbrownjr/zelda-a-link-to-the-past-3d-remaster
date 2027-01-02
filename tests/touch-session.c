@@ -347,7 +347,7 @@ int main(void) {
       for (int mask = 0; mask < 4096; ++mask) assert(TouchBridge_Sample(mask) == mask);
     }
     assert(!draws && !uploads);
-    puts("PASS ordinary build ignores all three saved modes, 12288 masks unchanged and no draws, uploads or feedback");
+    puts("PASS gated-off build ignores all three saved modes, 12288 masks unchanged and no draws, uploads or feedback");
   }
   TouchOverlay_Release(true);
   assert(created == deleted && !glGetError());

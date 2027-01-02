@@ -4,7 +4,7 @@
 #include "touch_input.h"
 
 // Only the opt-in host fixture enables synthetic geometry. No preference,
-// intent or ordinary build type can turn on an invisible controller.
+// intent or ordinary build type can select synthetic targets.
 #ifndef POCKET_TOUCH_TEST_LAYOUT
 #define POCKET_TOUCH_TEST_LAYOUT 0
 #endif

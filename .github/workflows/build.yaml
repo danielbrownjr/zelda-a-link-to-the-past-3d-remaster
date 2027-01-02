@@ -194,4 +194,19 @@ jobs:
         ./prepare-sdl.sh
         ./gradlew --no-daemon --max-workers=2 -PqualificationBuild="$GITHUB_SHA" :app:testDebugUnitTest :app:assembleDebug
         python3 tests/test-compiler.py
-        QUALIFICATION_COMMIT="$GITHUB_SHA" ./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk
+        export QUALIFICATION_COMMIT="$GITHUB_SHA"
+        apk=app/build/outputs/apk/debug/app-debug.apk
+        ./verify-apk.sh --touch on "$apk"
+        if ./verify-apk.sh --touch off "$apk" >"$RUNNER_TEMP/on-as-off.log" 2>&1; then exit 1; fi
+        grep -qF 'APK verification failed: touch gate JNI exports' "$RUNNER_TEMP/on-as-off.log"
+        echo "PASS activated APK rejected as gated off"
+    - name: Verify gated-off ARM64 and reject opposite gameplay gate
+      working-directory: android
+      run: |
+        export QUALIFICATION_COMMIT="$GITHUB_SHA"
+        ./gradlew --no-daemon --max-workers=2 -PqualificationBuild="$GITHUB_SHA" -PpocketTouchGameplay=0 :app:testDebugUnitTest :app:assembleDebug
+        apk=app/build/outputs/apk/debug/app-debug.apk
+        ./verify-apk.sh --touch off "$apk"
+        if ./verify-apk.sh --touch on "$apk" >"$RUNNER_TEMP/off-as-on.log" 2>&1; then exit 1; fi
+        grep -qF 'APK verification failed: touch gate JNI exports' "$RUNNER_TEMP/off-as-on.log"
+        echo "PASS gated-off APK rejected as activated"
