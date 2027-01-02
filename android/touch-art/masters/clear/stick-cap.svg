@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128" stroke-linejoin="round" stroke-linecap="round">
+  <title>Clear Ink / stick-cap / idle</title>
+  <g id="stick-cap-idle">
+    <circle cx="64" cy="64" r="49" fill="#ffffff" stroke="#03070c" stroke-width="4" />
+    <circle cx="64" cy="64" r="44" fill="#03070c" stroke="#03070c" stroke-width="2" />
+    <circle cx="64" cy="64" r="34" fill="#ffffff" stroke="#ffffff" stroke-width="4" />
+  </g>
+</svg>

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="176" viewBox="0 0 200 88" stroke-linejoin="round" stroke-linecap="round">
+  <title>Clear Ink / SELECT / idle</title>
+  <g id="SELECT-idle">
+    <g transform="scale(1.0 1.0)">
+      <path d="M9 24L22 11H178L191 24V64L178 77H22L9 64Z" fill="#03070c" stroke="#03070c" stroke-width="9" />
+      <path d="M9 24L22 11H178L191 24V64L178 77H22L9 64Z" fill="#03070c" stroke="#ffffff" stroke-width="5" />
+      <g transform="translate(46.166666666666664 34.5) scale(1.0555555555555556)" id="lettering">
+        <g transform="translate(0 0)">
+          <path d="M11 1Q0 -2 0 4Q0 8 6 9Q12 10 12 14Q12 20 1 17" fill="none" stroke="#03070c" stroke-width="4.9" />
+        </g>
+        <g transform="translate(18 0)">
+          <path d="M12 0H0V18H12M0 9H9" fill="none" stroke="#03070c" stroke-width="4.9" />
+        </g>
+        <g transform="translate(36 0)">
+          <path d="M0 0V18H12" fill="none" stroke="#03070c" stroke-width="4.9" />
+        </g>
+        <g transform="translate(54 0)">
+          <path d="M12 0H0V18H12M0 9H9" fill="none" stroke="#03070c" stroke-width="4.9" />
+        </g>
+        <g transform="translate(72 0)">
+          <path d="M12 2C-4 -8 -4 26 12 16" fill="none" stroke="#03070c" stroke-width="4.9" />
+        </g>
+        <g transform="translate(90 0)">
+          <path d="M0 0H12M6 0V18" fill="none" stroke="#03070c" stroke-width="4.9" />
+        </g>
+        <g transform="translate(0 0)">
+          <path d="M11 1Q0 -2 0 4Q0 8 6 9Q12 10 12 14Q12 20 1 17" fill="none" stroke="#ffffff" stroke-width="2.75" />
+        </g>
+        <g transform="translate(18 0)">
+          <path d="M12 0H0V18H12M0 9H9" fill="none" stroke="#ffffff" stroke-width="2.75" />
+        </g>
+        <g transform="translate(36 0)">
+          <path d="M0 0V18H12" fill="none" stroke="#ffffff" stroke-width="2.75" />
+        </g>
+        <g transform="translate(54 0)">
+          <path d="M12 0H0V18H12M0 9H9" fill="none" stroke="#ffffff" stroke-width="2.75" />
+        </g>
+        <g transform="translate(72 0)">
+          <path d="M12 2C-4 -8 -4 26 12 16" fill="none" stroke="#ffffff" stroke-width="2.75" />
+        </g>
+        <g transform="translate(90 0)">
+          <path d="M0 0H12M6 0V18" fill="none" stroke="#ffffff" stroke-width="2.75" />
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

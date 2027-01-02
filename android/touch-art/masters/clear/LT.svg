@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="176" viewBox="0 0 200 88" stroke-linejoin="round" stroke-linecap="round">
+  <title>Clear Ink / LT / idle</title>
+  <g id="LT-idle">
+    <g transform="scale(1.0 1.0)">
+      <path d="M9 24L22 11H178L191 24V64L178 77H22L9 64Z" fill="#03070c" stroke="#03070c" stroke-width="9" />
+      <path d="M9 24L22 11H178L191 24V64L178 77H22L9 64Z" fill="#03070c" stroke="#ffffff" stroke-width="5" />
+      <g transform="translate(76.66666666666667 30.0) scale(1.5555555555555556)" id="lettering">
+        <g transform="translate(0 0)">
+          <path d="M0 0V18H12" fill="none" stroke="#03070c" stroke-width="4.9" />
+        </g>
+        <g transform="translate(18 0)">
+          <path d="M0 0H12M6 0V18" fill="none" stroke="#03070c" stroke-width="4.9" />
+        </g>
+        <g transform="translate(0 0)">
+          <path d="M0 0V18H12" fill="none" stroke="#ffffff" stroke-width="2.75" />
+        </g>
+        <g transform="translate(18 0)">
+          <path d="M0 0H12M6 0V18" fill="none" stroke="#ffffff" stroke-width="2.75" />
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

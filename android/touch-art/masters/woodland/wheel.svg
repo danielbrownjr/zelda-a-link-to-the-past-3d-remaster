@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 128 128" stroke-linejoin="round" stroke-linecap="round">
+  <title>Woodland Runecraft / wheel / idle</title>
+  <defs>
+    <linearGradient id="edge" x2="26%" y2="100%">
+      <stop offset="0.0%" stop-color="#fff6c8" />
+      <stop offset="16.7%" stop-color="#f5b865" />
+      <stop offset="33.3%" stop-color="#a5542c" />
+      <stop offset="50.0%" stop-color="#482416" />
+      <stop offset="66.7%" stop-color="#a5542c" />
+      <stop offset="83.3%" stop-color="#f5b865" />
+      <stop offset="100.0%" stop-color="#482416" />
+    </linearGradient>
+    <linearGradient id="panel" x2="15%" y2="100%">
+      <stop offset="0.0%" stop-color="#599345" />
+      <stop offset="33.3%" stop-color="#143121" />
+      <stop offset="66.7%" stop-color="#143121" />
+      <stop offset="100.0%" stop-color="#599345" />
+    </linearGradient>
+    <linearGradient id="trim" x2="42%" y2="100%">
+      <stop offset="0.0%" stop-color="#f5b865" />
+      <stop offset="25.0%" stop-color="#a5542c" />
+      <stop offset="50.0%" stop-color="#482416" />
+      <stop offset="75.0%" stop-color="#a5542c" />
+      <stop offset="100.0%" stop-color="#482416" />
+    </linearGradient>
+  </defs>
+  <g id="wheel-idle">
+    <circle cx="64" cy="64" r="46" fill="none" stroke="#1c1013" stroke-width="11" />
+    <circle cx="64" cy="64" r="46" fill="none" stroke="#143121" stroke-width="9" />
+    <circle cx="64" cy="64" r="50" fill="none" stroke="#f5b865" stroke-width="1" />
+    <g transform="rotate(0.0 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(22.5 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(45.0 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(67.5 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(90.0 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(112.5 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(135.0 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(157.5 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(180.0 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(202.5 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(225.0 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(247.5 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(270.0 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(292.5 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(315.0 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(337.5 64 64)">
+      <path d="M45 21Q36 8 61 6Q60 16 45 21Z" fill="url(#panel)" stroke="#1c1013" stroke-width="1" />
+      <path d="M44 22L56 10" fill="none" stroke="#b5ed5e" stroke-width="1" />
+    </g>
+    <g transform="rotate(22.5 64 64)">
+      <path d="M64 21V37" fill="none" stroke="#f5b865" stroke-width="0.8" />
+      <g transform="translate(64 32) scale(2)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#b5ed5e" stroke="#1c1013" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#1c1013" stroke="none" stroke-width="1" />
+      </g>
+    </g>
+    <g transform="rotate(67.5 64 64)">
+      <path d="M64 21V37" fill="none" stroke="#f5b865" stroke-width="0.8" />
+      <g transform="translate(64 32) scale(2)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#b5ed5e" stroke="#1c1013" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#1c1013" stroke="none" stroke-width="1" />
+      </g>
+    </g>
+    <g transform="rotate(112.5 64 64)">
+      <path d="M64 21V37" fill="none" stroke="#f5b865" stroke-width="0.8" />
+      <g transform="translate(64 32) scale(2)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#b5ed5e" stroke="#1c1013" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#1c1013" stroke="none" stroke-width="1" />
+      </g>
+    </g>
+    <g transform="rotate(157.5 64 64)">
+      <path d="M64 21V37" fill="none" stroke="#f5b865" stroke-width="0.8" />
+      <g transform="translate(64 32) scale(2)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#b5ed5e" stroke="#1c1013" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#1c1013" stroke="none" stroke-width="1" />
+      </g>
+    </g>
+    <g transform="rotate(202.5 64 64)">
+      <path d="M64 21V37" fill="none" stroke="#f5b865" stroke-width="0.8" />
+      <g transform="translate(64 32) scale(2)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#b5ed5e" stroke="#1c1013" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#1c1013" stroke="none" stroke-width="1" />
+      </g>
+    </g>
+    <g transform="rotate(247.5 64 64)">
+      <path d="M64 21V37" fill="none" stroke="#f5b865" stroke-width="0.8" />
+      <g transform="translate(64 32) scale(2)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#b5ed5e" stroke="#1c1013" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#1c1013" stroke="none" stroke-width="1" />
+      </g>
+    </g>
+    <g transform="rotate(292.5 64 64)">
+      <path d="M64 21V37" fill="none" stroke="#f5b865" stroke-width="0.8" />
+      <g transform="translate(64 32) scale(2)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#b5ed5e" stroke="#1c1013" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#1c1013" stroke="none" stroke-width="1" />
+      </g>
+    </g>
+    <g transform="rotate(337.5 64 64)">
+      <path d="M64 21V37" fill="none" stroke="#f5b865" stroke-width="0.8" />
+      <g transform="translate(64 32) scale(2)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#b5ed5e" stroke="#1c1013" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#1c1013" stroke="none" stroke-width="1" />
+      </g>
+    </g>
+    <circle cx="64" cy="64" r="39" fill="none" stroke="#a5542c" stroke-width="1" />
+  </g>
+</svg>

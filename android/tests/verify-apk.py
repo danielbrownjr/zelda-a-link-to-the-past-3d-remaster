@@ -188,8 +188,16 @@ def payload(archive):
     require(not any(n.lower().endswith(".zspr") for n in names), "unexpected bundled sprite")
     assets = ARCHIVES | BOOTSTRAP | {"cacert.pem"}
     expected = {PREFIX + name for name in assets | {"build.json"}} | LICENSES | LIBRARIES
+    # Match the four reviewed, encoded atlas pages byte for byte. Keep the outer
+    # allowlist exact and reject extra themes or untracked asset directories.
+    pages = {"assets/touch/" + theme + ".png" for theme in ("royal", "woodland", "moonlit", "clear")}
+    expected |= pages
     exact("APK assets and libraries", {n for n in names if n.startswith(("assets/", "lib/"))
                                        or n.endswith(".so")}, expected)
+    for page in sorted(pages):
+        source = Path(__file__).resolve().parents[1] / "app/src/main" / page
+        require(archive.read(page) == source.read_bytes(), f"unexpected atlas bytes for {page}")
+    print("PASS four packaged touch atlases identical to source")
     for name in names - expected:
         require(name in {"AndroidManifest.xml", "resources.arsc",
                          "META-INF/com/android/build/gradle/app-metadata.properties"} or

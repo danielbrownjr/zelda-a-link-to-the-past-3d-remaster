@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="176" viewBox="0 0 200 88" stroke-linejoin="round" stroke-linecap="round">
+  <title>Woodland Runecraft / slot / idle</title>
+  <defs>
+    <linearGradient id="edge" x2="26%" y2="100%">
+      <stop offset="0.0%" stop-color="#fff6c8" />
+      <stop offset="16.7%" stop-color="#f5b865" />
+      <stop offset="33.3%" stop-color="#a5542c" />
+      <stop offset="50.0%" stop-color="#482416" />
+      <stop offset="66.7%" stop-color="#a5542c" />
+      <stop offset="83.3%" stop-color="#f5b865" />
+      <stop offset="100.0%" stop-color="#482416" />
+    </linearGradient>
+    <linearGradient id="panel" x2="15%" y2="100%">
+      <stop offset="0.0%" stop-color="#599345" />
+      <stop offset="33.3%" stop-color="#143121" />
+      <stop offset="66.7%" stop-color="#143121" />
+      <stop offset="100.0%" stop-color="#599345" />
+    </linearGradient>
+    <linearGradient id="trim" x2="42%" y2="100%">
+      <stop offset="0.0%" stop-color="#f5b865" />
+      <stop offset="25.0%" stop-color="#a5542c" />
+      <stop offset="50.0%" stop-color="#482416" />
+      <stop offset="75.0%" stop-color="#a5542c" />
+      <stop offset="100.0%" stop-color="#482416" />
+    </linearGradient>
+  </defs>
+  <g id="slot-idle">
+    <g transform="scale(1.0 1.0)">
+      <path d="M7 55Q29 11 64 14H141L163 18 195 9Q179 72 145 74H44L16 80 25 67Z" fill="#482416" stroke="#1c1013" stroke-width="5" />
+      <g transform="translate(0 -2)">
+        <path d="M7 55Q29 11 64 14H141L163 18 195 9Q179 72 145 74H44L16 80 25 67Z" fill="url(#edge)" stroke="#f5b865" stroke-width="1.4" />
+      </g>
+      <g transform="translate(100 44) scale(0.89 0.8514999999999999) translate(-100 -44)">
+        <path d="M7 55Q29 11 64 14H141L163 18 195 9Q179 72 145 74H44L16 80 25 67Z" fill="url(#trim)" stroke="#1c1013" stroke-width="2.2" />
+      </g>
+      <g transform="translate(100 44) scale(0.79 0.7164999999999999) translate(-100 -44)">
+        <path d="M7 55Q29 11 64 14H141L163 18 195 9Q179 72 145 74H44L16 80 25 67Z" fill="url(#panel)" stroke="#f5b865" stroke-width="1.7" />
+      </g>
+      <path d="M16 59L49 30Q52 58 16 59M184 24L151 58Q144 30 184 24" fill="#599345" stroke="#1c1013" stroke-width="1.5" />
+      <path d="M16 59L42 40M184 24L156 47" fill="none" stroke="#b5ed5e" stroke-width="2.2" />
+    </g>
+  </g>
+</svg>

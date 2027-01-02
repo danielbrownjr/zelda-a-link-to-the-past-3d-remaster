@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" stroke-linejoin="round" stroke-linecap="round">
+  <title>clear / corner</title>
+  <g id="corner">
+    <path d="M12 52V12H52" fill="none" stroke="#03070c" stroke-width="20" />
+    <path d="M12 52V12H52" fill="none" stroke="#ffffff" stroke-width="12" />
+  </g>
+</svg>

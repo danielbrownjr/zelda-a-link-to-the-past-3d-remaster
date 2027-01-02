@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128" stroke-linejoin="round" stroke-linecap="round">
+  <title>Clear Ink / Y / idle</title>
+  <g id="Y-idle">
+    <path d="M28 12H100L116 28V100L100 116H28L12 100V28Z" fill="#03070c" stroke="#03070c" stroke-width="9" />
+    <path d="M28 12H100L116 28V100L100 116H28L12 100V28Z" fill="#03070c" stroke="#ffffff" stroke-width="5" />
+    <g transform="translate(50.0 42.0) scale(2.3333333333333335)" id="lettering">
+      <g transform="translate(0 0)">
+        <path d="M0 0L6 9 12 0M6 9V18" fill="none" stroke="#03070c" stroke-width="4.9" />
+      </g>
+      <g transform="translate(0 0)">
+        <path d="M0 0L6 9 12 0M6 9V18" fill="none" stroke="#ffffff" stroke-width="2.75" />
+      </g>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="272" height="176" viewBox="0 0 136 88" stroke-linejoin="round" stroke-linecap="round">
+  <title>Moonlit Arcana / page-next / idle</title>
+  <defs>
+    <linearGradient id="edge" x2="26%" y2="100%">
+      <stop offset="0.0%" stop-color="#f2fcff" />
+      <stop offset="16.7%" stop-color="#d8f4ff" />
+      <stop offset="33.3%" stop-color="#918cc8" />
+      <stop offset="50.0%" stop-color="#393460" />
+      <stop offset="66.7%" stop-color="#918cc8" />
+      <stop offset="83.3%" stop-color="#d8f4ff" />
+      <stop offset="100.0%" stop-color="#393460" />
+    </linearGradient>
+    <linearGradient id="panel" x2="15%" y2="100%">
+      <stop offset="0.0%" stop-color="#855bbc" />
+      <stop offset="33.3%" stop-color="#1c134e" />
+      <stop offset="66.7%" stop-color="#1c134e" />
+      <stop offset="100.0%" stop-color="#855bbc" />
+    </linearGradient>
+    <linearGradient id="trim" x2="42%" y2="100%">
+      <stop offset="0.0%" stop-color="#d8f4ff" />
+      <stop offset="25.0%" stop-color="#918cc8" />
+      <stop offset="50.0%" stop-color="#393460" />
+      <stop offset="75.0%" stop-color="#918cc8" />
+      <stop offset="100.0%" stop-color="#393460" />
+    </linearGradient>
+  </defs>
+  <g id="page-next-idle">
+    <g transform="scale(0.68 1.0)">
+      <path d="M5 44L31 25 43 25 55 11H145L157 25H169L195 44 169 63H157L145 77H55L43 63H31Z" fill="#393460" stroke="#100c2b" stroke-width="5" />
+      <g transform="translate(0 -2)">
+        <path d="M5 44L31 25 43 25 55 11H145L157 25H169L195 44 169 63H157L145 77H55L43 63H31Z" fill="url(#edge)" stroke="#d8f4ff" stroke-width="1.4" />
+      </g>
+      <g transform="translate(100 44) scale(0.89 0.8514999999999999) translate(-100 -44)">
+        <path d="M5 44L31 25 43 25 55 11H145L157 25H169L195 44 169 63H157L145 77H55L43 63H31Z" fill="url(#trim)" stroke="#100c2b" stroke-width="2.2" />
+      </g>
+      <g transform="translate(100 44) scale(0.79 0.7164999999999999) translate(-100 -44)">
+        <path d="M5 44L31 25 43 25 55 11H145L157 25H169L195 44 169 63H157L145 77H55L43 63H31Z" fill="url(#panel)" stroke="#d8f4ff" stroke-width="1.7" />
+      </g>
+      <g transform="translate(24 44) scale(9)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#82faff" stroke="#100c2b" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#100c2b" stroke="none" stroke-width="1" />
+      </g>
+      <g transform="translate(176 44) scale(9)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#82faff" stroke="#100c2b" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#100c2b" stroke="none" stroke-width="1" />
+      </g>
+      <path d="M81 13L100 5 119 13 100 21Z" fill="url(#edge)" stroke="#100c2b" stroke-width="1.5" />
+      <path d="M117 45L94 28V61Z" fill="#f2fcff" stroke="#100c2b" stroke-width="2" />
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="272" height="176" viewBox="0 0 136 88" stroke-linejoin="round" stroke-linecap="round">
+  <title>Royal Relic / page-next / idle</title>
+  <defs>
+    <linearGradient id="edge" x2="26%" y2="100%">
+      <stop offset="0.0%" stop-color="#fff3cc" />
+      <stop offset="16.7%" stop-color="#ffe19a" />
+      <stop offset="33.3%" stop-color="#c28541" />
+      <stop offset="50.0%" stop-color="#653718" />
+      <stop offset="66.7%" stop-color="#c28541" />
+      <stop offset="83.3%" stop-color="#ffe19a" />
+      <stop offset="100.0%" stop-color="#653718" />
+    </linearGradient>
+    <linearGradient id="panel" x2="15%" y2="100%">
+      <stop offset="0.0%" stop-color="#238881" />
+      <stop offset="33.3%" stop-color="#073234" />
+      <stop offset="66.7%" stop-color="#073234" />
+      <stop offset="100.0%" stop-color="#238881" />
+    </linearGradient>
+    <linearGradient id="trim" x2="42%" y2="100%">
+      <stop offset="0.0%" stop-color="#ffe19a" />
+      <stop offset="25.0%" stop-color="#c28541" />
+      <stop offset="50.0%" stop-color="#653718" />
+      <stop offset="75.0%" stop-color="#c28541" />
+      <stop offset="100.0%" stop-color="#653718" />
+    </linearGradient>
+  </defs>
+  <g id="page-next-idle">
+    <g transform="scale(0.68 1.0)">
+      <path d="M8 23L27 20 40 9H160L173 20 192 23 185 44 192 65 173 68 160 79H40L27 68 8 65 15 44Z" fill="#653718" stroke="#200f18" stroke-width="5" />
+      <g transform="translate(0 -2)">
+        <path d="M8 23L27 20 40 9H160L173 20 192 23 185 44 192 65 173 68 160 79H40L27 68 8 65 15 44Z" fill="url(#edge)" stroke="#ffe19a" stroke-width="1.4" />
+      </g>
+      <g transform="translate(100 44) scale(0.89 0.8514999999999999) translate(-100 -44)">
+        <path d="M8 23L27 20 40 9H160L173 20 192 23 185 44 192 65 173 68 160 79H40L27 68 8 65 15 44Z" fill="url(#trim)" stroke="#200f18" stroke-width="2.2" />
+      </g>
+      <g transform="translate(100 44) scale(0.79 0.7164999999999999) translate(-100 -44)">
+        <path d="M8 23L27 20 40 9H160L173 20 192 23 185 44 192 65 173 68 160 79H40L27 68 8 65 15 44Z" fill="url(#panel)" stroke="#ffe19a" stroke-width="1.7" />
+      </g>
+      <g transform="translate(32 44) scale(7)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#43e4cc" stroke="#200f18" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#200f18" stroke="none" stroke-width="1" />
+      </g>
+      <g transform="translate(168 44) scale(7)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#43e4cc" stroke="#200f18" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#200f18" stroke="none" stroke-width="1" />
+      </g>
+      <path d="M53 17H84L100 12 116 17H147" fill="none" stroke="#fff3cc" stroke-width="2" />
+      <path d="M117 45L94 28V61Z" fill="#fff3cc" stroke="#200f18" stroke-width="2" />
+    </g>
+  </g>
+</svg>

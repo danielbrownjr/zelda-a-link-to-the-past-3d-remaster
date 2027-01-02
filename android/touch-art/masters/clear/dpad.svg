@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" stroke-linejoin="round" stroke-linecap="round">
+  <title>Clear Ink / dpad / idle</title>
+  <g id="dpad-idle">
+    <circle cx="64" cy="64" r="31" fill="#03070c" stroke="#03070c" stroke-width="2" />
+    <g transform="rotate(0 64 64)">
+      <path d="M45 51V8H83V51L64 68Z" fill="#03070c" stroke="#03070c" stroke-width="3" />
+      <path d="M45 51V8H83V51L64 68Z" fill="#03070c" stroke="#ffffff" stroke-width="2" />
+      <path d="M52 36L64 22 76 36 64 32Z" fill="#ffffff" stroke="#03070c" stroke-width="1.2" />
+    </g>
+    <g transform="rotate(90 64 64)">
+      <path d="M45 51V8H83V51L64 68Z" fill="#03070c" stroke="#03070c" stroke-width="3" />
+      <path d="M45 51V8H83V51L64 68Z" fill="#03070c" stroke="#ffffff" stroke-width="2" />
+      <path d="M52 36L64 22 76 36 64 32Z" fill="#ffffff" stroke="#03070c" stroke-width="1.2" />
+    </g>
+    <g transform="rotate(180 64 64)">
+      <path d="M45 51V8H83V51L64 68Z" fill="#03070c" stroke="#03070c" stroke-width="3" />
+      <path d="M45 51V8H83V51L64 68Z" fill="#03070c" stroke="#ffffff" stroke-width="2" />
+      <path d="M52 36L64 22 76 36 64 32Z" fill="#ffffff" stroke="#03070c" stroke-width="1.2" />
+    </g>
+    <g transform="rotate(270 64 64)">
+      <path d="M45 51V8H83V51L64 68Z" fill="#03070c" stroke="#03070c" stroke-width="3" />
+      <path d="M45 51V8H83V51L64 68Z" fill="#03070c" stroke="#ffffff" stroke-width="2" />
+      <path d="M52 36L64 22 76 36 64 32Z" fill="#ffffff" stroke="#03070c" stroke-width="1.2" />
+    </g>
+    <circle cx="64" cy="64" r="16" fill="#ffffff" stroke="#03070c" stroke-width="1.8" />
+    <circle cx="64" cy="64" r="12" fill="#03070c" stroke="#03070c" stroke-width="1" />
+    <g transform="translate(64 64) scale(8)">
+      <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#ffdd23" stroke="#03070c" stroke-width="0.16" />
+      <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+      <path d="M.53 0L0 .74 0 .23Z" fill="#03070c" stroke="none" stroke-width="1" />
+    </g>
+  </g>
+</svg>

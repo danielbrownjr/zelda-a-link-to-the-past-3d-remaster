@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128" stroke-linejoin="round" stroke-linecap="round">
+  <title>Woodland Runecraft / X / idle</title>
+  <defs>
+    <linearGradient id="edge" x2="26%" y2="100%">
+      <stop offset="0.0%" stop-color="#fff6c8" />
+      <stop offset="16.7%" stop-color="#f5b865" />
+      <stop offset="33.3%" stop-color="#a5542c" />
+      <stop offset="50.0%" stop-color="#482416" />
+      <stop offset="66.7%" stop-color="#a5542c" />
+      <stop offset="83.3%" stop-color="#f5b865" />
+      <stop offset="100.0%" stop-color="#482416" />
+    </linearGradient>
+    <linearGradient id="panel" x2="15%" y2="100%">
+      <stop offset="0.0%" stop-color="#599345" />
+      <stop offset="33.3%" stop-color="#143121" />
+      <stop offset="66.7%" stop-color="#143121" />
+      <stop offset="100.0%" stop-color="#599345" />
+    </linearGradient>
+    <linearGradient id="trim" x2="42%" y2="100%">
+      <stop offset="0.0%" stop-color="#f5b865" />
+      <stop offset="25.0%" stop-color="#a5542c" />
+      <stop offset="50.0%" stop-color="#482416" />
+      <stop offset="75.0%" stop-color="#a5542c" />
+      <stop offset="100.0%" stop-color="#482416" />
+    </linearGradient>
+  </defs>
+  <g id="X-idle">
+    <path d="M11 72C10 36 37 11 76 15Q98 15 116 6Q112 26 117 44Q122 88 82 110Q54 124 28 108L17 110 19 98Q12 90 11 72Z" fill="#482416" stroke="#1c1013" stroke-width="5" />
+    <g transform="translate(0 -2)">
+      <path d="M11 72C10 36 37 11 76 15Q98 15 116 6Q112 26 117 44Q122 88 82 110Q54 124 28 108L17 110 19 98Q12 90 11 72Z" fill="url(#edge)" stroke="#f5b865" stroke-width="1.4" />
+    </g>
+    <g transform="translate(64 64) scale(0.89 0.89) translate(-64 -64)">
+      <path d="M11 72C10 36 37 11 76 15Q98 15 116 6Q112 26 117 44Q122 88 82 110Q54 124 28 108L17 110 19 98Q12 90 11 72Z" fill="url(#trim)" stroke="#1c1013" stroke-width="2.2" />
+    </g>
+    <g transform="translate(64 64) scale(0.79 0.79) translate(-64 -64)">
+      <path d="M11 72C10 36 37 11 76 15Q98 15 116 6Q112 26 117 44Q122 88 82 110Q54 124 28 108L17 110 19 98Q12 90 11 72Z" fill="url(#panel)" stroke="#f5b865" stroke-width="1.7" />
+    </g>
+    <path d="M18 73Q32 35 85 26M24 78Q32 57 39 55M84 95Q99 87 104 56M44 99L69 103" fill="none" stroke="#f5b865" stroke-width="1.6" />
+    <path d="M67 108Q83 73 114 81Q102 115 67 108Z" fill="url(#panel)" stroke="#482416" stroke-width="3" />
+    <path d="M58 113L104 87M82 100L84 91M86 99L96 99" fill="none" stroke="#b5ed5e" stroke-width="2.6" />
+    <path d="M25 47Q8 35 12 22Q31 24 32 38Z" fill="#599345" stroke="#1c1013" stroke-width="2" />
+    <path d="M19 30L32 44" fill="none" stroke="#b5ed5e" stroke-width="2" />
+    <circle cx="35" cy="32" r="3" fill="#f5b865" stroke="none" stroke-width="1" />
+    <g transform="translate(50.0 42.0) scale(2.3333333333333335)" id="lettering">
+      <g transform="translate(0 0)">
+        <path d="M0 0L12 18M0 18L12 0" fill="none" stroke="#1c1013" stroke-width="4.9" />
+      </g>
+      <g transform="translate(0 0)">
+        <path d="M0 0L12 18M0 18L12 0" fill="none" stroke="#fff6c8" stroke-width="2.75" />
+      </g>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="176" viewBox="0 0 200 88" stroke-linejoin="round" stroke-linecap="round">
+  <title>Moonlit Arcana / START / idle</title>
+  <defs>
+    <linearGradient id="edge" x2="26%" y2="100%">
+      <stop offset="0.0%" stop-color="#f2fcff" />
+      <stop offset="16.7%" stop-color="#d8f4ff" />
+      <stop offset="33.3%" stop-color="#918cc8" />
+      <stop offset="50.0%" stop-color="#393460" />
+      <stop offset="66.7%" stop-color="#918cc8" />
+      <stop offset="83.3%" stop-color="#d8f4ff" />
+      <stop offset="100.0%" stop-color="#393460" />
+    </linearGradient>
+    <linearGradient id="panel" x2="15%" y2="100%">
+      <stop offset="0.0%" stop-color="#855bbc" />
+      <stop offset="33.3%" stop-color="#1c134e" />
+      <stop offset="66.7%" stop-color="#1c134e" />
+      <stop offset="100.0%" stop-color="#855bbc" />
+    </linearGradient>
+    <linearGradient id="trim" x2="42%" y2="100%">
+      <stop offset="0.0%" stop-color="#d8f4ff" />
+      <stop offset="25.0%" stop-color="#918cc8" />
+      <stop offset="50.0%" stop-color="#393460" />
+      <stop offset="75.0%" stop-color="#918cc8" />
+      <stop offset="100.0%" stop-color="#393460" />
+    </linearGradient>
+  </defs>
+  <g id="START-idle">
+    <g transform="scale(1.0 1.0)">
+      <path d="M5 44L31 25 43 25 55 11H145L157 25H169L195 44 169 63H157L145 77H55L43 63H31Z" fill="#393460" stroke="#100c2b" stroke-width="5" />
+      <g transform="translate(0 -2)">
+        <path d="M5 44L31 25 43 25 55 11H145L157 25H169L195 44 169 63H157L145 77H55L43 63H31Z" fill="url(#edge)" stroke="#d8f4ff" stroke-width="1.4" />
+      </g>
+      <g transform="translate(100 44) scale(0.89 0.8514999999999999) translate(-100 -44)">
+        <path d="M5 44L31 25 43 25 55 11H145L157 25H169L195 44 169 63H157L145 77H55L43 63H31Z" fill="url(#trim)" stroke="#100c2b" stroke-width="2.2" />
+      </g>
+      <g transform="translate(100 44) scale(0.79 0.7164999999999999) translate(-100 -44)">
+        <path d="M5 44L31 25 43 25 55 11H145L157 25H169L195 44 169 63H157L145 77H55L43 63H31Z" fill="url(#panel)" stroke="#d8f4ff" stroke-width="1.7" />
+      </g>
+      <g transform="translate(24 44) scale(9)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#82faff" stroke="#100c2b" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#100c2b" stroke="none" stroke-width="1" />
+      </g>
+      <g transform="translate(176 44) scale(9)">
+        <path d="M0 -1L.82 0 0 1 -.82 0Z" fill="#82faff" stroke="#100c2b" stroke-width="0.16" />
+        <path d="M0 -.77L0 .23 -.53 0Z" fill="#fffae4" stroke="none" stroke-width="1" />
+        <path d="M.53 0L0 .74 0 .23Z" fill="#100c2b" stroke="none" stroke-width="1" />
+      </g>
+      <path d="M81 13L100 5 119 13 100 21Z" fill="url(#edge)" stroke="#100c2b" stroke-width="1.5" />
+      <g transform="translate(55.666666666666664 34.5) scale(1.0555555555555556)" id="lettering">
+        <g transform="translate(0 0)">
+          <path d="M11 1Q0 -2 0 4Q0 8 6 9Q12 10 12 14Q12 20 1 17" fill="none" stroke="#100c2b" stroke-width="4.9" />
+        </g>
+        <g transform="translate(18 0)">
+          <path d="M0 0H12M6 0V18" fill="none" stroke="#100c2b" stroke-width="4.9" />
+        </g>
+        <g transform="translate(36 0)">
+          <path d="M0 18L6 0 12 18M2.4 11H9.6" fill="none" stroke="#100c2b" stroke-width="4.9" />
+        </g>
+        <g transform="translate(54 0)">
+          <path d="M0 18V0H7C14 0 14 10 7 10H0M6 10L12 18" fill="none" stroke="#100c2b" stroke-width="4.9" />
+        </g>
+        <g transform="translate(72 0)">
+          <path d="M0 0H12M6 0V18" fill="none" stroke="#100c2b" stroke-width="4.9" />
+        </g>
+        <g transform="translate(0 0)">
+          <path d="M11 1Q0 -2 0 4Q0 8 6 9Q12 10 12 14Q12 20 1 17" fill="none" stroke="#f2fcff" stroke-width="2.75" />
+        </g>
+        <g transform="translate(18 0)">
+          <path d="M0 0H12M6 0V18" fill="none" stroke="#f2fcff" stroke-width="2.75" />
+        </g>
+        <g transform="translate(36 0)">
+          <path d="M0 18L6 0 12 18M2.4 11H9.6" fill="none" stroke="#f2fcff" stroke-width="2.75" />
+        </g>
+        <g transform="translate(54 0)">
+          <path d="M0 18V0H7C14 0 14 10 7 10H0M6 10L12 18" fill="none" stroke="#f2fcff" stroke-width="2.75" />
+        </g>
+        <g transform="translate(72 0)">
+          <path d="M0 0H12M6 0V18" fill="none" stroke="#f2fcff" stroke-width="2.75" />
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>

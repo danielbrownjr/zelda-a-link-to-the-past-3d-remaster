@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="176" viewBox="0 0 200 88" stroke-linejoin="round" stroke-linecap="round">
+  <title>Clear Ink / slot / idle</title>
+  <g id="slot-idle">
+    <g transform="scale(1.0 1.0)">
+      <path d="M9 24L22 11H178L191 24V64L178 77H22L9 64Z" fill="#03070c" stroke="#03070c" stroke-width="9" />
+      <path d="M9 24L22 11H178L191 24V64L178 77H22L9 64Z" fill="#03070c" stroke="#ffffff" stroke-width="5" />
+    </g>
+  </g>
+</svg>
