@@ -5924,6 +5924,8 @@ float Terrain::FeetAt(float wx, float wy, float door_y, bool below) const {
   for (int k = -1; k <= 1; k += 2) {
     int y = cy;
     while (inside(cx, y) == 1) y -= k;
+    // inside() also returns 2 beyond the map, where there is no floor to sample.
+    if (cx < 0 || y < 0 || cx >= w_ || y >= h_) continue;
     if ((inside(cx, y) == 0 || inside(cx, y) == 2) && (attr_[I(cx, y)] == 0 || attr_[I(cx, y)] == 9)) return level(GroundAt(wx, y0_ + (y + 0.5f) * kCell, below));
   }
   return here;
