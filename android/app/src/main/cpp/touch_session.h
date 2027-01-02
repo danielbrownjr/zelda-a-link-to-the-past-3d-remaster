@@ -8,6 +8,8 @@ typedef struct {
   int mode, theme;
   float opacity, groups[4], density;
   bool analog, auto_hide, haptics, reduced;
+  bool tap_select;
+  float wheel[4];  // center x/y, square pitch, rail sign
 } TouchSnapshot;
 
 // UI producer. An update fences the previous epoch immediately.
@@ -23,3 +25,5 @@ bool TouchSession_Hidden(const TouchStream *stream, Uint32 now);
 
 void TouchBridge_Fence(void);
 bool TouchBridge_TakeTick(void);
+bool TouchBridge_CurrentEpoch(void);
+void TouchBridge_QuickTick(bool accepted);

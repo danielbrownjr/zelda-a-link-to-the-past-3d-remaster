@@ -16,7 +16,7 @@ final class TouchRuntime {
     private static native boolean takeTick();
     private static native void publish(int width, int height, float density, int mode, int theme,
             boolean analog, boolean hide, boolean haptics, boolean reduced, int opacity,
-            int[] groups, float[] targets);
+            int[] groups, float[] targets, boolean tapSelect, float[] wheel);
 
     private final Activity activity;
     private final View surface;
@@ -90,11 +90,12 @@ final class TouchRuntime {
         TouchConfig c = config;
         publish(area.width, area.height, area.density, c.mode, c.contrast ? 3 : c.theme, c.analog,
                 c.autoHide, c.haptics, c.reducedMotion || c.contrast, c.contrast ? 100 : c.opacity,
-                c.contrast ? new int[]{100, 100, 100, 100} : c.groupOpacity, geometry.targets);
+                c.contrast ? new int[]{100, 100, 100, 100} : c.groupOpacity, geometry.targets,
+                c.tapSelect, geometry.wheel);
     }
 
     private static void off() {
-        publish(0, 0, 0, TouchConfig.DISABLED, 0, false, false, false, false, 100, null, null);
+        publish(0, 0, 0, TouchConfig.DISABLED, 0, false, false, false, false, 100, null, null, false, null);
     }
 
     void suspend() {

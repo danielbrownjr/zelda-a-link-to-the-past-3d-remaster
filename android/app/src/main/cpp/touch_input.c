@@ -1,5 +1,8 @@
 #include "touch_input.h"
 #include "src/input_state.h"
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+#include "src/touch_quick.h"
+#endif
 #include <math.h>
 #include <stddef.h>
 
@@ -17,12 +20,15 @@ const TouchLayout kTouchTestLayout = {
 static bool ValidLayout(const TouchLayout *layout) {
   if (layout->width <= 0 || layout->height <= 0 || layout->count <= 0 || layout->count > kTouchMaxTargets)
     return false;
-  bool movement = false;
+  bool movement = false, quick = false;
   for (int i = 0; i < layout->count; i++) {
     const TouchTarget *a = &layout->targets[i];
     if (a->control == kTouchMovement) {
       if (movement) return false;
       movement = true;
+    } else if (a->control == kTouchQD) {
+      if (quick) return false;
+      quick = true;
     } else if (a->control < 4 || !InputControlMask(a->control)) {
       return false;
     }
@@ -120,6 +126,7 @@ static void Release(TouchInput *input, TouchContact *contact, bool intentional) 
   TouchStream *s = &input->stream;
   int control = input->layout.targets[contact->target].control;
   contact->target = -1;
+  if (control == kTouchQD) return;
   if (control == kTouchMovement) {
     s->movement = 0;
     return;
@@ -138,12 +145,18 @@ static void Acquire(TouchInput *input, int id, double x, double y) {
   *contact = (TouchContact){ id, -1 };
   for (int i = 0; i < input->layout.count; i++) {
     const TouchTarget *t = &input->layout.targets[i];
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+    // New contacts in a modal wheel may only acquire movement. The wheel
+    // consumes the other downs by ID, never by a synthetic action mask.
+    if (t->control != kTouchMovement && TouchQuick_Modal()) continue;
+#endif
     double dx = x - t->x, dy = y - t->y;
     if (dx < -t->width / 2 || dx >= t->width / 2 || dy < -t->height / 2 || dy >= t->height / 2)
       continue;
     for (int j = 0; j < s->count - 1; j++)
       if (s->contacts[j].target == i) return;
     contact->target = i;
+    if (t->control == kTouchQD) return;
     if (t->control == kTouchMovement) {
       Move(s, 2 * dx / t->width, 2 * dy / t->height);
     } else {
@@ -188,7 +201,7 @@ bool TouchInput_Event(TouchInput *input, const TouchPacket *p) {
     double dx = point->x * scale_x - t->x, dy = point->y * scale_y - t->y;
     if (t->control == kTouchMovement)
       Move(s, 2 * dx / t->width, 2 * dy / t->height);
-    else if (fabs(dx) > t->width / 2 + 10 || fabs(dy) > t->height / 2 + 10)
+    else if (t->control != kTouchQD && (fabs(dx) > t->width / 2 + 10 || fabs(dy) > t->height / 2 + 10))
       Release(input, contact, false);
   }
   if (fresh >= 0) {

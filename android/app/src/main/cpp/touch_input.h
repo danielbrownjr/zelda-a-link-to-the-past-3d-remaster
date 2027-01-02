@@ -25,9 +25,9 @@ typedef struct {
 } TouchPacket;
 
 // Coordinates are centers and full extents in layout units, independent of art.
-enum { kTouchMovement = -1 };
+enum { kTouchMovement = -1, kTouchQD = -2 };
 typedef struct {
-  int control;  // kTouchMovement or kKeys_Controls offset 4 through 11
+  int control;  // kTouchMovement, kTouchQD or kKeys_Controls offset 4 through 11
   float x, y, width, height;
 } TouchTarget;
 

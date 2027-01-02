@@ -25,6 +25,7 @@ static TouchInput input;
 static uint32_t applied;
 #ifdef POCKET_TOUCH_CONFIG
 #include "touch_session.h"
+#include "src/touch_quick.h"
 #include "src/input_state.h"
 static _Atomic bool enabled;
 static _Atomic uint64_t feedback;
@@ -36,6 +37,16 @@ void TouchBridge_Fence(void) {
   atomic_store(&enabled, false);
   atomic_fetch_add(&generation, 2);
   atomic_store(&feedback, 0);
+}
+
+bool TouchBridge_CurrentEpoch(void) {
+  return (applied & 1) && atomic_load(&enabled) && applied == atomic_load(&generation);
+}
+
+void TouchBridge_QuickTick(bool accepted) {
+  if (!accepted) atomic_store(&feedback, 0);
+  else if (TouchSession_Current()->haptics && TouchBridge_CurrentEpoch())
+    atomic_store(&feedback, ((uint64_t)applied << 32) | SDL_GetTicks());
 }
 
 bool TouchBridge_TakeTick(void) {
@@ -137,6 +148,9 @@ static void Synchronize(void) {
   if (g != applied) {
     TouchInput_Cancel(&input);
 #ifdef POCKET_TOUCH_CONFIG
+#if POCKET_TOUCH_GAMEPLAY
+    TouchQuick_Retire();
+#endif
     fresh_actions = 0;
     atomic_store(&feedback, 0);
 #endif
@@ -194,14 +208,17 @@ bool TouchBridge_Event(const SDL_Event *event) {
     return true;
   }
 #ifdef POCKET_TOUCH_CONFIG
+#if POCKET_TOUCH_GAMEPLAY
+  if (input.layout.count == 10) TouchQuick_Event(&input, packet);
+#endif
   // Only an accepted fresh contact reveals the artwork. An off-key down
   // remains unclaimed and cannot produce haptics by sliding in.
   if (packet->action == kTouchDown || packet->action == kTouchPointerDown) {
     int target = input.stream.contacts[input.stream.count - 1].target;
     if (target >= 0) {
-      TouchSession_Acquired();
       int key = input.layout.targets[target].control;
-      if (key != kTouchMovement && TouchSession_Current()->haptics)
+      if (key != kTouchQD) TouchSession_Acquired();
+      if (key >= 4 && TouchSession_Current()->haptics)
         fresh_actions |= InputControlMask(key);
     }
   }

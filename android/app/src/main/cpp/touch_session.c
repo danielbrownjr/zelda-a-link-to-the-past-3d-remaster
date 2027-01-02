@@ -1,6 +1,7 @@
 #ifdef POCKET_TOUCH_CONFIG
 #include "touch_session.h"
 #include "src/touch_overlay.h"
+#include "src/touch_quick.h"
 #include <jni.h>
 #include <math.h>
 #include <stdatomic.h>
@@ -17,12 +18,24 @@ const TouchSnapshot *TouchSession_Current(void) { return &current; }
 static bool Valid(const TouchSnapshot *p) {
   if (!p || (p->mode != kTouchVisible && p->mode != kTouchInvisible) ||
       (unsigned)p->theme >= kTouchThemeCount || !(p->opacity >= .2f && p->opacity <= 1) ||
-      !(p->density >= .5f && p->density <= 10) || p->layout.count != 9) return false;
+      !(p->density >= .5f && p->density <= 10) || (p->layout.count != 9 && p->layout.count != 10)) return false;
   for (int i = 0; i < 4; ++i)
     if (!(p->groups[i] >= .2f && p->groups[i] <= 1)) return false;
-  for (int i = 0; i < 9; ++i) {
+  // The nine-target form is retained for the 01C host probe. Android
+  // supplies ten targets and the same validated wheel for both styles.
+  if (p->layout.count == 10) {
+    float cx = p->wheel[0], cy = p->wheel[1], step = p->wheel[2], sign = p->wheel[3];
+    float mid = cx + sign * step * .5f;
+    const TouchTarget *movement = p->layout.targets;
+    if (!(step >= 48 * p->density && fabsf(sign) == 1 &&
+          mid >= 2 * step && mid + 2 * step <= p->layout.width &&
+          cy >= 1.5f * step && cy + 1.5f * step <= p->layout.height) ||
+        (fabsf(mid - movement->x) < 2 * step + movement->width / 2 &&
+         fabsf(cy - movement->y) < 1.5f * step + movement->height / 2)) return false;
+  }
+  for (int i = 0; i < p->layout.count; ++i) {
     const TouchTarget *t = &p->layout.targets[i];
-    if (t->control != (i ? i + 3 : kTouchMovement) ||
+    if (t->control != (i == 9 ? kTouchQD : i ? i + 3 : kTouchMovement) ||
         t->width < 48 * p->density || t->height < 48 * p->density) return false;
     for (int j = 0; j < i; ++j) {
       const TouchTarget *b = &p->layout.targets[j];
@@ -144,6 +157,9 @@ void TouchSession_Controller(const SDL_Event *event) {
 }
 
 bool TouchSession_Hidden(const TouchStream *stream, Uint32 now) {
+#if POCKET_TOUCH_GAMEPLAY
+  if (TouchQuick_Held()) return false;
+#endif
   if (!devices.ready || current.mode != kTouchVisible || !current.auto_hide) return false;
   for (int i = 0; i < stream->count; ++i)
     if (stream->contacts[i].target >= 0) return false;
@@ -196,24 +212,28 @@ JNIEXPORT void JNICALL
 Java_com_danielbrownjr_pockethyrule_TouchRuntime_publish(
     JNIEnv *env, jclass type, jint width, jint height, jfloat density, jint mode, jint theme,
     jboolean analog, jboolean hide, jboolean haptics, jboolean reduced,
-    jint opacity, jintArray groups, jfloatArray targets) {
+    jint opacity, jintArray groups, jfloatArray targets,
+    jboolean tap_select, jfloatArray wheel) {
   (void)type;
   if (!POCKET_TOUCH_GAMEPLAY) return;
-  if (mode == kTouchDisabled || !targets || !groups ||
-      (*env)->GetArrayLength(env, groups) != 4 || (*env)->GetArrayLength(env, targets) != 36) {
+  if (mode == kTouchDisabled || !targets || !groups || !wheel ||
+      (*env)->GetArrayLength(env, groups) != 4 || (*env)->GetArrayLength(env, targets) != 40 ||
+      (*env)->GetArrayLength(env, wheel) != 4) {
     TouchSession_Publish(NULL);
     return;
   }
   jint group[4];
-  jfloat data[36];
+  jfloat data[40];
   (*env)->GetIntArrayRegion(env, groups, 0, 4, group);
-  (*env)->GetFloatArrayRegion(env, targets, 0, 36, data);
-  TouchSnapshot p = {.layout = {.width = width, .height = height, .count = 9},
+  (*env)->GetFloatArrayRegion(env, targets, 0, 40, data);
+  TouchSnapshot p = {.layout = {.width = width, .height = height, .count = 10},
                      .mode = mode, .theme = theme, .analog = analog, .auto_hide = hide,
                      .haptics = haptics, .reduced = reduced, .opacity = opacity / 100.f, .density = density};
+  (*env)->GetFloatArrayRegion(env, wheel, 0, 4, p.wheel);
+  p.tap_select = tap_select;
   for (int i = 0; i < 4; i++) p.groups[i] = group[i] / 100.f;
-  for (int i = 0; i < 9; i++)
-    p.layout.targets[i] = (TouchTarget){i ? i + 3 : kTouchMovement,
+  for (int i = 0; i < 10; i++)
+    p.layout.targets[i] = (TouchTarget){i == 9 ? kTouchQD : i ? i + 3 : kTouchMovement,
         data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]};
   TouchSession_Publish(&p);
 }

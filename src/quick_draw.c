@@ -7,6 +7,13 @@
 #include <math.h>
 #include <string.h>
 
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+#define TOUCH_QUICK 1
+#include "touch_quick.h"
+#include "android/app/src/main/cpp/touch_session.h"
+#include <stdio.h>
+#endif
+
 // No gesture, timing or history state belongs in emulated RAM.
 static uint8 current, previous;
 static bool live;
@@ -36,7 +43,17 @@ int QuickDraw_Binding(void) {
   return buttons[i];
 }
 
+#ifdef TOUCH_QUICK
+// One tag covers the held gesture and its batch. Physical and touch
+// decisions cannot coexist in the four-entry queue.
+static bool touch_owner;
+#endif
+
 void QuickDraw_Cancel(void) {
+#ifdef TOUCH_QUICK
+  if (touch_owner) TouchBridge_QuickTick(false);
+  touch_owner = false;
+#endif
   memset(&gesture, 0, sizeof(gesture));
   pending.count = 0;
 }
@@ -76,6 +93,38 @@ static void Observe(void) {
   }
 }
 
+static void OpenWheel(void) {
+  QuickWheel *w = &gesture.wheel;
+  for (int slot = 1; slot <= kHudItem_Bottle4; ++slot)
+    if (Hud_CanEquipQuick(slot)) w->items[w->count++] = slot;
+  w->hot = -1;
+  gesture.open = true;
+}
+
+static void Page(int direction) {
+  QuickWheel *w = &gesture.wheel;
+  int pages = (w->count + kQuickPageSize - 1) / kQuickPageSize;
+  if (pages > 1) {
+    w->page = (w->page + (direction > 0 ? 1 : pages - 1)) % pages;
+    w->hot = -1;
+  }
+}
+
+static bool Queue(int slot) {
+  if (pending.count == countof(pending.slots)) {
+    QuickDraw_Cancel();
+    return false;
+  }
+  pending.device = gesture.device;
+  pending.button = gesture.button;
+  pending.slots[pending.count++] = slot;
+  return true;
+}
+
+#ifdef TOUCH_QUICK
+#include "touch_quick.inc"
+#endif
+
 // Live decisions enter the same step as the other recorder patches. The
 // replay reader applies those bytes without consulting any of this state.
 void QuickDraw_Step(int inputs, void (*record)(uint8 *, int)) {
@@ -90,12 +139,30 @@ void QuickDraw_Step(int inputs, void (*record)(uint8 *, int)) {
   }
   if ((gesture.held && gesture.button != QuickDraw_Binding()) ||
       (pending.count && pending.button != QuickDraw_Binding())) QuickDraw_Cancel();
+#ifdef TOUCH_QUICK
+  if (touch_owner && !TouchValid()) QuickDraw_Cancel();
+#endif
   for (int i = 0; i < pending.count; ++i) {
+#ifdef TOUCH_QUICK
+    // Invalidation can race the drain after the SDL marker was consumed.
+    if (touch_owner && !TouchBridge_CurrentEpoch()) {
+      QuickDraw_Cancel();
+      return;
+    }
+#endif
     uint8 slot = pending.slots[i];
-    Hud_EquipQuick(slot ? slot : current ? previous : 0, record);
+    uint8 choice = slot ? slot : current ? previous : 0;
+#ifdef TOUCH_QUICK
+    if (touch_owner && Hud_CanEquipQuick(choice) && choice != Hud_QuickItem())
+      TouchBridge_QuickTick(true);
+#endif
+    Hud_EquipQuick(choice, record);
     Observe();
   }
   pending.count = 0;
+#ifdef TOUCH_QUICK
+  if (!gesture.held) touch_owner = false;
+#endif
 }
 
 // SDL emits one changed axis at a time. Read both at press, scoped to the
@@ -131,16 +198,24 @@ static void Highlight(void) {
 }
 
 void QuickDraw_Tick(uint32_t ticks) {
+#ifdef TOUCH_QUICK
+  if (touch_owner) {
+    TouchTick(ticks);
+    return;
+  }
+#endif
   if (!gesture.held || gesture.open || ticks - gesture.start < kQuickHoldMs) return;
-  QuickWheel *w = &gesture.wheel;
-  for (int slot = 1; slot <= kHudItem_Bottle4; ++slot)
-    if (Hud_CanEquipQuick(slot)) w->items[w->count++] = slot;
-  w->hot = -1;
-  gesture.open = true;
+  OpenWheel();
   Highlight();
 }
 
 void QuickDraw_Axis(int device, bool horizontal, int value) {
+#ifdef TOUCH_QUICK
+  if (touch_owner) {
+    if (value >= 16384 || value <= -16384) QuickDraw_Cancel();
+    return;
+  }
+#endif
   if (!gesture.held) return;
   if (device != gesture.device) {
     if (value >= 16384 || value <= -16384) QuickDraw_Cancel();
@@ -162,13 +237,7 @@ static void Release(uint32_t ticks) {
   } else if (ticks - gesture.start >= kQuickHoldMs) {
     return;  // down and up arrived together after a stall, no tap
   }
-  if (pending.count == countof(pending.slots)) {
-    QuickDraw_Cancel();
-    return;
-  }
-  pending.device = gesture.device;
-  pending.button = gesture.button;
-  pending.slots[pending.count++] = slot;
+  Queue(slot);
 }
 
 bool QuickDraw_Button(int device, int button, bool pressed, uint32_t ticks, bool allow) {
@@ -182,6 +251,9 @@ bool QuickDraw_Button(int device, int button, bool pressed, uint32_t ticks, bool
     if (captured[i].device != device || !(captured[i].mask & bit)) continue;
     if (!pressed) {
       captured[i].mask &= ~bit;
+#ifdef TOUCH_QUICK
+      if (touch_owner) return true;  // an old captured up cannot release touch
+#endif
       if (gesture.held && device == gesture.device && button == gesture.button) {
         if (allow && PlayerControl() && button == QuickDraw_Binding()) Release(ticks);
         memset(&gesture, 0, sizeof(gesture));
@@ -190,6 +262,14 @@ bool QuickDraw_Button(int device, int button, bool pressed, uint32_t ticks, bool
     return true;
   }
   if (!pressed) return false;
+#ifdef TOUCH_QUICK
+  if (touch_owner) {
+    // Ordinary D-pad motion survives. Remapped actions still cancel in
+    // HandleCommand. A physical QD press wins in either event order.
+    if (button >= kGamepadBtn_DpadUp && button <= kGamepadBtn_DpadRight) return false;
+    QuickDraw_Cancel();
+  }
+#endif
   bool conflict = other_held || (gesture.held && device != gesture.device) ||
                   (pending.count && device != pending.device);
   if (conflict || !allow || free_slot < 0) QuickDraw_Cancel();
@@ -199,7 +279,7 @@ bool QuickDraw_Button(int device, int button, bool pressed, uint32_t ticks, bool
   if (gesture.open && (button == kGamepadBtn_DpadLeft || button == kGamepadBtn_DpadRight)) {
     int pages = (w->count + kQuickPageSize - 1) / kQuickPageSize;
     if (pages > 1) {
-      w->page = (w->page + (button == kGamepadBtn_DpadRight ? 1 : pages - 1)) % pages;
+      Page(button == kGamepadBtn_DpadRight ? 1 : -1);
       gesture.need_center = true;
       w->hot = -1;
       Highlight();
@@ -222,6 +302,9 @@ bool QuickDraw_Button(int device, int button, bool pressed, uint32_t ticks, bool
 }
 
 const QuickWheel *QuickDraw_View(void) {
+#ifdef TOUCH_QUICK
+  if (touch_owner) return NULL;  // the final pass owns this wheel
+#endif
   return gesture.open ? &gesture.wheel : NULL;
 }
 
