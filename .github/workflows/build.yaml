@@ -85,6 +85,7 @@ jobs:
         sh android/tests/run-touch.sh
         python3 android/tests/test-summary.py -v
         make -j2 test-terrain test-rom-free test-quick-routing test-touch-routing test-perf-render test-room-updates test-room-wall test-classic-bg2
+        make test-touch-overlay test-touch-presentation
         MESA_SHADER_CACHE_DIR="$HOME/.cache" python3 tests/compare-floor.py tests/perf-render
         MESA_SHADER_CACHE_DIR="$HOME/.cache" python3 tests/compare-recovery.py tests/perf-render
         cc -std=c17 -I. -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-stick.c -o "$RUNNER_TEMP/test-stick"
@@ -92,6 +93,7 @@ jobs:
         cc -std=c17 -I. $(sdl2-config --cflags) -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-gpu-timer.c src/gpu_timer.c -o "$RUNNER_TEMP/test-gpu-timer"
         "$RUNNER_TEMP/test-gpu-timer"
         python3 -m pip install Pillow==11.0.0 PyYAML==6.0.3
+        python3 android/touch-art/prepare.py --verify
         python3 android/tests/run-native-startup.py --compiler
         python3 android/tests/run-lab-persistence.py
     - name: AddressSanitizer terrain regression
