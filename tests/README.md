@@ -146,11 +146,17 @@ and checks physical coexistence, cancellation and the final simulation mask.
 The probes substitute the simulation call. The full recorder and renderer
 checks still run through `make test-rom-free`.
 
+On Linux, `make test-physical-trace` requires the same dependencies plus
+`sha256sum`. It compiles the Android event path at both gameplay gate values
+in a temporary directory. Each output must match the accepted Alpha.6
+digest for 4,096 control masks and 8,192 seeded two-pad events. The fixture
+uses synthetic events and samples the final logical input without hardware.
+
 With the Android build prerequisites, run `sh android/prepare-sdl.sh` from
 the repository root, then `./gradlew :app:testDebugUnitTest` from `android/`
 for the JVM tests. The bridge tests
-use synthetic MotionEvents and a recording transport. Their API 33 canceled
-pointer flag case checks the translation rule on the test SDK. Surface
+use synthetic MotionEvents and a recording transport. API 33 cases exercise canceled final
+and secondary lifts, and the API 30 cases preserve ordinary release. Surface
 delivery, device input latency and physical lifecycle behavior remain
 unverified by these host checks.
 
@@ -165,7 +171,7 @@ make test-touch-presentation
 make test-touch-presentation TOUCH_OUTPUT="$PWD/../touch-captures"
 ```
 
-The final command is optional. It requires a new output directory and writes [40 lossless implementation captures](touch-presentation-scenes/README.md). Both probes compile disposable test objects. No game assets, user saves, devices or APKs are needed. The Android renderer includes the final pass, with touch gated off by default. Only the bounded test build admits synthetic controls. The preview wheel has no gameplay bindings.
+The final command is optional. It requires a new output directory and writes [40 lossless implementation captures](touch-presentation-scenes/README.md). Both probes compile disposable test objects. No game assets, user saves, devices or APKs are needed. The Alpha.7 Android renderer includes the final pass with gameplay touch enabled. Only the bounded test build admits synthetic controls. The preview wheel has no gameplay bindings.
 
 The first probe sends actual events through the native queue and checks owner state, geometry, premultiplied edges, state restoration, resource failure and context replacement. It uses an 800 × 375 drawable. Each profile measures 10,000 calls per state after 40 warmup calls. The counters cover application allocation calls linked through GNU ld and GL texture and draw entry points. The timings report rendering thread CPU time, excluding asynchronous GPU work, swap and display pacing. The assertions require zero allocations or uploads, one draw per visible batch including the optional wheel, and none when hidden or disabled. Use `TOUCH_SAMPLES=100` only for a short diagnostic run.
 

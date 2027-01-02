@@ -110,6 +110,25 @@ test-quick-routing test-touch-routing: $(filter-out src/main.o src/config.o,$(OB
 	$(CXX) "$$work/"*.o $^ -o "$$work/probe" $(LDFLAGS) -Wl,--gc-sections,--wrap=ZeldaRunFrame $(ROUTING_WRAP) $(SDLFLAGS); \
 	cd "$$work"; ./probe
 
+# Compare both Android builds to the byte digest captured from Alpha.6.
+.PHONY: test-physical-trace
+test-physical-trace: $(filter-out src/main.o src/config.o src/quick_draw.o,$(OBJS))
+	@set -eu; work=$$(mktemp -d); trap 'rm -rf -- "$$work"' EXIT; \
+	jdk=$${JAVA_HOME:-$$(dirname "$$(dirname "$$(readlink -f "$$(command -v javac)")")")}; \
+	for gate in 0 1; do \
+	  for unit in android/tests/physical-trace.c src/config.c src/quick_draw.c android/app/src/main/cpp/lifecycle.c \
+	              android/app/src/main/cpp/settings_navigation.c android/app/src/main/cpp/touch_*.c; do \
+	    $(CC) $(CFLAGS) -D__ANDROID__ -DSDL_MAIN_HANDLED -ffunction-sections -iquote src \
+	      -DPOCKET_TOUCH_PRESENTATION=1 -DPOCKET_TOUCH_CONFIG=1 -DPOCKET_TOUCH_GAMEPLAY=$$gate \
+	      -Iandroid/app/src/main/cpp -I"$$jdk/include" -I"$$jdk/include/linux" \
+	      -c "$$unit" -o "$$work/$$(basename "$$unit").o"; \
+	  done; \
+	  $(CXX) "$$work/"*.o $^ -o "$$work/probe" $(LDFLAGS) -Wl,--gc-sections,--wrap=ZeldaRunFrame $(SDLFLAGS); \
+	  (cd "$$work"; ./probe > trace; test "$$(wc -l < trace)" -eq 12288; \
+	    echo "37b7304bfdc3711ac3d12acc894a8e6aeb67e580fa278b4925f851a4a795cd09  trace" | sha256sum -c -); \
+	  echo "PASS 12288 physical input records match Alpha.6, gameplay gate $$gate"; \
+	done
+
 # ROM-free production actor, scene capture and room mesh. The standalone harness
 # also supports timed OpenGL and GLES runs using the SDL offscreen driver.
 .PHONY: test-perf-render
