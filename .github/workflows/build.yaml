@@ -21,6 +21,7 @@ on:
     - feat/hyrule-alpha6-prep-01-a
     - feat/hyrule-alpha6-prep-02-graphics
     - feat/hyrule-art-02-zspr-import
+    - fix/hyrule-art-02-r1-sprite-publication
   pull_request:
   workflow_dispatch:
 
@@ -149,7 +150,8 @@ jobs:
       github.ref == 'refs/heads/feat/hyrule-perf-02-r1-outdoor' ||
       github.ref == 'refs/heads/feat/hyrule-alpha6-prep-01-a' ||
       github.ref == 'refs/heads/feat/hyrule-alpha6-prep-02-graphics' ||
-      github.ref == 'refs/heads/feat/hyrule-art-02-zspr-import'
+      github.ref == 'refs/heads/feat/hyrule-art-02-zspr-import' ||
+      github.ref == 'refs/heads/fix/hyrule-art-02-r1-sprite-publication'
     # This hosted image includes the Android SDK and its command-line tools.
     runs-on: ubuntu-24.04
     steps:
