@@ -994,11 +994,12 @@ static void HandleCommand_Locked(uint32 j, bool pressed);
 static void HandleCommand(uint32 j, bool pressed) {
   if (pressed && j >= kKeys_Controls + 4) QuickDraw_Cancel();
   if (j <= kKeys_Controls_Last) {
-    static const uint8 kKbdRemap[] = { 0, 4, 5, 6, 7, 2, 3, 8, 0, 9, 1, 10, 11 };
+    // Retain the legacy index-zero entry for callers passing kKeys_Null.
+    const int mask = j == kKeys_Null ? 1 : InputControlMask(j - kKeys_Controls);
     if (pressed)
-      g_input1_state |= 1 << kKbdRemap[j];
+      g_input1_state |= mask;
     else
-      g_input1_state &= ~(1 << kKbdRemap[j]);
+      g_input1_state &= ~mask;
     return;
   }
 

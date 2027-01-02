@@ -3,6 +3,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// Offset from kKeys_Controls. Only ordinary gameplay controls have input bits.
+static inline uint16_t InputControlMask(int offset) {
+  static const uint8_t bits[] = { 4, 5, 6, 7, 2, 3, 8, 0, 9, 1, 10, 11 };
+  return (unsigned)offset < sizeof(bits) / sizeof(bits[0]) ? (uint16_t)(1u << bits[offset]) : 0;
+}
+
 // Keep both sampled axes and the settings menu edge detector with the held buttons.
 typedef struct GamepadStick {
   int device;
