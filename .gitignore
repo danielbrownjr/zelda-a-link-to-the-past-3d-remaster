@@ -43,3 +43,4 @@ __pycache__
 /tests/hyrule-test
 /tests/terrain-test.out
 saves/*.ppm
+/tests/terrain-heights.out

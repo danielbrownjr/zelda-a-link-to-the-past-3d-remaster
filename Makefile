@@ -35,7 +35,7 @@ zelda3_assets.dat:
 
 clean: clean_obj clean_gen
 clean_obj:
-	@$(RM) $(OBJS) $(TARGET_EXEC) tests/hyrule-test tests/main-under-test.o tests/test-app.o tests/terrain-test.out tests/perf-render
+	@$(RM) $(OBJS) $(TARGET_EXEC) tests/hyrule-test tests/main-under-test.o tests/test-app.o tests/terrain-test.out tests/terrain-heights.out tests/perf-render
 clean_gen:
 	@$(RM) $(RES) zelda3_assets.dat assets/zelda3_assets.dat assets/*.txt tables/*.png assets/sprites/*.png assets/*.yaml
 	@rm -rf assets/__pycache__ assets/dungeon assets/img assets/overworld assets/sound
@@ -71,10 +71,14 @@ tests/hyrule-test: tests/test-app.o tests/main-under-test.o $(filter-out src/mai
 	  -Wl,--wrap=Gfx_SpritesLoaded -Wl,--wrap=Gfx_SpriteColoursLoaded -Wl,--wrap=Sprite_ListOfArea $(SDLFLAGS)
 
 # ROM-free terrain checks. Use production mesh builders without the game entry point.
-test-terrain: tests/terrain-test.out
+test-terrain: tests/terrain-test.out tests/terrain-heights.out
 	./tests/terrain-test.out
+	./tests/terrain-heights.out
 
 tests/terrain-test.out: tests/terrain-test.cpp hd2d/terrain.o hd2d/rooms.o hd2d/towers.o hd2d/grove.o hd2d/pipes.o
+	$(CXX) -std=c++17 $(CFLAGS) $^ -o $@ $(LDFLAGS)
+
+tests/terrain-heights.out: tests/terrain-heights.cpp hd2d/terrain.o hd2d/rooms.o hd2d/towers.o hd2d/grove.o hd2d/pipes.o
 	$(CXX) -std=c++17 $(CFLAGS) $^ -o $@ $(LDFLAGS)
 
 # ROM-free neighbouring graphics and palette ownership on both Classic PPUs.

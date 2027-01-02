@@ -15,6 +15,32 @@ For native UBSan verification, repeat the clean build with `-fsanitize=undefined
 
 The native suite also covers SRAM files of 0, 100, 8,192, 8,193 and 32,768 bytes, an injected write failure, the launcher's preparation protocol, and odd-address emulated RAM fields. The graphics suite distinguishes failure to create a context from rejection of a successfully created context below OpenGL 3.3.
 
+`make test-terrain` also runs `tests/terrain-heights.out` against the production
+room builder and height queries. It constructs 39 synthetic scenes with three
+map origins, checks both floor layers at fractional cell positions, and asserts
+known walking heights across capture boundaries and all four doorway directions.
+Column layouts check an endpoint at either capture edge, a valid floor on the
+opposite side, visible and hidden floors, floor attributes, stair neighbors and
+a lower standing position. The lower floor has a known height of -24 pixels.
+The tests retain the bounds correction and exercise only the corrected source.
+
+For a focused run, build and execute `tests/terrain-heights.out`. For coverage,
+use a separate clean copy of the corrected source and matching GCC/gcov versions.
+
+```sh
+CFLAGS='-O0 -g --coverage' make -j2 LDFLAGS=--coverage tests/terrain-heights.out
+./tests/terrain-heights.out
+gcov -b -c -o hd2d hd2d/terrain.cpp
+```
+
+The gcov file records execution and branch counts for `Terrain::FeetAt`.
+Use separate clean copies with the sanitizer flags above to avoid stale objects
+or coverage profiles. For both sanitizers, run `make test-terrain`,
+`python3 tests/run.py tests/hyrule-test ./zelda3 --suite terrain`,
+`tests/hyrule-test room` from a temporary profile, `make test-room-updates` and
+`make test-perf-render`. The Python terrain selector omits the room test, and
+the native selector omits both terrain and room tests.
+
 ## Graphics profiles and resource lifetime
 
 The desktop GL path requests a core 3.3 context. The GLES path requests ES 3.0 and checks the negotiated profile. It requires floating-point color attachments through `GL_EXT_color_buffer_float` and indexed draw-buffer state through core ES 3.2 or `GL_EXT_draw_buffers_indexed` or `GL_OES_draw_buffers_indexed`. These capabilities keep the lighting and depth-data attachments separate. Run the GLES probes on Mesa with `MESA_GLES_VERSION_OVERRIDE=3.0` to exercise the extension path.
