@@ -83,9 +83,10 @@ jobs:
         sh android/tests/run-gamepad.sh
         sh android/tests/run-session-lifecycle.sh
         sh android/tests/run-touch.sh
+        sh android/tests/run-touch-config.sh
         python3 android/tests/test-summary.py -v
         make -j2 test-terrain test-rom-free test-quick-routing test-touch-routing test-perf-render test-room-updates test-room-wall test-classic-bg2
-        make test-touch-overlay test-touch-presentation
+        make test-touch-overlay test-touch-presentation test-touch-session
         MESA_SHADER_CACHE_DIR="$HOME/.cache" python3 tests/compare-floor.py tests/perf-render
         MESA_SHADER_CACHE_DIR="$HOME/.cache" python3 tests/compare-recovery.py tests/perf-render
         cc -std=c17 -I. -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-stick.c -o "$RUNNER_TEMP/test-stick"

@@ -169,4 +169,34 @@ The final command is optional. It requires a new output directory and writes [40
 
 The first probe sends actual events through the native queue and checks owner state, geometry, premultiplied edges, state restoration, resource failure and context replacement. It uses an 800 × 375 drawable. Each profile measures 10,000 calls per state after 40 warmup calls. The counters cover application allocation calls linked through GNU ld and GL texture and draw entry points. The timings report rendering thread CPU time, excluding asynchronous GPU work, swap and display pacing. The assertions require zero allocations or uploads, one draw per visible batch including the optional wheel, and none when hidden or disabled. Use `TOUCH_SAMPLES=100` only for a short diagnostic run.
 
-The second probe brackets the final pass with readbacks at the preview boundary and immediately before swap. It checks the production presenters, clean slot thumbnail, stock notices and physical wheel, diagnostic exclusion, shader failure, viewport and replacement context. Input geometry is in the shared 800 × 375 test plane. Safe insets, layout editing, production settings, touch item selection and physical device performance remain separate qualification work.
+The second probe brackets the final pass with readbacks at the preview boundary and immediately before swap. It checks the production presenters, clean slot thumbnail, stock notices and physical wheel, diagnostic exclusion, shader failure, viewport and replacement context. Input geometry is in the shared 800 × 375 test plane. The settings tests below exercise real layout geometry. Touch item selection and physical device performance remain separate qualification work.
+
+## Android touch settings and recovery
+
+Use the same Linux, JDK 17 and offscreen Mesa setup as the native touch tests.
+For Gradle, prepare the pinned SDK and SDL tree as described by the Android build.
+Run from the repository root in a development checkout.
+
+```sh
+sh android/tests/run-touch-config.sh
+make -j2 test-touch-session
+(cd android && ./gradlew --no-daemon :app:testDebugUnitTest)
+```
+
+The Java host probe creates temporary settings directories and starts two
+independent JVMs. Expect one stale writer and one committed revision.
+It checks six landscape sizes, densities 1 through 4, both rotations,
+mirrored grips, both presets and integer scales from 75 to 150 percent.
+Invalid layouts must fail with a reason. The GLES probe builds disposable
+objects with gameplay admission off and on. It exercises real contact transport,
+the configuration boundary, shared targets, feedback, pad visibility and
+rendering under a synthetic controller registry. The off case must preserve
+all 4,096 physical masks in each saved mode. After warmup the configured
+visible case must submit one batch without application allocations or uploads.
+
+The Android unit tests use Robolectric, including native graphics at API 30.
+To inspect the launcher and dialog, set `TOUCH_RECOVERY_CAPTURES` to an
+empty writable absolute directory before a fresh Gradle test run. This
+writes synthetic PNGs there. Omit the variable for ordinary tests. These
+checks cannot qualify hardware haptics, TalkBack or on-device frame times.
+See [the settings contract](../android/TOUCH_CONTROLS.md).
