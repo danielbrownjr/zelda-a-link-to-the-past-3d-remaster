@@ -122,3 +122,34 @@ On Linux with the SDL2 development files and sanitizers, run
 `sh android/tests/run-session-lifecycle.sh` to exercise interruption, context
 ownership, deadline and swap policy. This drives Android lifecycle code with
 controlled SDL calls. Actual surface timing still needs device verification.
+
+## Android virtual input foundation
+
+Ordinary builds leave the controller off. Android uses SDL's original surface
+and listener. Only the synthetic host checks opt into the test layout with
+`POCKET_TOUCH_TEST_LAYOUT=1`. No setting, game file or launch argument enables
+it. There is no on-screen controller or touch item wheel in this change.
+
+From the repository root on Linux with a C17 compiler, SDL2 development
+files (2.0.18 or newer), JDK 17, ASan and UBSan, run
+`sh android/tests/run-touch.sh`. Set `JAVA_HOME` or put `javac` on PATH.
+The script builds temporary binaries, exercises 1,000 seeded streams, checks
+the default and opt-in gates, and removes its temporary directory on exit.
+It requires no ROM, display or controller. Both passes should finish with
+no failed assertion or sanitizer diagnostic.
+
+With the desktop build prerequisites, GNU make and GNU ld, run
+`make test-quick-routing test-touch-routing`. The targets build host
+objects and isolated probes using Android mappings and the real SDL event
+filter. The first keeps touch off. The second injects surface-local contacts
+and checks physical coexistence, cancellation and the final simulation mask.
+The probes substitute the simulation call. The full recorder and renderer
+checks still run through `make test-rom-free`.
+
+With the Android build prerequisites, run `sh android/prepare-sdl.sh` from
+the repository root, then `./gradlew :app:testDebugUnitTest` from `android/`
+for the JVM tests. The bridge tests
+use synthetic MotionEvents and a recording transport. Their API 33 canceled
+pointer flag case checks the translation rule on the test SDK. Surface
+delivery, device input latency and physical lifecycle behavior remain
+unverified by these host checks.

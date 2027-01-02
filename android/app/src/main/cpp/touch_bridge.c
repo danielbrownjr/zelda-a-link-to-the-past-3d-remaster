@@ -11,13 +11,14 @@ static TouchPacket slots[kCapacity];
 _Static_assert(sizeof(slots) <= 128 * 1024, "Touch queue budget");
 static _Atomic uint32_t written, read_pos, generation;
 static Uint32 marker;
+static _Atomic uint64_t opened;
 
 // Only the game thread changes the low bit (1 = admitting input). Either
 // thread may invalidate by advancing two, without reopening a closed gate.
 static struct {
   uint32_t session, generation, ticks;
   int width, height;
-  int64_t uptime, last;
+  int64_t uptime, valid_from, last;
 } producer;
 
 static TouchInput input;
@@ -52,7 +53,13 @@ uint64_t TouchBridge_Begin(int width, int height, int64_t uptime) {
   producer.width = width;
   producer.height = height;
   producer.uptime = uptime;
-  producer.ticks = SDL_GetTicks();
+  // The game can suspend and reopen without an Android focus callback.
+  // Pair uptime with the SDL clock so a queued pre-reopen down stays stale.
+  uint64_t now = SDL_GetTicks64();
+  uint64_t start = atomic_load(&opened);
+  if (start > now || g != atomic_load(&generation)) return 0;
+  producer.valid_from = uptime - (int64_t)(now - start);
+  producer.ticks = (uint32_t)now;
   producer.last = -1;
   return Token();
 }
@@ -61,7 +68,7 @@ bool TouchBridge_Post(uint64_t token, int64_t time, const TouchPacket *packet) {
   if (!token || token != Token() || producer.generation != atomic_load(&generation))
     return false;
   uint32_t seq = atomic_load(&written);
-  if (time < 0 || time < producer.last || time < producer.uptime - 5000 ||
+  if (time < 0 || time < producer.last || time < producer.valid_from ||
       packet->count < 1 || packet->count > kTouchMaxPointers || packet->action == kTouchCancel ||
       seq - atomic_load(&read_pos) >= kCapacity) {
     TouchBridge_Invalidate(token);
@@ -108,6 +115,7 @@ void TouchBridge_SetActive(bool active) {
   if (active) {
     if (!marker) marker = SDL_RegisterEvents(1);
     if (marker == (Uint32)-1 || !TouchInput_Configure(&input, &kTouchTestLayout)) return;
+    atomic_store(&opened, SDL_GetTicks64());
   } else {
     TouchInput_Configure(&input, NULL);
   }

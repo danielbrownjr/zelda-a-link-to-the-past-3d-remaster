@@ -93,17 +93,19 @@ test-classic-bg2: tests/classic-bg2.c tests/main-under-test.o $(filter-out src/m
 	cd "$$work"; ./check
 
 # Linux, SDL2 and JDK 17. Use the Android input path with the host engine.
-.PHONY: test-quick-routing
-test-quick-routing: $(filter-out src/main.o,$(OBJS))
+.PHONY: test-quick-routing test-touch-routing
+test-touch-routing: ROUTING_FLAGS := -DPOCKET_TOUCH_TEST_LAYOUT=1
+test-touch-routing: ROUTING_WRAP := -Wl,--wrap=ZeldaReplayActive
+test-quick-routing test-touch-routing: $(filter-out src/main.o src/config.o,$(OBJS))
 	@set -eu; work=$$(mktemp -d); trap 'rm -rf -- "$$work"' EXIT; \
 	jdk=$${JAVA_HOME:-$$(dirname "$$(dirname "$$(readlink -f "$$(command -v javac)")")")}; \
-	for unit in android/tests/quick-routing.c android/app/src/main/cpp/lifecycle.c \
+	for unit in android/tests/$(@:test-%=%).c src/config.c android/app/src/main/cpp/lifecycle.c \
 	            android/app/src/main/cpp/touch_input.c android/app/src/main/cpp/touch_bridge.c; do \
-	  $(CC) $(CFLAGS) -D__ANDROID__ -DSDL_MAIN_HANDLED -ffunction-sections -iquote src \
+	  $(CC) $(CFLAGS) $(ROUTING_FLAGS) -D__ANDROID__ -DSDL_MAIN_HANDLED -ffunction-sections -iquote src \
 	    -Iandroid/app/src/main/cpp -I"$$jdk/include" -I"$$jdk/include/linux" \
 	    -c "$$unit" -o "$$work/$$(basename "$$unit").o"; \
 	done; \
-	$(CXX) "$$work/"*.o $^ -o "$$work/probe" $(LDFLAGS) -Wl,--gc-sections,--wrap=ZeldaRunFrame $(SDLFLAGS); \
+	$(CXX) "$$work/"*.o $^ -o "$$work/probe" $(LDFLAGS) -Wl,--gc-sections,--wrap=ZeldaRunFrame $(ROUTING_WRAP) $(SDLFLAGS); \
 	cd "$$work"; ./probe
 
 # ROM-free production actor, scene capture and room mesh. The standalone harness

@@ -139,6 +139,16 @@ static bool AndroidInputFilter(PocketLifecycle *lifecycle, SDL_Event event) {
   return false;
 }
 
+static void AndroidFrameInput(PocketLifecycle *lifecycle, bool suspended) {
+  if (suspended) ClearHeldInput();
+  if (lifecycle->redraw) {
+    // Recovery can replace the context and return ready in one iteration.
+    TouchBridge_SetActive(false);
+    QuickDraw_Cancel();
+    lifecycle->redraw = false;
+  }
+}
+
 static bool AndroidGameStep(int inputs, bool measure) {
   if (PocketLifecycle_TakeQuickDrawInterrupt()) {
     TouchBridge_SetActive(false);
@@ -786,11 +796,7 @@ int main(int argc, char** argv) {
       break;
     }
     const bool suspended = frame != kPocketFrameReady;
-    if (suspended) ClearHeldInput();
-    if (lifecycle.redraw) {
-      QuickDraw_Cancel();
-      lifecycle.redraw = false;
-    }
+    AndroidFrameInput(&lifecycle, suspended);
 #else
     Hd2dLanguage_Frame();
     const bool suspended = false;
