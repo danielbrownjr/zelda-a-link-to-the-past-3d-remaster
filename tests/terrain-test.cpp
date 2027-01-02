@@ -100,8 +100,8 @@ void TestFittingModels() {
   TestModel("Model fitting both edges exactly", 40, 41, true);
 }
 
-void TestHammerPeg() {
-  SetCapture(64, 0, 0, true);
+void SetDarkRoom() {
+  SetCapture(64, 0, 0, false);
   scene.indoors = scene.skulls = true;
   scene.num_rooms = 1;
   scene.rooms[0].number = 1;
@@ -112,6 +112,10 @@ void TestHammerPeg() {
     scene.attr[i] = wall;
     scene.words[i] = wall ? 0x102 : 0xe0;
   }
+}
+
+void TestHammerPeg() {
+  SetDarkRoom();
   colours[1] = 31;
   // A peg beside a pot. Both get replacement slots. Only the last tile differs.
   for (int i = 0; i < 4; i++) {
@@ -130,6 +134,44 @@ void TestHammerPeg() {
     return v.material == hd2d::kMatObject && v.x > 24 * 8 && v.x < 26 * 8 && v.y > 0;
   }), "the hammer peg should keep its raised tile drawing");
   std::puts("PASS dark-world hammer peg and adjacent pot");
+}
+
+void TestSkullRemoval() {
+  SetDarkRoom();
+  constexpr int first = 24 * 64 + 24, second = 28 * 64 + 24;
+  constexpr int offset[] = {0, 1, 64, 65};
+  constexpr uint16_t pot[] = {0x128, 0x4128, 0x138, 0x4138};
+  for (int i = 0; i < 4; i++) {
+    scene.words[first + offset[i]] = scene.words[second + offset[i]] = pot[i];
+    scene.attr[first + offset[i]] = 0x70;
+    scene.attr[second + offset[i]] = 0x71;
+  }
+  hd2d::Terrain terrain;
+  terrain.Build(scene);
+  const auto &skulls = terrain.skull_pots();
+  Check(skulls.size() == 2, "expected two dark-world pots");
+  std::vector<std::pair<int, int>> changed;
+  scene.words[first] = 0xe0;
+  scene.attr[first] = 0;
+  Check(!terrain.Clear(scene, &changed) && changed.empty() && skulls.size() == 2,
+        "a refused partial edit must leave both skulls in place");
+  for (int at : {first, second}) {
+    for (int i : offset) {
+      scene.words[at + i] = 0xe0;
+      scene.attr[at + i] = 0;
+    }
+    changed.clear();
+    Check(terrain.Clear(scene, &changed) && !changed.empty(), "expected a local pot removal");
+    hd2d::Terrain fresh;
+    fresh.Build(scene);
+    const auto &expected = fresh.skull_pots();
+    Check(expected.size() == (at == first ? 1u : 0u) && skulls.size() == expected.size(),
+          "the skull count after lifting a pot should match a fresh room");
+    if (!skulls.empty())
+      Check(skulls[0].x == expected[0].x && skulls[0].z == expected[0].z && skulls[0].level == expected[0].level,
+            "the other skull should stay in place");
+  }
+  std::puts("PASS incremental skull pot removal");
 }
 
 }  // namespace
@@ -162,4 +204,5 @@ int main(int argc, char **argv) {
   TestModel("Model with only its anchor in the capture", 1, 1, false);
   std::puts("PASS terrain model bounds");
   TestHammerPeg();
+  TestSkullRemoval();
 }
