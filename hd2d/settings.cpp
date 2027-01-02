@@ -14,6 +14,9 @@
 #include "hd2d/seamless.h"
 #include "hd2d/states.h"
 #include "hd2d/texts.h"
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+#include "settings_navigation.h"
+#endif
 extern "C" {
 #include "src/config.h"
 #include "src/quick_draw.h"
@@ -593,7 +596,19 @@ extern "C" void Hd2dSettings_Save(void) {
   AtomicWriteFile(kFile, WriteSettings, nullptr);
 }
 
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+// Even an input that returns to the same row retires a pending Android click.
+static unsigned g_navigation_revision;
+static void RetireNavigation() { ++g_navigation_revision; }
+extern "C" unsigned Hd2dSettings_Navigation(void) {
+  return g_open ? (g_navigation_revision << 3) | 1u | (g_wait >= 0 ? 2u : 0u) | (g_sure ? 4u : 0u) : 0;
+}
+#else
+static void RetireNavigation() {}
+#endif
+
 extern "C" void Hd2dSettings_CancelPending(void) {
+  RetireNavigation();
   g_sure = g_ask = false;
   g_wait = -1;
   g_taken = 0;
@@ -602,6 +617,7 @@ extern "C" void Hd2dSettings_CancelPending(void) {
 extern "C" bool Hd2dSettings_Busy(void) { return g_open || g_ask; }
 
 extern "C" void Hd2dSettings_Ask(void) {
+  RetireNavigation();
   QuickDraw_Cancel();
   if (g_open) g_open = false; else g_ask = true;
 }
@@ -613,6 +629,7 @@ extern "C" bool Hd2dSettings_Open(void) {
 
 extern "C" bool Hd2dSettings_WantsButton(void) { return g_open && g_page == kPadList && g_wait >= 0; }
 extern "C" void Hd2dSettings_Button(int button) {
+  RetireNavigation();
   if (button == kGamepadBtn_L3 || button == kGamepadBtn_Guide) { g_wait = -1, g_taken = 0; return; }  // these leave it as it is
   if (g_wait >= 12 && GetControlButton(g_wait) == button) button = -1;  // its own button once more: free again
   g_taken = !SetControlButton(g_wait, button);
@@ -620,6 +637,7 @@ extern "C" void Hd2dSettings_Button(int button) {
 }
 
 extern "C" void Hd2dSettings_Key(int key, int cmd) {
+  RetireNavigation();
   if (g_page == kPadList && g_wait >= 0) {
     if (key == SDLK_ESCAPE) g_wait = -1, g_taken = 0;
     return;

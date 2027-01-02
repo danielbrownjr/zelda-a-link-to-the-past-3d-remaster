@@ -34,6 +34,9 @@
 #include "touch_bridge.h"
 #ifdef POCKET_TOUCH_CONFIG
 #include "touch_session.h"
+#if POCKET_TOUCH_GAMEPLAY
+#include "settings_navigation.h"
+#endif
 #endif
 #include "qualification.h"
 #endif
@@ -98,6 +101,9 @@ static uint16 g_gamepad_last_cmd[kGamepadBtn_Count];
 // Preserve one logical tap when a user explicitly binds one to a game button.
 static int g_thumb_taps;
 static void ClearHeldInput(void) {
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+  SettingsNavigation_Interrupt();
+#endif
   TouchBridge_SetActive(false);
   QuickDraw_Cancel();
   Hd2dSettings_CancelPending();
@@ -115,8 +121,12 @@ static bool AndroidInputFilter(PocketLifecycle *lifecycle, SDL_Event event) {
       event.type == SDL_RENDER_DEVICE_RESET)) TouchSession_ResetPads();
 #endif
   if (event.type == SDL_RENDER_DEVICE_RESET ||
-      (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED))
+      (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)) {
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+    SettingsNavigation_Interrupt();
+#endif
     TouchBridge_SetActive(false);
+  }
   if (TouchBridge_Event(&event)) {
     // A virtual action competes with an existing wheel just like an ordinary
     // game action, without impersonating a pad or claiming its captured ups.
@@ -149,6 +159,9 @@ static bool AndroidInputFilter(PocketLifecycle *lifecycle, SDL_Event event) {
 static void AndroidFrameInput(PocketLifecycle *lifecycle, bool suspended) {
   if (suspended) ClearHeldInput();
   if (lifecycle->redraw) {
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+    SettingsNavigation_Interrupt();
+#endif
     // Recovery can replace the context and return ready in one iteration.
     TouchBridge_SetActive(false);
     QuickDraw_Cancel();
@@ -814,6 +827,9 @@ int main(int argc, char** argv) {
     const bool pause = g_paused || suspended;
 #ifdef __ANDROID__
     if (!pause && PocketLifecycle_TakeSettings() && !Hd2dSettings_Open()) Hd2dSettings_Ask();
+#if defined(POCKET_TOUCH_CONFIG) && POCKET_TOUCH_GAMEPLAY
+    SettingsNavigation_Frame(!pause, SettingsKey);
+#endif
     const bool mute = pause || Hd2dSettings_Open();
     if (POCKET_TOUCH_ACTIVE) {
       bool ready = !pause && !Hd2dSettings_Busy() && !ZeldaReplayActive();

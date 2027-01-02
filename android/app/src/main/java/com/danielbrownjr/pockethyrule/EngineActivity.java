@@ -41,9 +41,11 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
     private GameMenu returnDialog;
     private TouchSurfaceBridge touch;
     private TouchRuntime controls;
+    private SettingsNavigation navigation;
     private final ViewTreeObserver.OnGlobalLayoutListener layout = () -> {
         if (controls != null) {
-            controls.layout();
+            if (navigation != null && navigation.active()) navigation.layout();
+            else controls.layout();
             if (returnDialog != null) returnDialog.resize();
         }
     };
@@ -73,6 +75,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
             gameplay = new GameDiagnostics(this);
             View badge = LabBank.named(getIntent().getStringExtra(ADVENTURE)) != null ? addLabBadge(this) : null;
             Button menu = TouchBounds.menu(this, this::requestReturn);
+            if (touch != null) navigation = new SettingsNavigation(this, mSurface, menu, SettingsNavigation.NATIVE);
             controls = new TouchRuntime(this, mSurface, menu, touch,
                     menu, badge, gameplay.panel(), gameplay.timestamp);
             mSurface.getViewTreeObserver().addOnGlobalLayoutListener(layout);
@@ -103,20 +106,25 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
                     touch.interrupt();
                     return super.onTouch(view, event);
                 }
-                boolean ready = resumed && hasWindowFocus() && mIsSurfaceReady && returnDialog == null;
+                boolean ready = resumed && hasWindowFocus() && mIsSurfaceReady && returnDialog == null
+                        && (navigation == null || !navigation.active());
                 boolean handled = touch.handle(event, getWidth(), getHeight(), ready);
                 int action = event.getActionMasked();
                 if (handled && ready && controls != null && (action == MotionEvent.ACTION_DOWN ||
-                        action == MotionEvent.ACTION_POINTER_DOWN)) controls.checkFeedback();
+                        action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_MOVE ||
+                        action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP))
+                    controls.checkFeedback();
                 return handled || super.onTouch(view, event);
             }
 
             @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+                if (navigation != null) navigation.suspend();
                 touch.interrupt();
                 super.surfaceChanged(holder, format, width, height);
             }
 
             @Override public void surfaceDestroyed(SurfaceHolder holder) {
+                if (navigation != null) navigation.suspend();
                 touch.interrupt();
                 super.surfaceDestroyed(holder);
             }
@@ -125,6 +133,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
 
     @Override
     public void onConfigurationChanged(Configuration configuration) {
+        if (navigation != null) navigation.suspend();
         if (touch != null) touch.interrupt();
         super.onConfigurationChanged(configuration);
         if (controls != null) {
@@ -171,7 +180,23 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
         return badge;
     }
 
+    // Called by the game thread only when the native settings context changes.
+    private void onSettingsNavigation(long token) {
+        runOnUiThread(() -> {
+            if (navigation == null || isFinishing() || isDestroyed()) return;
+            if (token != 0 && (!resumed || !hasWindowFocus() || returnDialog != null)) {
+                navigation.suspend();
+                return;
+            }
+            boolean active = navigation.active();
+            if (!active && token != 0) controls.suspend();
+            navigation.present(token);
+            if (active && token == 0) refreshControls();
+        });
+    }
+
     private void refreshControls() {
+        if (navigation != null && navigation.active()) return;
         if (controls != null && resumed && hasWindowFocus() && returnDialog == null &&
                 !isFinishing() && !isDestroyed()) controls.resume();
     }
@@ -203,13 +228,16 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
         enterImmersive();
     }
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
+                if (navigation != null) navigation.suspend();
         thumbs.clear();
+        if (navigation != null) navigation.suspend();
         if (controls != null) controls.suspend();
         if (gameplay != null) gameplay.boundary("surface_destroyed");
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
+        if (navigation != null) navigation.suspend();
         if (touch != null) touch.interrupt();
         super.onWindowFocusChanged(hasFocus);
         if (gameplay != null) gameplay.boundary(hasFocus ? "window_focus_gained" : "window_focus_lost");
@@ -224,6 +252,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
         super.onResume();
         resumed = true;
         refreshControls();
+        if (navigation != null) navigation.suspend();
         if (touch != null) touch.interrupt();
         if (gameplay != null) gameplay.resume();
         enterImmersive();
@@ -237,6 +266,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
     protected void onPause() {
         resumed = false;
         if (controls != null) controls.suspend();
+        if (navigation != null) navigation.suspend();
         if (touch != null) touch.interrupt();
         if (gameplay != null) gameplay.pause();
         thumbs.clear();
@@ -307,6 +337,7 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
             return;
         }
         // A release may reach SDL before the dialog takes window focus.
+        if (navigation != null) navigation.suspend();
         if (touch != null) touch.interrupt();
         if (controls != null) controls.suspend();
         interruptQuickDraw();
@@ -322,11 +353,13 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
 
     @Override
     protected void onDestroy() {
+        if (navigation != null) navigation.suspend();
         if (touch != null) touch.interrupt();
         if (controls != null) {
             mSurface.getViewTreeObserver().removeOnGlobalLayoutListener(layout);
             controls.close();
             controls = null;
+            navigation = null;
         }
         if (returnDialog != null) returnDialog.dismiss();
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null)

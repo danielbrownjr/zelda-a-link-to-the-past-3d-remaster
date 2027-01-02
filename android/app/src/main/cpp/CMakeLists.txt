@@ -17,7 +17,7 @@ add_library(pocket_hyrule SHARED
     "${engine}/third_party/gl_core/gl_core_3_1.c"
     "${engine}/third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c"
     asset_validation.c bootstrap.c diagnostics.c graphics_check.c graphics_report.c lifecycle.c
-    touch_input.c touch_bridge.c touch_session.c)
+    touch_input.c touch_bridge.c touch_session.c settings_navigation.c)
 target_include_directories(pocket_hyrule PRIVATE "${engine}" "${CMAKE_CURRENT_LIST_DIR}")
 target_compile_features(pocket_hyrule PRIVATE c_std_17 cxx_std_17)
 # Preserve symbols and the default simulation flags. Scene capture, HUD
