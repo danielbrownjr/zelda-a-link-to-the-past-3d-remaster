@@ -4,13 +4,13 @@ import java.util.Arrays;
 
 /** A private, mutable edit draft. Copy before handing off to another thread. */
 final class TouchConfig {
-    static final int COUNT = 9;
+    static final int QD = 9, COUNT = 10;
     static final int DISABLED = 0, VISIBLE = 1, INVISIBLE = 2;
     static final int PHONE = 0, TABLET = 1;
 
     long revision;
     int mode = VISIBLE, theme, opacity = 82, preset;
-    boolean left, analog, autoHide, haptics, contrast, reducedMotion;
+    boolean left, analog, autoHide, haptics, contrast, reducedMotion, tapSelect;
     final int[] groupOpacity = {100, 100, 100, 100};
 
     // One independent layout for each (phone/tablet, right/left) preset.
@@ -26,9 +26,9 @@ final class TouchConfig {
     int[] scales() { return sizes[profile()]; }
     float[] positions() { return anchors[profile()]; }
 
-    // Movement, Select, Start, A, B, X, Y, L, R.
+    // Movement, Select, Start, A, B, X, Y, L, R, Quick Draw.
     static int group(int target) {
-        return target == 0 ? 0 : target < 3 ? 1 : target < 7 ? 2 : 3;
+        return target == 0 ? 0 : target < 3 ? 1 : target < 7 || target == QD ? 2 : 3;
     }
 
     void resetLayout() { reset(profile()); }
@@ -51,6 +51,7 @@ final class TouchConfig {
         c.haptics = haptics;
         c.contrast = contrast;
         c.reducedMotion = reducedMotion;
+        c.tapSelect = tapSelect;
         System.arraycopy(groupOpacity, 0, c.groupOpacity, 0, groupOpacity.length);
         for (int i = 0; i < sizes.length; i++) {
             System.arraycopy(sizes[i], 0, c.sizes[i], 0, COUNT);

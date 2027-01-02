@@ -25,6 +25,7 @@ public final class TouchConfigHost {
             return;
         }
         geometry();
+        migrate(Files.createDirectory(root.resolve("migrate")));
         settings(Files.createDirectory(root.resolve("settings")));
         damage(Files.createDirectory(root.resolve("damage")));
         failedWrite(Files.createDirectory(root.resolve("failure")));
@@ -35,7 +36,7 @@ public final class TouchConfigHost {
         float gap = 2 * a.density;
         float[] t = g.targets;
         assert g.error == null : a.width + "x" + a.height + " " + g.error;
-        assert t.length == 36;
+        assert t.length == 40;
         for (int i = 0; i < t.length; i += 4) {
             float l = t[i] - t[i + 2] / 2, r = t[i] + t[i + 2] / 2;
             float top = t[i + 1] - t[i + 3] / 2, b = t[i + 1] + t[i + 3] / 2;
@@ -51,10 +52,31 @@ public final class TouchConfigHost {
                         top >= t[j + 1] + t[j + 3] / 2 + gap || b <= t[j + 1] - t[j + 3] / 2 - gap;
         }
         assert t[12] > t[24] && t[17] > t[21]; // never flip A/Y or B/X
+        int q = 4 * TouchConfig.QD;
+        float aim = 25 * a.density;
+        assert t[q] - t[q + 2] / 2 >= a.left + aim && t[q] + t[q + 2] / 2 <= a.width - a.right - aim;
+        assert t[q + 1] - t[q + 3] / 2 >= a.top + aim && t[q + 1] + t[q + 3] / 2 <= a.height - a.bottom - aim;
+        assert g.wheel != null && g.wheel.length == 4;
+        float pitch = g.wheel[2], sign = g.wheel[3];
+        assert pitch >= 48 * a.density && Math.abs(sign) == 1;
+        assert Math.hypot(g.wheel[0] - t[q], g.wheel[1] - t[q + 1]) <= 64 * a.density;
+        float rail = g.wheel[0] + 2 * pitch * sign;
+        assert (rail - t[q]) * sign >= (pitch + t[q + 2]) / 2 + gap;
+        float x = g.wheel[0] + pitch * sign / 2, y = g.wheel[1];
+        float l = x - pitch * 2, r = x + pitch * 2, top = y - pitch * 1.5f, b = y + pitch * 1.5f;
+        assert l >= a.left && r <= a.width - a.right && top >= a.top && b <= a.height - a.bottom;
+        assert l >= t[0] + t[2] / 2 + gap || r <= t[0] - t[2] / 2 - gap ||
+                top >= t[1] + t[3] / 2 + gap || b <= t[1] - t[3] / 2 - gap;
+        for (int i = 0; i < g.obstacles.length; i++) {
+            if (i == g.obstacles.length - 2) continue; // The modal wheel can cover the central play field.
+            Rect o = g.obstacles[i];
+            assert l >= o.right + gap || r <= o.left - gap || top >= o.bottom + gap || b <= o.top - gap;
+        }
     }
 
     private static void geometry() {
         int[][] sizes = {{568,320}, {640,360}, {800,375}, {960,432}, {1024,768}, {1280,800}};
+        double maxOffset = 0;
         int count = 0, fit = 0, rejected = 0;
         for (int[] size : sizes) for (int d = 1; d <= 4; d++) for (int rotation = 0; rotation < 2; rotation++) {
             int w = d * size[0], h = d * size[1];
@@ -72,19 +94,25 @@ public final class TouchConfigHost {
                 valid(g, a);
                 count++;
                 assert c.left == (g.targets[0] > w/2);
+                assert c.left == (g.targets[36] < w/2);
+                assert c.left == (g.wheel[3] == 1);
+                maxOffset = Math.max(maxOffset, Math.hypot(g.wheel[0] - g.targets[36], g.wheel[1] - g.targets[37]) / d);
                 for (int i = 0; i < TouchConfig.COUNT; i++)
                     TouchGeometry.move(c, a, i, g.targets[4*i], g.targets[4*i + 1]);
-                float[] anchored = TouchGeometry.solve(c, a).targets;
+                TouchGeometry fixed = TouchGeometry.solve(c, a);
+                float[] anchored = fixed.targets;
                 for (int i = 0; i < anchored.length; i++) assert Math.abs(anchored[i] - g.targets[i]) < .25;
                 for (int theme = 0; theme < 4; theme++) for (int mode = 0; mode < 3; mode++) {
                     c.mode = mode;
                     c.theme = theme;
                     c.analog = !c.analog;
+                    c.tapSelect = !c.tapSelect;
                     c.contrast = !c.contrast;
                     c.opacity = mode == 1 ? 20 : 100;
                     g = TouchGeometry.solve(c, a);
                     valid(g, a);
                     assert Arrays.equals(anchored, g.targets);
+                    assert Arrays.equals(fixed.wheel, g.wheel);
                 }
                 c.resetLayout();
                 for (int scale = 75; scale <= 150; scale++) {
@@ -103,6 +131,8 @@ public final class TouchConfigHost {
         assert count == 192 && fit + rejected == 14592 && fit > 0 && rejected > 0;
         System.out.println("PASS 192 preset layouts, 6 displays, 4 densities, both rotations/hands/presets, "
                 + "2304 theme/mode comparisons, anchor error <0.25 px");
+        System.out.println("PASS QD and wheel bounds, movement, safe edges, 25 dp slide, 48 dp cells, "
+                + "rail clear of QD, max preset wheel offset " + maxOffset + " dp");
         System.out.println("PASS 75-150% integer sweeps, " + fit + " fit, " + rejected + " rejected");
         TouchConfig c = new TouchConfig();
         assert TouchGeometry.solve(c, new TouchGeometry.Area(270, 140, 1, 0, 0, 0, 0, null)).error != null;
@@ -113,6 +143,11 @@ public final class TouchConfigHost {
         assert TouchGeometry.solve(c, STANDARD).error != null;
         c.resetLayout();
         valid(TouchGeometry.solve(c, STANDARD), STANDARD);
+        TouchGeometry.move(c, STANDARD, TouchConfig.QD, STANDARD.width - 28, 190);
+        assert TouchGeometry.solve(c, STANDARD).error.contains("25 dp");
+        TouchGeometry.move(c, STANDARD, TouchConfig.QD, 265, 235);
+        assert TouchGeometry.solve(c, STANDARD).error != null; // No nearby wheel clears movement.
+        assert TouchConfig.group(TouchConfig.QD) == TouchConfig.group(3);
         System.out.println("PASS impossible fit, nonfinite density, diagnostics, central exclusion and reset");
     }
 
@@ -123,6 +158,69 @@ public final class TouchConfigHost {
         } catch (IOException e) {
             assert !e.getMessage().isBlank();
         }
+    }
+
+    // Independent v1 writer. The old schema has no style flag or QD entry.
+    private static byte[] legacy(int flags) {
+        ByteBuffer b = ByteBuffer.allocate(353);
+        b.putInt(0x50544843).putInt(1).putLong(27);
+        b.put(new byte[]{2, 2, 84, 1, (byte) flags, 87, 42, 50, 93});
+        for (int profile = 0; profile < 4; profile++) {
+            for (int key = 0; key < 9; key++) {
+                b.put((byte) (86 + profile + key));
+                b.putFloat(key > 0 ? -1 : profile % 2 == 0 ? .06f : .94f);
+                b.putFloat(key > 0 ? -1 : .70f + profile * .01f);
+            }
+        }
+        CRC32 crc = new CRC32();
+        crc.update(b.array(), 0, b.position());
+        return b.putInt((int) crc.getValue()).array();
+    }
+
+    private static void migrate(Path root) throws Exception {
+        Path file = root.resolve(NAME), previous = root.resolve("touch-controls-v1.previous");
+        TouchStore s = new TouchStore(root.toFile());
+        Files.write(file, legacy(64));
+        assert !s.read().usable; // Unknown flag under the old schema, even with a valid CRC.
+        byte[] v1 = legacy(63);
+        Files.write(file, v1);
+        TouchStore.Result r = s.read();
+        assert r.usable && r.warning == null;
+        TouchConfig c = r.config;
+        assert c.revision == 27 && c.theme == 2 && c.mode == 2 && c.opacity == 84 && c.preset == 1;
+        assert c.left && c.analog && c.autoHide && c.haptics && c.contrast && c.reducedMotion && !c.tapSelect;
+        assert Arrays.equals(c.groupOpacity, new int[]{87, 42, 50, 93});
+        for (int profile = 0; profile < 4; profile++) {
+            for (int key = 0; key < 9; key++) {
+                assert c.sizes[profile][key] == 86 + profile + key;
+                assert c.anchors[profile][2 * key] == (key > 0 ? -1 : profile % 2 == 0 ? .06f : .94f);
+                assert c.anchors[profile][2 * key + 1] == (key > 0 ? -1 : .70f + profile * .01f);
+            }
+            assert c.sizes[profile][9] == (profile < 2 ? 100 : 125);
+            assert c.anchors[profile][18] == -1 && c.anchors[profile][19] == -1;
+        }
+        assert Arrays.equals(v1, Files.readAllBytes(file)) && !Files.exists(previous);
+        TouchConfig draft = c.copy();
+        draft.tapSelect = true;
+        TouchGeometry g = TouchGeometry.solve(draft, STANDARD);
+        valid(g, STANDARD);
+        TouchGeometry.move(draft, STANDARD, TouchConfig.QD, g.targets[36] + 1, g.targets[37]);
+        assert draft.positions()[18] > 0;
+        Files.createDirectory(previous);
+        reject(s, draft, STANDARD, false);
+        assert Arrays.equals(v1, Files.readAllBytes(file));
+        Files.delete(previous);
+        assert s.apply(draft, STANDARD, false).config.revision == 28;
+        reject(s, c, STANDARD, false);
+        assert Arrays.equals(v1, Files.readAllBytes(previous));
+        byte[] v2 = Files.readAllBytes(file);
+        assert v2.length == 389 && ByteBuffer.wrap(v2).getInt(4) == 2 && v2[20] == 127;
+        TouchConfig reload = new TouchStore(root.toFile()).read().config;
+        assert reload.tapSelect && reload.revision == 28;
+        assert Arrays.deepEquals(draft.sizes, reload.sizes) && Arrays.deepEquals(draft.anchors, reload.anchors);
+        assert Arrays.equals(draft.groupOpacity, reload.groupOpacity);
+        System.out.println("PASS v1 migration, 4 profiles and flags, no writes on read or failed Apply, "
+                + "v2 QD style/anchor, exact v1 backup, stale revision rejection");
     }
 
     private static void settings(Path root) throws Exception {
@@ -187,7 +285,7 @@ public final class TouchConfigHost {
         s.apply(c, STANDARD, false);
         Path file = root.resolve(NAME);
         byte[] good = Files.readAllBytes(file);
-        assert good.length == 353;
+        assert good.length == 389;
         byte[] nan = good.clone();
         ByteBuffer.wrap(nan).putFloat(26, Float.NaN);
         CRC32 crc = new CRC32();
@@ -196,7 +294,7 @@ public final class TouchConfigHost {
         byte[] bad = good.clone();
         bad[20] ^= 1;
         byte[] future = Arrays.copyOf(good, 4096);
-        ByteBuffer.wrap(future).putInt(4, 2);
+        ByteBuffer.wrap(future).putInt(4, 3);
         TouchConfig damaged = null;
         for (byte[] bytes : new byte[][]{bad, nan, new byte[0], Arrays.copyOf(good, 52), future}) {
             Files.write(file, bytes);

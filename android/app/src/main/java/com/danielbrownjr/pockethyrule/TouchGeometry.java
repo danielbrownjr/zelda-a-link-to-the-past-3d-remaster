@@ -5,7 +5,7 @@ import java.util.Arrays;
 
 /** Surface-local pixels, fixed top-left origin. Publish the complete result as one snapshot. */
 final class TouchGeometry {
-    private static final String[] NAMES = {"Movement", "Select", "Start", "A", "B", "X", "Y", "L", "R"};
+    private static final String[] NAMES = {"Movement", "Select", "Start", "A", "B", "X", "Y", "L", "R", "Quick Draw"};
 
     static final class Area {
         final int width, height, left, top, right, bottom;
@@ -33,13 +33,16 @@ final class TouchGeometry {
         }
     }
 
-    // Nine consecutive center X, center Y, full width, full height entries.
+    // Ten consecutive center X, center Y, full width, full height entries.
     // Order is shared with the native router. The editor can inspect a rejected layout.
     final float[] targets;
+    // Modal 3x3 grid with an inward rail. Center X/Y, cell pitch in pixels, rail sign.
+    final float[] wheel;
     final Rect[] obstacles;
     final String error;
 
-    private TouchGeometry(float[] targets, Rect[] obstacles, String error) {
+    private TouchGeometry(float[] targets, float[] wheel, Rect[] obstacles, String error) {
+        this.wheel = wheel;
         this.targets = targets;
         this.obstacles = obstacles;
         this.error = error;
@@ -47,7 +50,7 @@ final class TouchGeometry {
 
     static TouchGeometry solve(TouchConfig c, Area a) {
         if (a == null || !a.valid() || c == null || !c.valid()) {
-            return new TouchGeometry(new float[4 * TouchConfig.COUNT], new Rect[0],
+            return new TouchGeometry(new float[4 * TouchConfig.COUNT], null, new Rect[0],
                     "Check the control values and turn the screen to landscape.");
         }
         Rect[] reserved = reserve(a);
@@ -92,7 +95,7 @@ final class TouchGeometry {
             int width;
             if (i == 0) width = compact ? 136 : 168;
             else if (i <= 2) width = compact ? 72 : 96;
-            else if (i <= 6) width = compact ? 48 : 56;
+            else if (TouchConfig.group(i) == 2) width = compact ? 48 : 56;
             else width = compact ? 56 : 76;
             int height = i == 0 || TouchConfig.group(i) == 2 ? width : 48;
             t[i * 4 + 2] = Math.max(48, width * scale) * d;
@@ -106,7 +109,111 @@ final class TouchGeometry {
             t[i] = a.left + t[i + 2] / 2 + anchors[i / 2] * (a.width - a.left - a.right - t[i + 2]);
             t[i + 1] = a.top + t[i + 3] / 2 + anchors[i / 2 + 1] * (a.height - a.top - a.bottom - t[i + 3]);
         }
-        return new TouchGeometry(t, reserved, validate(t, a, reserved));
+        int q = 4 * TouchConfig.QD;
+        float sign = c.left ? 1 : -1;
+        if (anchors[2 * TouchConfig.QD] < 0) {
+            // Start above the inward face button, on X's row. Keep a visible
+            // target for editing even if no legal automatic position exists.
+            t[q] = c.left ? t[12] : t[24];
+            t[q + 1] = t[21];
+            float[] point = nearest(t, a, reserved, false, sign, t[q + 2], t[q + 3], t[q], t[q + 1]);
+            if (point == null)
+                return new TouchGeometry(t, null, reserved, "No room for Quick Draw. Reduce key sizes or reset this layout.");
+            t[q] = point[0];
+            t[q + 1] = point[1];
+        }
+        String error = validate(t, a, reserved);
+        if (error != null) return new TouchGeometry(t, null, reserved, error);
+        // The wheel is modal. Only the movement thumb and persistent exclusions
+        // must stay clear. Prefer the initiating position over larger artwork.
+        float[] wheel = null;
+        float distance = Float.POSITIVE_INFINITY;
+        for (int dp = compact ? 48 : c.preset == TouchConfig.TABLET ? 60 : 54; dp >= 48; dp -= 6) {
+            float pitch = dp * d;
+            float[] point = nearest(t, a, reserved, true, sign, 4 * pitch, 3 * pitch,
+                    t[q] + sign * pitch / 2, t[q + 1]);
+            if (point == null) continue;
+            float x = point[0] - sign * pitch / 2, y = point[1];
+            float offset = (float) Math.hypot(x - t[q], y - t[q + 1]);
+            if (offset < distance) {
+                distance = offset;
+                wheel = new float[]{x, y, pitch, sign};
+            }
+            if (distance < 1) break;
+        }
+        if (wheel == null || distance > 64 * d)
+            error = "Move Quick Draw closer to the action keys or reset the layout.";
+        return new TouchGeometry(t, wheel, reserved, error);
+    }
+
+    // Solve a nearest free center against axis-aligned exclusions. After inflating
+    // each obstacle by the half-extents, each nearest coordinate is either the
+    // requested coordinate, a safe boundary or an inflated obstacle edge.
+    private static float[] nearest(float[] t, Area a, Rect[] reserved, boolean modal, float sign,
+            float width, float height, float x, float y) {
+        // Leave an extra quarter dp for float rounding on anchor round trips.
+        float margin = (modal ? .25f : 25.25f) * a.density;
+        float left = a.left + margin + width / 2, top = a.top + margin + height / 2;
+        float right = a.width - a.right - margin - width / 2;
+        float bottom = a.height - a.bottom - margin - height / 2;
+        float gap = 2.25f * a.density;
+        if (modal) {
+            // The inner rail starts one pitch from the full rectangle's center.
+            // Keep it clear of every possible QD down point.
+            int q = 4 * TouchConfig.QD;
+            float clearance = width / 4 - t[q + 2] / 2 - gap;
+            if (sign < 0) right = Math.min(right, t[q] + clearance);
+            else left = Math.max(left, t[q] - clearance);
+        } else {
+            // Automatic placement must stay on the action thumb's side.
+            if (sign < 0) left = Math.max(left, a.width / 2f + width / 2);
+            else right = Math.min(right, a.width / 2f - width / 2);
+        }
+        if (left > right || top > bottom) return null;
+        int keys = modal ? 1 : TouchConfig.QD;
+        int n = reserved.length + keys;
+        float[] xs = new float[1 + 2 * n], ys = new float[xs.length];
+        xs[0] = clamp(x, left, right);
+        ys[0] = clamp(y, top, bottom);
+        int end = 1;
+        for (int i = 0; i < n; i++) {
+            if (i < keys) {
+                int j = 4 * i;
+                float dx = (width + t[j + 2]) / 2 + gap, dy = (height + t[j + 3]) / 2 + gap;
+                xs[end] = t[j] - dx;
+                xs[end + 1] = t[j] + dx;
+                ys[end] = t[j + 1] - dy;
+                ys[end + 1] = t[j + 1] + dy;
+            } else {
+                int j = i - keys;
+                if (modal && j == reserved.length - 2) continue; // central play field
+                Rect r = reserved[j];
+                if (r.left >= r.right || r.top >= r.bottom) continue;
+                xs[end] = r.left - width / 2 - gap;
+                xs[end + 1] = r.right + width / 2 + gap;
+                ys[end] = r.top - height / 2 - gap;
+                ys[end + 1] = r.bottom + height / 2 + gap;
+            }
+            end += 2;
+        }
+        float best = Float.POSITIVE_INFINITY;
+        float[] point = null;
+        for (int i = 0; i < end; i++) {
+            float px = xs[i];
+            if (px < left || px > right) continue;
+            candidate: for (int j = 0; j < end; j++) {
+                float py = ys[j];
+                if (py < top || py > bottom) continue;
+                float score = (px - x) * (px - x) + (py - y) * (py - y);
+                if (score >= best) continue;
+                for (int k = 1; k < end; k += 2)
+                    if (px > xs[k] && px < xs[k + 1] && py > ys[k] && py < ys[k + 1]) continue candidate;
+                best = score;
+                point = new float[]{px, py};
+                if (i == 0 && j == 0) return point;
+            }
+        }
+        return point;
     }
 
     private static float clamp(float value, float low, float high) {
@@ -192,6 +299,10 @@ final class TouchGeometry {
                     x + w / 2 <= a.width - a.right && y - h / 2 >= a.top &&
                     y + h / 2 <= a.height - a.bottom))
                 return name + " needs more space. Reduce its size or reset this layout.";
+            float aim = 25 * a.density;
+            if (i == 4 * TouchConfig.QD && (x - w / 2 < a.left + aim || x + w / 2 > a.width - a.right - aim ||
+                    y - h / 2 < a.top + aim || y + h / 2 > a.height - a.bottom - aim))
+                return "Move Quick Draw at least 25 dp from the safe edges to leave room to slide.";
             for (Rect r : reserved) {
                 if (r.left < r.right && r.top < r.bottom &&
                         x + w / 2 + gap > r.left && x - w / 2 - gap < r.right &&

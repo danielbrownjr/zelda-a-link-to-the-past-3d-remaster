@@ -32,6 +32,7 @@ public final class TouchConfigTest {
         draft.scales()[3] = 105;
         draft.theme = 3;
         draft.reducedMotion = true;
+        draft.tapSelect = true;
         TouchStore.Result applied = engine.apply(draft, landscape(), false);
         draft.scales()[3] = 89;
         assertEquals(105, applied.config.scales()[3]);
@@ -42,6 +43,8 @@ public final class TouchConfigTest {
         assertEquals(TouchConfig.INVISIBLE, fresh.mode);
         assertEquals(105, fresh.scales()[3]);
         assertTrue(fresh.reducedMotion);
+        assertTrue(fresh.tapSelect);
+        assertFalse(old.tapSelect);
         assertEquals(3, fresh.theme);
         assertEquals(1, fresh.revision);
     }
@@ -75,6 +78,9 @@ public final class TouchConfigTest {
         TouchGeometry old = TouchGeometry.solve(c, a);
         assertNull(old.error);
         assertTrue(old.targets[0] < a.width / 2f);
+        assertTrue(old.wheel[2] >= 48 * a.density);
+        assertEquals(-1f, old.wheel[3], 0f);
+        assertTrue(old.targets[4 * TouchConfig.QD] > a.width / 2f);
         TouchGeometry.move(c, a, 0, old.targets[0] + 5, old.targets[1] - 3);
         TouchGeometry moved = TouchGeometry.solve(c, a);
         assertNull(moved.error);
@@ -87,6 +93,8 @@ public final class TouchConfigTest {
         TouchGeometry opposite = TouchGeometry.solve(c, a);
         assertNull(opposite.error);
         assertTrue(opposite.targets[0] > a.width / 2f);
+        assertEquals(1f, opposite.wheel[3], 0f);
+        assertTrue(opposite.targets[4 * TouchConfig.QD] < a.width / 2f);
         c.left = false;
         assertArrayEquals(moved.targets, TouchGeometry.solve(c, a).targets, 0f);
     }

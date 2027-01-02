@@ -28,7 +28,7 @@ final class TouchPreview extends View {
         tile(454, 2, 320, 320), tile(2, 870, 192, 84), tile(786, 782, 192, 84),
         tile(326, 458, 128, 128), tile(458, 458, 128, 128), tile(590, 458, 128, 128),
         tile(722, 458, 128, 128), tile(2, 782, 192, 84), tile(198, 782, 192, 84),
-        tile(2, 454, 320, 320), tile(454, 326, 128, 128)
+        tile(854, 458, 128, 128), tile(2, 454, 320, 320), tile(454, 326, 128, 128)
     };
     private static Rect tile(int x, int y, int w, int h) { return new Rect(x, y, x + w, y + h); }
 
@@ -120,8 +120,9 @@ final class TouchPreview extends View {
         // fades. With source-over, opacity + boost * (1 - opacity) reaches 90%.
         int alpha = paint.getAlpha();
         float opacity = alpha / 255f;
-        if (index >= 1 && index <= 8 && opacity < .90f) {
-            float halfW = box.width() * (index <= 2 ? .31f : index <= 6 ? .175f : .09f);
+        if (index >= 1 && index <= TouchConfig.QD && opacity < .90f) {
+            float halfW = box.width() * (index == TouchConfig.QD ? .28f :
+                    index <= 2 ? .31f : index <= 6 ? .175f : .09f);
             float halfH = box.height() * (index <= 2 ? .17f : .22f);
             canvas.save();
             canvas.clipRect(x - halfW, y - halfH, x + halfW, y + halfH);
@@ -183,8 +184,8 @@ final class TouchPreview extends View {
                         255f * config.opacity * config.groupOpacity[TouchConfig.group(i)] / 10000)));
                 if (i == 0 && config.analog) {
                     float d = Math.min(w, h);
-                    plate(canvas, 9, x, y, d, d);
-                    plate(canvas, 10, x, y, .48f * d, .48f * d);
+                    plate(canvas, 10, x, y, d, d);
+                    plate(canvas, 11, x, y, .48f * d, .48f * d);
                 } else {
                     plate(canvas, i, x, y, w, h);
                 }

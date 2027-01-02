@@ -19,9 +19,10 @@ import java.util.zip.CRC32;
 final class TouchStore {
     private static final Object MUTEX = new Object();
     private static final int MAGIC = 0x50544843; // PTHC
-    private static final int SCHEMA = 1;
+    private static final int SCHEMA = 2;
+    private static final int V1_COUNT = 9, V1_SIZE = 353;
     // Big endian. Header, revision, five option bytes, four group opacities,
-    // four profiles of nine (scale, horizontal travel, vertical travel), CRC32.
+    // four profiles of ten (scale, horizontal travel, vertical travel), CRC32.
     private static final int SIZE = 8 + 8 + 5 + 4 + 4 * TouchConfig.COUNT * 9 + 4;
     private final Path file, previous, lock;
 
@@ -39,6 +40,7 @@ final class TouchStore {
 
     TouchStore(File filesDir) {
         Path root = filesDir.toPath();
+        // Keep the same record, revision sequence and lock across schema upgrades.
         file = root.resolve("touch-controls-v1.bin");
         previous = root.resolve("touch-controls-v1.previous");
         lock = root.resolve("touch-controls.lock");
@@ -76,7 +78,8 @@ final class TouchStore {
                     StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
                     FileLock held = channel.lock()) {
                 if (!held.isValid()) throw new IOException("Lock unavailable");
-                Result saved = load();
+                byte[] raw = bytes(file);
+                Result saved = load(raw);
                 if (draft == null) return saved;
                 if (draft.revision != saved.config.revision)
                     throw new Invalid("Controls changed in another window. Reload before applying.");
@@ -86,7 +89,7 @@ final class TouchStore {
                 if (saved.usable) {
                     if (draft.revision >= Long.MAX_VALUE - 1)
                         throw new Invalid("No more revisions available. Keep the current settings.");
-                    if (draft.revision != 0) publish(previous, encode(saved.config));
+                    if (draft.revision != 0) publish(previous, raw);
                     draft.revision++;
                 } else {
                     // Recovery is explicit. Preserve even unknown, longer future files.
@@ -123,8 +126,7 @@ final class TouchStore {
         }
     }
 
-    private Result load() throws IOException {
-        byte[] raw = bytes(file);
+    private Result load(byte[] raw) throws IOException {
         TouchConfig c = decode(raw);
         if (c != null) return new Result(c, null, true);
         byte[] backup = bytes(previous);
@@ -155,7 +157,7 @@ final class TouchStore {
 
     private static int checksum(byte[] raw) {
         CRC32 crc = new CRC32();
-        crc.update(raw, 0, SIZE - 4);
+        crc.update(raw, 0, raw.length - 4);
         return (int) crc.getValue();
     }
 
@@ -164,7 +166,8 @@ final class TouchStore {
         b.putInt(MAGIC).putInt(SCHEMA).putLong(c.revision);
         b.put((byte) c.mode).put((byte) c.theme).put((byte) c.opacity).put((byte) c.preset);
         b.put((byte) ((c.left ? 1 : 0) | (c.analog ? 2 : 0) | (c.autoHide ? 4 : 0) |
-                (c.haptics ? 8 : 0) | (c.contrast ? 16 : 0) | (c.reducedMotion ? 32 : 0)));
+                (c.haptics ? 8 : 0) | (c.contrast ? 16 : 0) | (c.reducedMotion ? 32 : 0) |
+                (c.tapSelect ? 64 : 0)));
         for (int opacity : c.groupOpacity) b.put((byte) opacity);
         for (int i = 0; i < c.sizes.length; i++) {
             for (int j = 0; j < TouchConfig.COUNT; j++) {
@@ -176,9 +179,14 @@ final class TouchStore {
     }
 
     private static TouchConfig decode(byte[] raw) {
-        if (raw == null || raw.length != SIZE) return null;
+        if (raw == null || (raw.length != SIZE && raw.length != V1_SIZE)) return null;
         ByteBuffer b = ByteBuffer.wrap(raw);
-        if (b.getInt() != MAGIC || b.getInt() != SCHEMA || b.getInt(SIZE - 4) != checksum(raw)) return null;
+        boolean legacy = raw.length == V1_SIZE;
+        if (b.getInt() != MAGIC || b.getInt() != (legacy ? 1 : SCHEMA) ||
+                b.getInt(raw.length - 4) != checksum(raw)) return null;
+        // A v1 read leaves the new QD target on automatic placement in each profile.
+        // Only Apply writes v2, keeping the original bytes in the previous record.
+        int count = legacy ? V1_COUNT : TouchConfig.COUNT;
         TouchConfig c = new TouchConfig();
         c.revision = b.getLong();
         if (c.revision < 1 || c.revision >= Long.MAX_VALUE - 1) return null;
@@ -187,16 +195,17 @@ final class TouchStore {
         c.opacity = b.get() & 255;
         c.preset = b.get() & 255;
         int flags = b.get() & 255;
-        if (flags > 63) return null;
+        if (flags > (legacy ? 63 : 127)) return null;
         c.left = (flags & 1) != 0;
         c.analog = (flags & 2) != 0;
         c.autoHide = (flags & 4) != 0;
         c.haptics = (flags & 8) != 0;
         c.contrast = (flags & 16) != 0;
         c.reducedMotion = (flags & 32) != 0;
+        c.tapSelect = (flags & 64) != 0;
         for (int i = 0; i < c.groupOpacity.length; i++) c.groupOpacity[i] = b.get() & 255;
         for (int i = 0; i < c.sizes.length; i++) {
-            for (int j = 0; j < TouchConfig.COUNT; j++) {
+            for (int j = 0; j < count; j++) {
                 c.sizes[i][j] = b.get() & 255;
                 c.anchors[i][2 * j] = b.getFloat();
                 c.anchors[i][2 * j + 1] = b.getFloat();

@@ -25,8 +25,8 @@ final class TouchEditor extends LinearLayout implements TouchPreview.Drag {
     }
 
     private static final String[] TABS = {"Mode", "Style", "Layout", "Access"};
-    private static final String[] TARGETS = {"Movement", "Select", "Start", "A", "B", "X", "Y", "L", "R"};
-    private static final String[] GROUPS = {"Movement", "Start and Select", "Face buttons", "Shoulders"};
+    private static final String[] TARGETS = {"Movement", "Select", "Start", "A", "B", "X", "Y", "L", "R", "Quick Draw"};
+    private static final String[] GROUPS = {"Movement", "Start and Select", "Face buttons and QD", "Shoulders"};
     private static final String[] THEMES = {"Royal Relic", "Woodland Runecraft", "Moonlit Arcana", "Clear Ink"};
     private static final int LAYOUT = 2;
     private static final int NONE = 0, HIDE = 1, RESTORE = 2;
@@ -379,7 +379,7 @@ final class TouchEditor extends LinearLayout implements TouchPreview.Drag {
         for (int i = 0; i < tabs.length; i++) choose(tabs[i], TABS[i], page == i);
         if (confirm == HIDE) {
             heading("Invisible touch regions");
-            hint("The outlined areas still respond. The artwork will vanish during play.");
+            hint("The outlined areas still respond. Buttons disappear during play. The item wheel stays visible while open.");
             hint("Use Menu or system Back, then Touch controls, Visible and Apply. The launcher also has Touch controls.");
             action("Go back", this::back);
             action("Apply Invisible", this::apply);
@@ -415,10 +415,17 @@ final class TouchEditor extends LinearLayout implements TouchPreview.Drag {
             tools.addView(choice(names[mode], draft.mode == mode, () -> draft.mode = mode), params(FILL, WRAP));
         }
         hint(switch (draft.mode) {
-            case TouchConfig.INVISIBLE -> "Only this preview shows the touch regions. Menu or Back restores access.";
+            case TouchConfig.INVISIBLE -> "The item wheel still appears when opened. Menu or Back restores access.";
             case TouchConfig.DISABLED -> "Game touches are off. Menu and Back still work. Choose Visible and Apply to restore controls.";
             default -> "Show controls and accept touches when gameplay touch is enabled.";
         });
+        heading("Quick Draw");
+        pair("Gesture", "Tap selection", draft.tapSelect, () -> draft.tapSelect = !draft.tapSelect);
+        hint(draft.tapSelect
+                ? "Tap QD to open the wheel. Tap an item to equip, Swap for the last item or the center to cancel. " +
+                    "Use the arrows to change pages."
+                : "Tap QD to swap recent items. Hold for 250 ms, slide toward an item and release. " +
+                    "Return to your start to cancel. Release on a page arrow, then tap an item.");
         action("Restore defaults", this::defaults);
     }
 
@@ -499,6 +506,11 @@ final class TouchEditor extends LinearLayout implements TouchPreview.Drag {
         pair("Right hand", "Left hand", draft.left, () -> draft.left = !draft.left);
         pair("D-pad", "Analog", draft.analog, () -> draft.analog = !draft.analog);
         hint("Drag a target or choose it below. Gold areas are reserved. Preview only.");
+        action("Choose Quick Draw", () -> {
+            target = TouchConfig.QD;
+            grouped = false;
+            panel(false);
+        });
         heading("Adjust " + TARGETS[target]);
         LinearLayout which = row();
         share(which, button("Previous", () -> selectStep(-1)));

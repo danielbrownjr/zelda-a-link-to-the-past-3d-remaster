@@ -205,8 +205,46 @@ public final class TouchEditorTest implements TouchEditor.Listener {
         assertEquals(-1, original.positions()[0], 0);
     }
 
+    @Test public void quickDrawStyleAndTargetSupportDragUndoAndNamedAdjustments() {
+        open();
+        assertTrue(get("Gesture").isSelected());
+        click("Tap selection");
+        assertTrue(editor.draft().tapSelect);
+        click("Undo");
+        assertFalse(editor.draft().tapSelect);
+        click("Tap selection");
+        click("Layout");
+        click("Full size preview");
+        View preview = get("Preview");
+        int q = TouchConfig.QD;
+        float[] t = TouchGeometry.solve(original, area).targets;
+        float x = t[4 * q], y = t[4 * q + 1];
+        send(preview, MotionEvent.ACTION_DOWN, x, y);
+        send(preview, MotionEvent.ACTION_MOVE, x - 70, y);
+        send(preview, MotionEvent.ACTION_UP, x - 70, y);
+        click("Done");
+        assertNotNull(get("Adjust Quick Draw"));
+        click("Next");
+        assertNotNull(get("Adjust Movement"));
+        click("Choose Quick Draw");
+        click("Left");
+        SeekBar size = (SeekBar)get("Size");
+        int key = KeyEvent.KEYCODE_DPAD_RIGHT;
+        assertTrue(size.onKeyDown(key, new KeyEvent(KeyEvent.ACTION_DOWN, key)));
+        assertEquals(101, editor.draft().scales()[q]);
+        assertEquals(100, editor.draft().scales()[3]);
+        click("Left hand");
+        assertEquals(-1, editor.draft().positions()[2 * q], 0);
+        click("Right hand");
+        click("Apply");
+        assertTrue(applied.tapSelect);
+        assertFalse(original.tapSelect);
+        assertEquals(-1, original.positions()[2 * q], 0);
+        assertEquals(x - 71, TouchGeometry.solve(applied, area).targets[4 * q], .5);
+    }
+
     @Test public void previewSamplesEveryThemeAtPackedBounds() throws Exception {
-        String order = "Dpad Select Start A B X Y L R StickBase StickCap";
+        String order = "Dpad Select Start A B X Y L R QD StickBase StickCap";
         int count = 0;
         for (String line : Files.readAllLines(Path.of("../touch-art/atlas.csv"))) {
             String[] row = line.split(",");
