@@ -60,11 +60,20 @@ final class TouchGeometry {
         return layout(c, a, reserved, compact);
     }
 
+    // Classic counters use the top of the game picture. HD-2D centers
+    // 224 rows at an integer pixel scale (hd2d/shaders.h). Its counter
+    // strip extends 32 scaled rows below that origin, including the clock.
+    static int hudBottom(int height) {
+        int scale = Math.max(1, height / 224);
+        int counters = (height - 224 * scale) / 2 + 32 * scale + 1;
+        return Math.max(Math.round(.19f * height), counters);
+    }
+
     private static Rect[] reserve(Area a) {
         Rect[] r = Arrays.copyOf(a.exclusions, a.exclusions.length + 3);
         int i = a.exclusions.length;
         int center = a.width / 2;
-        int hud = Math.round(.19f * a.height);
+        int hud = hudBottom(a.height);
         int notice = Math.round(.86f * a.height);
         int half = Math.round(Math.min(.13f * a.width, .30f * a.height));
         int text = Math.round(Math.min(.16f * a.width, .33f * a.height));
@@ -81,7 +90,7 @@ final class TouchGeometry {
             // Compact tablet presets use the phone footprint at their default 125%.
             float scale = c.scales()[i] / (compact && c.preset == TouchConfig.TABLET ? 125f : 100f);
             int width;
-            if (i == 0) width = compact ? 144 : 168;
+            if (i == 0) width = compact ? 136 : 168;
             else if (i <= 2) width = compact ? 72 : 96;
             else if (i <= 6) width = compact ? 48 : 56;
             else width = compact ? 56 : 76;
@@ -136,6 +145,10 @@ final class TouchGeometry {
             if (r.top >= a.height / 2 && near < reach + radius + gap && far > reach - radius - gap)
                 bottom = Math.min(bottom, r.top - gap);
         }
+        // Compact diamonds can close the vertical gap. The outer
+        // keys stay a full button and gap away from the inner column.
+        float vertical = compact ? step - 8 * d : step;
+        if (!movement) radius = vertical + button / 2;
         float depth = large ? 155 : movement ? 121 : 126;
         float y = clamp(a.height - a.bottom - depth * d, top + rowHeight + gap + radius, bottom - radius);
         float row = clamp(y - radius - rowHeight / 2 - 14 * d, top + rowHeight / 2,
@@ -150,10 +163,10 @@ final class TouchGeometry {
             t[1] = y;
         } else {
             // Mirror the entire grip, never the letters or face-button order.
-            t[12] = x + step; t[13] = y;        // A
-            t[16] = x;        t[17] = y + step; // B
-            t[20] = x;        t[21] = y - step; // X
-            t[24] = x - step; t[25] = y;        // Y
+            t[12] = x + step; t[13] = y;            // A
+            t[16] = x;        t[17] = y + vertical; // B
+            t[20] = x;        t[21] = y - vertical; // X
+            t[24] = x - step; t[25] = y;            // Y
         }
     }
 

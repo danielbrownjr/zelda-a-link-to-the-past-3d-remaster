@@ -138,6 +138,10 @@ public final class TouchRecoveryTest {
             TouchBounds.positionMenu(open);
             frame();
             assertTrue(open.getWidth() >= 48 && open.getHeight() >= 48);
+            TouchGeometry.Area measured = TouchBounds.measure(a.findViewById(android.R.id.content), open);
+            assertEquals(1, measured.exclusions.length);
+            assertTrue(measured.exclusions[0].top >= TouchGeometry.hudBottom(measured.height));
+            assertTrue(measured.exclusions[0].bottom < measured.height / 2);
             assertTrue(open.isClickable() && open.getContentDescription().toString().contains("Menu"));
             TouchStore store = new TouchStore(a.getFilesDir());
             for (int mode : new int[]{TouchConfig.DISABLED, TouchConfig.INVISIBLE, TouchConfig.VISIBLE}) {

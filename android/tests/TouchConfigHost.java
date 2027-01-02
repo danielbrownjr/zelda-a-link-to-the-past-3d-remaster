@@ -40,6 +40,9 @@ public final class TouchConfigHost {
             float l = t[i] - t[i + 2] / 2, r = t[i] + t[i + 2] / 2;
             float top = t[i + 1] - t[i + 3] / 2, b = t[i + 1] + t[i + 3] / 2;
             assert l >= a.left && r <= a.width - a.right && top >= a.top && b <= a.height - a.bottom;
+            int hs = Math.max(1, a.height / 224);
+            assert top >= Math.round(.19f * a.height);
+            assert top > (a.height - 224 * hs) / 2 + 32 * hs;
             assert t[i + 2] >= 48 * a.density && t[i + 3] >= 48 * a.density;
             for (Rect o : g.obstacles)
                 assert l >= o.right + gap || r <= o.left - gap || top >= o.bottom + gap || b <= o.top - gap;
@@ -57,7 +60,7 @@ public final class TouchConfigHost {
             int w = d * size[0], h = d * size[1];
             Rect[] blocked = {new Rect(8*d, 8*d, 108*d, 44*d),
                     new Rect(12*d, h - 40*d, 98*d, h - 12*d),
-                    new Rect(w/2 - 32*d, 0, w/2 + 32*d, 48*d),
+                    new Rect(w/2 - 32*d, TouchGeometry.hudBottom(h), w/2 + 32*d, TouchGeometry.hudBottom(h) + 48*d),
                     new Rect(w - 130*d, h - 40*d, w - 8*d, h - 8*d)};
             TouchGeometry.Area a = new TouchGeometry.Area(w, h, d, (rotation == 0 ? 32 : 8)*d, 10*d,
                     (rotation == 0 ? 8 : 32)*d, 18*d, blocked);

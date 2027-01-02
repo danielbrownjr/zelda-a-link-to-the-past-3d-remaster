@@ -2,6 +2,8 @@ package com.danielbrownjr.pockethyrule;
 
 import android.app.Activity;
 import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
@@ -70,7 +72,9 @@ final class TouchBounds {
         TouchGeometry.Area area = measure(a.findViewById(android.R.id.content));
         int cx = (area.width + area.left - area.right) / 2;
         int dx = Math.round(32 * area.density);
-        Rect menu = new Rect(cx - dx, area.top, cx + dx, area.top + Math.round(48 * area.density));
+        int h = Math.round(48 * area.density);
+        int y = menuTop(area, h);
+        Rect menu = new Rect(cx - dx, y, cx + dx, y + h);
         return new TouchGeometry.Area(area.width, area.height, area.density, area.left, area.top,
                 area.right, area.bottom, new Rect[]{menu});
     }
@@ -87,7 +91,9 @@ final class TouchBounds {
         button.setMinWidth(Math.round(64 * density));
         button.setMinHeight(Math.round(48 * density));
         button.setPadding(Math.round(6 * density), 0, Math.round(6 * density), 0);
-        button.setBackgroundColor(0xda092d29);
+        // Keep the full tap box, but limit the ink to the label and its rim.
+        int inset = Math.round(6 * density);
+        button.setBackground(new InsetDrawable(new ColorDrawable(0xda092d29), 0, inset, 0, inset));
         button.setOnClickListener(v -> open.run());
         // Do not take D-pad focus away from SDL. TalkBack can still activate the button.
         button.setFocusable(false);
@@ -96,10 +102,15 @@ final class TouchBounds {
         return button;
     }
 
+    private static int menuTop(TouchGeometry.Area area, int h) {
+        return Math.max(area.top, Math.min(TouchGeometry.hudBottom(area.height),
+                area.height - area.bottom - h));
+    }
+
     static void positionMenu(View button) {
         View content = (View)button.getParent();
         TouchGeometry.Area area = measure(content);
         button.setTranslationX((area.left - area.right) / 2f);
-        button.setTranslationY(area.top);
+        button.setTranslationY(menuTop(area, button.getHeight()));
     }
 }
