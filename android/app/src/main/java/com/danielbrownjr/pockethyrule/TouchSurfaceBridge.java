@@ -40,6 +40,9 @@ final class TouchSurfaceBridge {
         return gameplay && transport.available() ? new TouchSurfaceBridge(transport) : null;
     }
 
+    // Installed only in integration builds. Runtime Disabled delegates to SDL.
+    static TouchSurfaceBridge session() { return new TouchSurfaceBridge(NATIVE); }
+
     private final Transport transport;
     private final int[] ids = new int[MAX_CONTACTS];
     private final float[] x = new float[MAX_CONTACTS], y = new float[MAX_CONTACTS];

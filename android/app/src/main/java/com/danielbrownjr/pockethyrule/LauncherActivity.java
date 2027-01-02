@@ -37,6 +37,9 @@ public final class LauncherActivity extends Activity {
     private static final int SETTINGS = View.generateViewId(), AUDIO = View.generateViewId();
     private static final int GRAPHICS = View.generateViewId(), BACK = View.generateViewId();
     private static final int EXPORT = View.generateViewId(), SPRITE = View.generateViewId();
+    private static final int TOUCH = View.generateViewId();
+    private TouchSettings touchSettings;
+    private String touchStatus = "";
     private static final String MUTE = "mute";
     private final ExecutorService transfers = Executors.newSingleThreadExecutor();
     private final ArrayList<Button> actions = new ArrayList<>();
@@ -102,6 +105,12 @@ public final class LauncherActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        readTouchStatus();
+        if (work.touchDraft != null) {
+            content.post(() -> {
+                if (!isDestroyed() && work.touchDraft != null) openTouch();
+            });
+        }
         getSystemService(InputManager.class).registerInputDeviceListener(secret, null);
         // Returning from the sprite picker alone must not start game cleanup or save migration.
         if (!launching && picker == 0 && (!spriteReturn || work.status == AppStorage.AssetStatus.CHECKING))
@@ -128,6 +137,10 @@ public final class LauncherActivity extends Activity {
     @Override public Object onRetainNonConfigurationInstance() { return work; }
 
     @Override protected void onDestroy() {
+        if (touchSettings != null) {
+            if (isChangingConfigurations()) work.touchDraft = touchSettings.draft();
+            touchSettings.close();
+        }
         transfers.shutdown();
         work.render = null;
         if (!isChangingConfigurations()) work.close();
@@ -391,6 +404,7 @@ public final class LauncherActivity extends Activity {
             text(work.spriteMessage == null
                     ? "Choose a .zspr file. You select the character separately for each save in Look of Link."
                     : work.spriteMessage, 14, work.spriteMessage == null ? R.color.hyrule_muted : R.color.hyrule_focus);
+            action(TOUCH, "Touch controls" + touchStatus, this::openTouch);
             action(BACK, "Back", () -> showSettings(false));
             if (exportMessage != null) text(exportMessage, 14, R.color.hyrule_focus);
             if (notice != null) text(notice, 14, R.color.hyrule_focus);
@@ -440,6 +454,37 @@ public final class LauncherActivity extends Activity {
             case PREPARATION_FAILED -> "Preparation stopped. Check free space and retry with your original file.";
             case VALIDATION_FAILED -> "Prepared game data failed validation. Retry the import. Existing data is unchanged.";
         };
+    }
+
+    private void readTouchStatus() {
+        TouchStore store = new TouchStore(getFilesDir());
+        transfers.execute(() -> {
+            TouchStore.Result state = store.read();
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                touchStatus = "   ·   " + (state.warning != null ? "Review settings"
+                        : switch (state.config.mode) {
+                            case TouchConfig.VISIBLE -> "Visible";
+                            case TouchConfig.INVISIBLE -> "Invisible";
+                            default -> "Disabled";
+                        });
+                Button label = content.findViewById(TOUCH);
+                if (label != null) label.setText("Touch controls" + touchStatus);
+            });
+        });
+    }
+
+    private void openTouch() {
+        if (touchSettings != null || isFinishing() || isDestroyed()) return;
+        TouchConfig retained = work.touchDraft;
+        work.touchDraft = null;
+        touchSettings = TouchSettings.launch(this, retained, () -> {
+            touchSettings = null;
+            if (isDestroyed() || isFinishing()) return;
+            readTouchStatus();
+            View label = content.findViewById(TOUCH);
+            if (label != null) label.requestFocus();
+        });
     }
 
     private void showSettings(boolean open) {

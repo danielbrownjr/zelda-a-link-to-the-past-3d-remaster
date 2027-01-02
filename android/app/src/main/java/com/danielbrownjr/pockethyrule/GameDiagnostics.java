@@ -113,6 +113,7 @@ final class GameDiagnostics {
     }
 
     private final Overlay overlay;
+    View panel() { return overlay; }
     final RecordingTimestamp timestamp;
     private int recordingId;
     private long recordingStart = -1;

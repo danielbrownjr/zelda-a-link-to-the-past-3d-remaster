@@ -16,6 +16,8 @@ import java.util.concurrent.Executors;
 
 /** Retained across configuration changes. Only the loader thread touches private game data. */
 final class LauncherWork {
+    // Retained across configuration changes only. Never write a draft to disk.
+    TouchConfig touchDraft;
     static final String SPRITE_CANCELLED = "Sprite import cancelled. Your files are unchanged.";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
