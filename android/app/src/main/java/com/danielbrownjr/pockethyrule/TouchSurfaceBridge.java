@@ -8,7 +8,7 @@ import android.view.MotionEvent;
 /** UI-thread adapter. The game thread owns hit testing, contact lifetimes and gameplay. */
 final class TouchSurfaceBridge {
     private static final int MAX_CONTACTS = 10;
-    // Distinct wire code for an aborted secondary contact. Never synthesize a normal up.
+    // Distinct wire code for an aborted contact. Never synthesize a normal up.
     private static final int ABORT_POINTER = 7;
 
     private static native boolean enabled();
@@ -63,7 +63,8 @@ final class TouchSurfaceBridge {
 
     static int wireAction(MotionEvent event, int sdk) {
         int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_POINTER_UP && sdk >= 33 &&
+        if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) &&
+                sdk >= 33 &&
                 (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) return ABORT_POINTER;
         return action;
     }

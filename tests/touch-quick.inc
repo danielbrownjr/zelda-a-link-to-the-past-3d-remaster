@@ -140,6 +140,24 @@ static void Interruptions() {
     Require(!patches && Hud_QuickItem() == 2, "interruption never equips or swaps");
   };
   step();
+  for (int moving = 0; moving < 2; ++moving) {
+    Configure(kTouchVisible, false);
+    if (moving) Walk(true);
+    Open();
+    Send(kTouchMove, 5, 0, -52);
+    Send(kTouchPointerAbort, 5, 0, -52);
+    TouchPacket stale{};
+    stale.action = moving ? kTouchPointerUp : kTouchUp;
+    stale.changed = 19;
+    stale.count = 1 + moving;
+    stale.points[0] = {19, 535, 162};
+    stale.points[1] = {3, 175, 254};
+    Require(TouchBridge_Post(token, ++ms, &stale), "inject stale up");
+    Pump();
+    Require(!TouchBridge_Post(token, ++ms, &stale) && !TouchQuick_Held() &&
+            !TouchBridge_TakeTick() && TouchBridge_Sample(0x200) == 0x200, "stale release fenced");
+    step();
+  }
   for (int from = 0; from < 3; ++from) {
     for (int to = 0; to < 3; ++to) {
       if (from == to) continue;
@@ -324,6 +342,29 @@ static void Record(const RendererFuncs *draw) {
     if (i == 3) {
       if (pad) Tap(9000);
       else { Walk(false); Swap(); }
+    }
+    // A recent pair now exists. Cancel both a swap and a highlighted
+    // item with the final finger and with movement held independently.
+    if (i == 4 && !pad) {
+      for (int moving = 0; moving < 2; ++moving) {
+        if (moving) Walk(true);
+        for (int swap = 0; swap < 2; ++swap) {
+          int dx = swap && tap ? -104 : 0, dy = swap ? 0 : -52;
+          if (tap || !swap) {
+            Open();
+            Require(TouchQuick_View()->swap, "recent pair available before abort");
+          }
+          Send(tap || swap ? kTouchDown : kTouchMove, 5, dx, dy);
+          if (!swap) Require(TouchQuick_View()->hot == 0, "live highlight before abort");
+          Send(kTouchPointerAbort, 5, dx, dy);
+          int held = 0x200 | (moving ? InputControlMask(3) : 0);
+          Require(!TouchQuick_Held() && !TouchQuick_View() && !TouchBridge_TakeTick() &&
+                  TouchBridge_Sample(0x200) == held, "abort preserves movement and physical hold");
+          QuickDraw_Step(0, Patched);
+          Require(!patches && Hud_QuickItem() == 2, "abort discards equip and swap");
+        }
+        if (moving) Walk(false);
+      }
     }
     if (i == 4) {
       if (pad) { OpenWheel(9500); Aim(0, 0); Trigger(0, 9900); }

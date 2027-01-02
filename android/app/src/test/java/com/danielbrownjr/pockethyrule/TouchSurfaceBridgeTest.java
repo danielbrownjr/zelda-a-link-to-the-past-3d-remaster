@@ -168,6 +168,40 @@ public final class TouchSurfaceBridgeTest {
         e.recycle();
     }
 
+    @Test @Config(sdk = 33)
+    public void canceledFinalUpAbortsAndSwallowsLateReleaseUntilFreshDown() {
+        deliver(fingers(ACTION_DOWN, 0, 9));
+        MotionEvent canceled = event(ACTION_UP, 3, MotionEvent.TOOL_TYPE_FINGER,
+                MotionEvent.FLAG_CANCELED, 9);
+        assertEquals(ACTION_UP, TouchSurfaceBridge.wireAction(canceled, 30));
+        deliver(canceled);
+        deliver(fingers(ACTION_UP, 4, 9));
+        assertEquals(2, probe.samples.size());
+        assertEquals(7, probe.samples.get(1).action());
+        assertEquals(9, probe.samples.get(1).changed());
+        deliver(fingers(ACTION_DOWN, 5, 9));
+        deliver(fingers(ACTION_UP, 6, 9));
+        assertEquals(ACTION_UP, probe.samples.get(3).action());
+        assertEquals(2, probe.opens);
+    }
+
+    @Test @Config(sdk = 33)
+    public void canceledPointerUpRetiresOnlyTheNamedContact() {
+        deliver(fingers(ACTION_DOWN, 0, 13));
+        deliver(fingers(ACTION_POINTER_DOWN, 1, 9, 13));
+        deliver(event(ACTION_POINTER_UP | 1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT, 2,
+                MotionEvent.TOOL_TYPE_FINGER, MotionEvent.FLAG_CANCELED, 13, 9));
+        deliver(fingers(ACTION_MOVE, 3, 13));
+        deliver(fingers(ACTION_UP, 4, 13));
+        assertEquals(7, probe.samples.get(2).action());
+        assertEquals(9, probe.samples.get(2).changed());
+        assertEquals(ACTION_MOVE, probe.samples.get(3).action());
+        assertEquals(ACTION_UP, probe.samples.get(4).action());
+        assertEquals(13, probe.samples.get(4).changed());
+        assertEquals(1, probe.opens);
+        assertTrue(probe.aborts.isEmpty());
+    }
+
     @Test public void interruptionsRejectPreResumeDownAndDoNotLatchAnOldPointer() {
         deliver(fingers(ACTION_DOWN, 0, 3));
         SystemClock.sleep(10);
