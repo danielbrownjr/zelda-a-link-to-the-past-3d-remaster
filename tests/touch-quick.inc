@@ -1,10 +1,24 @@
 // Compiled only in the opt-in integration fixture. Use production marker
 // transport, ownership, inventory, step recorder and replay serialization.
 extern "C" {
+#include "snes/dsp.h"
 #include "touch_session.h"
 #include "src/input_state.h"
 #include "src/touch_overlay.h"
 #include "src/touch_quick.h"
+}
+
+// The legacy snapshot writes whole DSP and DMA structs, including ABI
+// padding. Give these two synthetic allocations deterministic initial
+// bytes before their real constructors run. Never mask serialized bytes
+// or change how the game allocates or records state.
+static thread_local bool starting_probe;
+extern "C" void *__real_malloc(size_t size);
+extern "C" void *__wrap_malloc(size_t size) {
+  void *p = __real_malloc(size);
+  if (starting_probe && p && (size == sizeof(Dsp) || size == sizeof(Dma)))
+    std::memset(p, 0, size);
+  return p;
 }
 
 namespace TouchProbe {
@@ -265,7 +279,9 @@ static void Record(const RendererFuncs *draw) {
   const bool pad = style == 0, tap = style == 2 || style == 4;
   const bool es = std::getenv("TOUCH_ES") != nullptr;
   if (!draw) Require(!SDL_Init(SDL_INIT_EVENTS), "event queue");
+  starting_probe = true;
   InitSimulation(false);
+  starting_probe = false;
   ParseConfigFile("/dev/null");
   SetOverworld(2, false);
   std::fill_n(&link_item_bow, 20, 1);

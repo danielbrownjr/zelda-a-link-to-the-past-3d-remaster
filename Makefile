@@ -189,7 +189,7 @@ test-touch-quick: tests/main-under-test.o src/opengl.o $(filter-out src/quick_dr
 	    -c "$$unit" -o "$$work/$$(basename "$$unit").o"; \
 	done; \
 	$(CXX) -std=c++17 $(CFLAGS) $(TOUCH_FLAGS) $$flags -DTOUCH_QUICK_TEST=1 tests/test-app.cpp \
-	  "$$work/"*.o $^ -o "$$work/quick" $(LDFLAGS) $(HARNESS_WRAP) $(SDLFLAGS); \
+	  "$$work/"*.o $^ -o "$$work/quick" $(LDFLAGS) -Wl,--wrap=malloc $(HARNESS_WRAP) $(SDLFLAGS); \
 	$(PYTHON) tests/touch-quick.py "$$work/quick"
 
 # Host GLES with the integrated touch owner. Optional TOUCH_WHEEL_OUTPUT

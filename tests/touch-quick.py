@@ -15,6 +15,10 @@ for mode in ("quick-draw", "quick-draw-gl", "gles-quick-draw-gl"):
         with tempfile.TemporaryDirectory() as profile:
             (Path(profile) / "saves").mkdir()
             run_env = dict(env, TOUCH_STYLE=str(number), HOME=profile)
+            # Vary glibc allocation fill between headless runs. The entire
+            # serialized container, including legacy padding, must match.
+            if mode == "quick-draw":
+                run_env["MALLOC_PERTURB_"] = str(41 + number)
             if mode.startswith("gles"):
                 run_env["TOUCH_ES"] = "1"
             proc = subprocess.run([sys.argv[1], mode], cwd=profile, env=run_env,
