@@ -663,6 +663,8 @@ static void TestViewPolicy(const RendererFuncs *draw);
 static void TestQuickDraw(const RendererFuncs *draw);
 static void CheckFallbackPolicy();
 
+#include "knight.inc"
+
 static void TestGraphics(const char *mode, const char *shader_path) {
   Require(SDL_Init(SDL_INIT_VIDEO) == 0, SDL_GetError());
   const bool gles = std::strncmp(mode, "gles-", 5) == 0;
@@ -677,7 +679,8 @@ static void TestGraphics(const char *mode, const char *shader_path) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, 0);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
   }
-  auto *window = SDL_CreateWindow("Synthetic test", 0, 0, 200, 200,
+  const bool knight = std::strcmp(mode, "knight") == 0;
+  auto *window = SDL_CreateWindow("Synthetic test", 0, 0, knight ? kKnightWidth : 200, knight ? kKnightHeight : 200,
                                    SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
   Require(window != nullptr, SDL_GetError());
   if (lower_version) {
@@ -695,7 +698,9 @@ static void TestGraphics(const char *mode, const char *shader_path) {
     std::printf("GL %s | %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
     const char *version = reinterpret_cast<const char *>(glGetString(GL_VERSION));
     Require((std::strncmp(version, "OpenGL ES ", 10) == 0) == gles, "the negotiated GL profile matches the request");
-    if (std::strcmp(mode, "viewport") == 0) {
+    if (knight) {
+      TestKnight(funcs);
+    } else if (std::strcmp(mode, "viewport") == 0) {
       Hd2d_SetEnabled(false, true);
       DrawColorFrame(funcs, false, true);
     } else if (std::strcmp(mode, "error-attribution") == 0) {

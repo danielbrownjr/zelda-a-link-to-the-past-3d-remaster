@@ -1671,6 +1671,9 @@ static void CaptureSprites(Hd2dScene *s, int only, int without) {
       }
       p->palette = 8 + (o->flags >> 1 & 7);
       p->flip_x = o->flags & 0x40, p->flip_y = o->flags & 0x80;
+      // Guard_AnimateWeapon flips both 8x8 sword pieces vertically when facing south.
+      p->guard_blade = ow.kind == kHd2dOwner_Sprite && (sprite_type[ow.index & 15] == 0x41 || sprite_type[ow.index & 15] == 0x42) &&
+                       size == 8 && p->flip_y && (p->tile == 0x6e || p->tile == 0x7e);
       p->order = i;
       p->figure = ow.kind == kHd2dOwner_None || (g_jump.on && ow.kind == kHd2dOwner_Link && !in_air) ? -1 : (first * 8 + ow.kind) * 32 + (ow.index & 31);
       if (spell == 0x34 && !spell_part) p->foot_y = p->base_y = p->cover_y = p->level_y = 222, p->level_x = 160;  // before the skull, not inside of it

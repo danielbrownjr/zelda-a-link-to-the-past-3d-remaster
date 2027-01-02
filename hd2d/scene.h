@@ -60,6 +60,7 @@ typedef struct Hd2dPart {
   bool ring;        // one half of the ring of water around the feet, which is drawn round
   uint8_t leafy;    // 1 leaves, 2 high grass, 3 an apple: they take the colours of the season
   bool old;         // came along from the last area, whose tiles and colours it still needs
+  bool guard_blade; // south-facing sword of a guard, extended towards the camera
   int sheet;        // not 0: it stands in a neighbouring area and is drawn with sheets[sheet - 1]
 } Hd2dPart;
 

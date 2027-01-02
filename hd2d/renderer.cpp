@@ -1453,16 +1453,23 @@ void Renderer::UploadSprites(const Hd2dScene &s, const Mat4 &vp, int width, int 
     const float upright = p.below && terrain_.UnderBridge(p.foot_x, p.foot_y) ? 0.4f : 1;
     const float low = depth(p.foot_y, 0), slope = (depth(p.foot_y - 32 * upright * InTheAir(), 32 * (1 - upright)) - low) / 32;
     a.nz = d.nz = low + (p.foot_y - p.y) * slope, b.nz = c.nz = low + (p.foot_y - p.y - p.size) * slope;
+    constexpr float kOrderStep = 0.000002f;
+    auto plane_depth = [&](float ny, float h) {  // where the ray through this line of the picture meets that plane
+      const float up = vp.m[1] * wx + vp.m[5] * h + vp.m[13], far = vp.m[3] * wx + vp.m[7] * h + vp.m[15];
+      const float at = (ny * far - up) / (vp.m[9] - ny * vp.m[11]);
+      return (vp.m[2] * wx + vp.m[6] * h + vp.m[10] * at + vp.m[14]) / (far + vp.m[11] * at);
+    };
+    // The lower rows of each sword piece can sink below the floor at steep camera angles.
+    // Bound their depth at the guard's floor plane, leaving real foreground objects in front.
+    if (p.guard_blade && p.base_y > p.foot_y) {
+      a.nz = d.nz = std::min(a.nz, plane_depth(a.ny, wy) - kOrderStep);
+      b.nz = c.nz = std::min(b.nz, plane_depth(b.ny, wy) - kOrderStep);
+    }
     // The hedges of the maze are lower than he is. Under them all of him lies right below their upper side, as in the original.
     const float hedge = walks ? terrain_.HedgeOver(p.foot_x, p.base_y) : Terrain::kNothing;
     if (hedge != Terrain::kNothing) {
-      auto beneath = [&](float ny) {  // where the ray through this line of the picture meets that plane
-        const float h = hedge * kStretch, up = vp.m[1] * wx + vp.m[5] * h + vp.m[13], far = vp.m[3] * wx + vp.m[7] * h + vp.m[15];
-        const float at = (ny * far - up) / (vp.m[9] - ny * vp.m[11]);
-        return (vp.m[2] * wx + vp.m[6] * h + vp.m[10] * at + vp.m[14]) / (far + vp.m[11] * at);
-      };
-      const float order = (127 - p.order) * 0.000002f;
-      a.nz = d.nz = beneath(a.ny) - order, b.nz = c.nz = beneath(b.ny) - order;
+      const float order = (127 - p.order) * kOrderStep;
+      a.nz = d.nz = plane_depth(a.ny, hedge * kStretch) - order, b.nz = c.nz = plane_depth(b.ny, hedge * kStretch) - order;
       for (Vertex *q : { &a, &b, &c, &d }) q->y = std::min(q->y, hedge);  // or his shadow would fall on top of it
     }
     // In a hollow log his head, which stands up straight here, must not come out through the bark: from the feet on he leans back below it.

@@ -275,6 +275,8 @@ def main():
                 diagnostic="PASS software GLES recover-lost-context")
             run([harness, "gles-shader", shader], work, es, diagnostic="PASS software GLES shader")
             run([harness, "gles-post-effects"], work, es, diagnostic="PASS software GLES post-effects")
+            run([harness, "knight"], work, gl, diagnostic="PASS software GL knight")
+            run([harness, "gles-knight"], work, es, diagnostic="PASS software GLES knight")
             run([harness, "v15-graphics"], work, gl, diagnostic="PASS software GL v15-graphics")
             run([harness, "gles-v15-graphics"], work, es, diagnostic="PASS software GLES v15-graphics")
             test_frame_parity(harness, work, gl)
