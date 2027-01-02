@@ -115,12 +115,15 @@ void ParseConfigFile(const char *filename);
 int FindCmdForSdlKey(SDL_Keycode code, SDL_Keymod mod);
 int FindCmdForGamepadButton(int button, uint32 modifiers);
 // The keys of the twelve buttons, chosen in the settings (0 = up, ... 11 = R).
+enum { kKeyControls = 15 };  // for the keyboard: the twelve, then the cheats refill, key and walk through walls
 SDL_Keycode GetControlKey(int control);
-bool SetControlKey(int control, SDL_Keycode key);  // false: that key does something else already
+const char *GetControlKeyPrefix(int control);  // "CTRL+" and the like, or ""
+bool SetControlKey(int control, SDL_Keycode key, int mod);  // mod: Ctrl, Alt, Shift (KMOD_*). false: that key does something else already
+int GetControlKeyMod(int control);
 bool ControlKeyChanged(int control);
 void ResetControlKeys(void);
 // The same for a controller: the button (kGamepadBtn_*) of each of the twelve, or -1.
-enum { kPadControls = 15 };  // for a controller: the twelve, then quick save, quick load and reset
+enum { kPadControls = 18 };  // for a controller: the twelve, then quick save, quick load, reset and the three cheats
 int GetControlButton(int control);
 bool SetControlButton(int control, int button);  // false: that button does something else already
 bool ControlButtonChanged(int control);

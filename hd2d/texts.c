@@ -9,6 +9,7 @@ static const struct { const char *en, *to[kMenu_Count - kMenu_Fr]; } kTexts[] = 
   { "TURN ON ALL EFFECTS FIRST", { "ACTIVEZ D'ABORD LES EFFETS", "ACTIVA ANTES LOS EFECTOS", "PRIMA ATTIVA GLI EFFETTI", "LIGUE ANTES OS EFEITOS", "ZET EERST DE EFFECTEN AAN", "NAJPIERW WŁĄCZ EFEKTY", "СНАЧАЛА ВКЛЮЧИТЕ ЭФФЕКТЫ", "先に全エフェクトをオン", "먼저 모든 효과를 켜세요", "请先开启全部特效" } },
   { "TURN ON THE TUBE FIRST", { "ACTIVEZ D'ABORD LE TUBE", "ACTIVA ANTES EL TUBO", "PRIMA ATTIVA IL TUBO", "LIGUE ANTES O TUBO", "ZET EERST DE BUIS AAN", "NAJPIERW WŁĄCZ KINESKOP", "СНАЧАЛА ВКЛЮЧИТЕ КИНЕСКОП", "先にブラウン管をオン", "먼저 브라운관을 켜세요", "请先开启显像管" } },
   { "TURN ON THE TV SIGNAL FIRST", { "ACTIVEZ D'ABORD LE SIGNAL TV", "ACTIVA ANTES LA SEÑAL TV", "PRIMA ATTIVA IL SEGNALE TV", "LIGUE ANTES O SINAL DE TV", "ZET EERST HET TV-SIGNAAL AAN", "NAJPIERW WŁĄCZ SYGNAŁ TV", "СНАЧАЛА ВКЛЮЧИТЕ ТВ-СИГНАЛ", "先にTV信号をオン", "먼저 TV 신호를 켜세요", "请先开启电视信号" } },
+  { "Y: DEFAULT   ESC: BACK", { "Y: PAR DÉFAUT ÉCHAP: RETOUR", "Y: ORIGINAL   ESC: ATRÁS", "Y: PREDEFINITO  ESC: ESCI", "Y: PADRÃO   ESC: VOLTAR", "Y: STANDAARD   ESC: TERUG", "Y: DOMYŚLNE  ESC: WSTECZ", "Y: СБРОС   ESC: НАЗАД", "Y: 初期値   ESC: 戻る", "Y: 기본값   ESC: 뒤로", "Y: 默认   ESC: 返回" } },
   { "ON", { "OUI", "SÍ", "SÌ", "SIM", "AAN", "WŁ.", "ВКЛ", "オン", "켬", "开" } },
   { "OFF", { "NON", "NO", "NO", "NÃO", "UIT", "WYŁ.", "ВЫКЛ", "オフ", "끔", "关" } },
   { "BORDERLESS", { "SANS BORDS", "SIN BORDES", "SENZA BORDI", "SEM BORDAS", "RANDLOOS", "BEZ RAMKI", "БЕЗ РАМКИ", "枠なし", "테두리 없음", "无边框" } },

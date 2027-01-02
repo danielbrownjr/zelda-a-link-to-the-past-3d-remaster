@@ -114,26 +114,47 @@ static int KeyMapHash_Find(uint16 key) {
   return 0;
 }
 
-static uint16 g_first_key[12], g_control_key[12];
+static uint16 g_first_key[kKeyControls], g_control_key[kKeyControls];
+static const uint16 kCheatControls[3] = { kKeys_CheatLife, kKeys_CheatKeys, kKeys_CheatWalkThroughWalls };
+
+static int KeyCommand(int control) {
+  return control < 12 ? kKeys_Controls + control : kCheatControls[control - 12];
+}
+static int KeyControl(int cmd) {  // -1: none
+  for (int i = 0; i < kKeyControls; i++)
+    if (KeyCommand(i) == cmd) return i;
+  return -1;
+}
 
 static void NoteControlKeys() {
-  for (int i = 0; i < 12; i++)
+  for (int i = 0; i < kKeyControls; i++)
     for (int j = 0; j < keymap_hash_size && !g_first_key[i]; j++)
-      if (keymap_hash[j].cmd == kKeys_Controls + i) g_control_key[i] = g_first_key[i] = keymap_hash[j].key;
+      if (keymap_hash[j].cmd == KeyCommand(i)) g_control_key[i] = g_first_key[i] = keymap_hash[j].key;
 }
 SDL_Keycode GetControlKey(int control) {
   const uint16 k = g_control_key[control];
   return k & kKeyMod_ScanCode ? SDL_SCANCODE_TO_KEYCODE(k & (kKeyMod_ScanCode - 1)) : k & (kKeyMod_ScanCode - 1);
 }
+const char *GetControlKeyPrefix(int control) {
+  const uint16 k = g_control_key[control];
+  return k & kKeyMod_Ctrl ? "CTRL+" : k & kKeyMod_Alt ? "ALT+" : k & kKeyMod_Shift ? "SHIFT+" : "";
+}
+int GetControlKeyMod(int control) {
+  const uint16 k = g_control_key[control];
+  return (k & kKeyMod_Ctrl ? KMOD_CTRL : 0) | (k & kKeyMod_Alt ? KMOD_ALT : 0) | (k & kKeyMod_Shift ? KMOD_SHIFT : 0);
+}
 bool ControlKeyChanged(int control) { return g_control_key[control] != g_first_key[control]; }
 void ResetControlKeys(void) { memcpy(g_control_key, g_first_key, sizeof(g_control_key)); }
-bool SetControlKey(int control, SDL_Keycode code) {
+bool SetControlKey(int control, SDL_Keycode code, int mod) {
   if (code <= 0 || code & ~(SDLK_SCANCODE_MASK | 0x1ff)) return false;
-  const uint16 key = REMAP_SDL_KEYCODE(code);
+  const uint16 key = REMAP_SDL_KEYCODE(code) | (mod & KMOD_ALT ? kKeyMod_Alt : 0) | (mod & KMOD_CTRL ? kKeyMod_Ctrl : 0) | (mod & KMOD_SHIFT ? kKeyMod_Shift : 0);
   const int cmd = KeyMapHash_Find(key);
-  if (cmd > kKeys_Controls_Last) return false;
-  for (int i = 0; i < 12; i++)
-    if (g_control_key[i] == key) g_control_key[i] = g_control_key[control];  // the two change places
+  if (cmd && KeyControl(cmd) < 0) return false;
+  for (int i = 0; i < kKeyControls; i++)
+    if (i != control && g_control_key[i] == key) {
+      if (i >= 12 || control >= 12) return false;  // a cheat shares its key with nothing
+      g_control_key[i] = g_control_key[control];  // the two change places
+    }
   g_control_key[control] = key;
   return true;
 }
@@ -149,10 +170,10 @@ int FindCmdForSdlKey(SDL_Keycode code, SDL_Keymod mod) {
   if (code != SDLK_LSHIFT && code != SDLK_RSHIFT)
     key |= mod & KMOD_SHIFT ? kKeyMod_Shift : 0;
   key |= REMAP_SDL_KEYCODE(code);
-  for (int i = 0; i < 12; i++)
-    if (g_control_key[i] == key) return kKeys_Controls + i;
-  const int cmd = KeyMapHash_Find(key);
-  return cmd >= kKeys_Controls && cmd <= kKeys_Controls_Last && ControlKeyChanged(cmd - kKeys_Controls) && g_first_key[cmd - kKeys_Controls] == key ? 0 : cmd;
+  for (int i = 0; i < kKeyControls; i++)
+    if (g_control_key[i] == key) return KeyCommand(i);
+  const int cmd = KeyMapHash_Find(key), control = KeyControl(cmd);
+  return control >= 0 && ControlKeyChanged(control) && g_first_key[control] == key ? 0 : cmd;
 }
 
 // The key bound to a command, or 0 when none is bound to it
@@ -238,11 +259,11 @@ static int FindGamepadCmdInFile(int button, uint32 modifiers) {
   return 0;
 }
 
-// The twelve buttons of the SNES, then what can be put on a controller besides: the first save state and a reset.
+// The twelve buttons of the SNES, then what can be put on a controller besides: the first save state, a reset and the cheats.
 static int g_first_button[kPadControls], g_control_button[kPadControls];
 
 static int PadCommand(int control) {
-  static const uint16 kBesides[] = { kKeys_Save, kKeys_Load, kKeys_Reset };
+  static const uint16 kBesides[] = { kKeys_Save, kKeys_Load, kKeys_Reset, kKeys_CheatLife, kKeys_CheatKeys, kKeys_CheatWalkThroughWalls };
   return control < 12 ? kKeys_Controls + control : kBesides[control - 12];
 }
 static int PadControl(int cmd) {  // -1: none
@@ -268,7 +289,7 @@ bool SetControlButton(int control, int button) {
   if (cmd && PadControl(cmd) < 0) return false;
   for (int i = 0; i < kPadControls; i++)
     if (i != control && g_control_button[i] == button) {
-      if (i >= 12 || control >= 12) return false;  // a save or a reset shares its button with nothing
+      if (i >= 12 || control >= 12) return false;  // what is no button of the SNES shares its button with nothing
       g_control_button[i] = g_control_button[control];  // the two change places
     }
   g_control_button[control] = button;

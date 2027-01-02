@@ -25,7 +25,6 @@ extern "C" {
 static Hd2dPrefs WithStart(Hd2dPrefs p) {
   p.angle = kHd2dAngle_Start - kHd2dAngle_Usual, p.wall_less = kHd2dWall_Most - kHd2dWall_Start, p.room_lens = kHd2dLens_Start;
   p.out_angle = p.angle, p.out_wall_less = kHd2dWall_Most - kHd2dWall_Least, p.out_lens = 0;  // outside the walls stay as drawn
-  p.cheat_clip = p.cheat_refill = p.cheat_key = 1;  // these keys have always worked
   return p;
 }
 Hd2dPrefs g_hd2d_prefs = WithStart({ 1, 1, 1, 1, 1, 1, 0, 128, 1, 100, 0, 0, 0, 0, {}, 0, 0, 0, 0, 1, 0, {}, 1, 2, 1, 1, 5, 4, -1, 0, 1, 2, 0, 2, 1, 1, 1, 1, 1, 1, 1 });
@@ -174,7 +173,7 @@ const PageOf kPage[kPages] = {
   { { "TON", "SOUND" }, kMain, false, 4, { kVolume, kPlaces, kMusic, kBack } },
   { { "STEUERUNG", "CONTROLS" }, kMain, false, 7, { kToKeys, kToPad, kItems, kItemOnLR, kExtendedInv, kRumble, kBack } },
   { { "SPRACHE", "LANGUAGE" }, kMain, false, 3, { kGame, kLanguage, kBack } },
-  { { "TASTEN", "KEYS" }, kControlPage, false, 13, {} },
+  { { "TASTEN", "KEYS" }, kControlPage, false, kKeyControls + 1, {} },
   { { "CONTROLLER", "CONTROLLER" }, kControlPage, false, kPadControls + 1, {} },
   { { "UHR UND JAHRESZEITEN", "CLOCK AND SEASONS" }, kMain, false, 6, { kSeason, kYear, kDay, kHour, kClock, kBack } },
   { { "WETTER", "WEATHER" }, kMain, false, 11, { kSkyOn, kSkyOften, kSkyRain, kSkyDark, kSkyWind, kSkyLightning, kSkyThunder, kSkySound, kSkyPuddles, kSkyNow, kBack } },
@@ -223,8 +222,9 @@ const char *const kControls[13][2] = {
   { "A (HEBEN, LAUFEN)", "A (LIFT, DASH)" }, { "B (SCHWERT)", "B (SWORD)" }, { "X (LANDKARTE)", "X (WORLD MAP)" }, { "Y (ITEM)", "Y (ITEM)" }, { "L (ITEM ZUR]CK)", "L (ITEM BEFORE)" }, { "R (ITEM VOR)", "R (NEXT ITEM)" },
   { "ZUR]CK", "BACK" },
 };
-const char *const kBesides[kPadControls - 12][2] = { { "SCHNELL SPEICHERN", "QUICK SAVE" }, { "SCHNELL LADEN", "QUICK LOAD" }, { "SPIEL NEU STARTEN", "RESET GAME" } };
-int BindRows() { return g_page == kPadList ? (int)kPadControls : 12; }  // below them: back
+const char *const kBesides[kPadControls - 12][2] = { { "SCHNELL SPEICHERN", "QUICK SAVE" }, { "SCHNELL LADEN", "QUICK LOAD" }, { "SPIEL NEU STARTEN", "RESET GAME" },
+  { "AUFF]LLEN", "REFILL" }, { "SCHL]SSEL GEBEN", "GIVE KEYS" }, { "DURCH W[NDE GEHEN", "WALK THROUGH WALLS" } };
+int BindRows() { return g_page == kPadList ? (int)kPadControls : (int)kKeyControls; }  // below them: back
 const char *T(const char *de, const char *en) { return Hd2d_T(de, en); }
 const char *Say(const char *const two[2]) { return two[0] ? T(two[0], two[1]) : ""; }  // of a pair in a table
 
@@ -285,7 +285,12 @@ const char *Needs(int item) {
   if (item >= kTune && item < kTune + 5 && !p.tv) return T("ERST DAS TV-SIGNAL EINSCHALTEN", "TURN ON THE TV SIGNAL FIRST");
   return nullptr;
 }
-void Change(int item, int by) {  // by 0: the main button
+// A value that is set with left and right: the main button leaves it, Y puts it back to what it was at first
+bool Slider(int item) {
+  return item == kAngle || item == kWallAngle || item == kWallSteep || item == kLens || item == kOutAngle || item == kOutWall || item == kOutLens || (item >= kTune && item < kTune + 5);
+}
+
+void Change(int item, int by) {  // by 0: the main button, for a slider: back to what it was at first
   Hd2dPrefs &p = g_hd2d_prefs;
   auto flip = [&](int &v) { v = !v; };
   auto step = [&](int &v, int count) { v = (v + (by < 0 ? count - 1 : 1)) % count; };
@@ -402,6 +407,16 @@ const char *FigureName(const char *file) {
   for (auto &n : kOurs) if (!strcmp(file, n[0])) return Say(n);
   return file;
 }
+void KeyText(int control, char *to, size_t size);
+void ButtonText(int control, char *to, size_t size);
+// The line of a cheat with keys: the key it is on, a button if one was given to it, and whether it is allowed
+void CheatText(int key, int button, const char *state, char *to, size_t size) {
+  char name[48], pad[16] = "";
+  KeyText(key, name, sizeof(name));
+  if (GetControlButton(button) >= 0) ButtonText(button, pad, sizeof(pad));
+  snprintf(to, size, "%s%s%s  %s", name, pad[0] ? "/" : "", pad, state);
+}
+
 void ValueOf(int item, char *to, size_t size) {
   const Hd2dPrefs &p = g_hd2d_prefs;
   const char *const on = T("AN", "ON"), *const off = T("AUS", "OFF");
@@ -432,10 +447,10 @@ void ValueOf(int item, char *to, size_t size) {
   case kCheatBombs: text = p.cheat_bombs ? on : off; break;
   case kCheatArrows: text = p.cheat_arrows ? on : off; break;
   case kCheatRupees: text = p.cheat_rupees ? on : off; break;
-  case kCheatClip: text = p.cheat_clip ? on : off; break;
+  case kCheatClip: CheatText(14, 17, p.cheat_clip ? on : off, to, size); return;
   case kCheatKill: text = p.cheat_kill ? on : off; break;
-  case kCheatRefill: text = p.cheat_refill ? on : off; break;
-  case kCheatKey: text = p.cheat_key ? on : off; break;
+  case kCheatRefill: CheatText(12, 15, p.cheat_refill ? on : off, to, size); return;
+  case kCheatKey: CheatText(13, 16, p.cheat_key ? on : off, to, size); return;
   case kSharp: snprintf(to, size, "%d%%%s", p.sharp, p.sharp < 100 ? T(" (SCHNELLER)", " (FASTER)") : ""); return;
   case kFps: text = Hd2d_IsOn(3) ? on : off; break;
   case kToEffects: {
@@ -507,7 +522,11 @@ void ValueOf(int item, char *to, size_t size) {
   }
   snprintf(to, size, "%s", text);
 }
-void KeyText(int control, char *to, size_t size) { Capitals(SDL_GetKeyName(GetControlKey(control)), to, size); }
+void KeyText(int control, char *to, size_t size) {
+  char name[48];
+  snprintf(name, sizeof(name), "%s%s", GetControlKeyPrefix(control), SDL_GetKeyName(GetControlKey(control)));
+  Capitals(name, to, size);
+}
 void ButtonText(int control, char *to, size_t size) {  // in the order of kGamepadBtn_*, by the names SDL gives them
   static const char *const kNames[] = { "A", "B", "X", "Y", "BACK", "GUIDE", "START", "L3", "R3", "LB", "RB", "D-UP", "D-DOWN", "D-LEFT", "D-RIGHT", "LT", "RT" };
   const int b = GetControlButton(control);
@@ -527,6 +546,7 @@ extern "C" void Hd2dSettings_Load(void) {
     p.menu_language = getenv("MENU_LANGUAGE") ? atoi(getenv("MENU_LANGUAGE")) % kMenu_Count : kMenu_De, p.vsync = 0;
     return;
   }  // checks have nothing to do with what the player chose
+  int keys[kKeyControls] = { 0 }, mods[kKeyControls] = { 0 };
   if (FILE *f = fopen(kFile, "r")) {
     char name[32];
     int v;
@@ -587,11 +607,16 @@ extern "C" void Hd2dSettings_Load(void) {
       for (int i = 0; i < kHd2dFx_Count; i++) if (!strcmp(name, kEffectKeys[i])) p.effects_off = (p.effects_off & ~(1 << i)) | (v == 0) << i;
       if (!strcmp(name, "fps")) SetPicture(3, v != 0);
       int k;
-      if (sscanf(name, "key%d", &k) == 1 && k >= 0 && k < 12) SetControlKey(k, v);
+      if (sscanf(name, "key%d", &k) == 1 && k >= 0 && k < kKeyControls) keys[k] = v;
+      if (sscanf(name, "mod%d", &k) == 1 && k >= 0 && k < kKeyControls) mods[k] = v;
       if (sscanf(name, "pad%d", &k) == 1 && k >= 0 && k < kPadControls) SetControlButton(k, v);
     }
     fclose(f);
   }
+  // (all at once and twice over: one may wait for another to leave its key)
+  for (int pass = 0; pass < 2; pass++)
+    for (int i = 0; i < kKeyControls; i++)
+      if (keys[i]) SetControlKey(i, keys[i], mods[i]);
   if (p.item_switch) p.item_on_lr = 0;
   Hd2d_NoNotice();
   ApplyRules();
@@ -638,7 +663,7 @@ extern "C" void Hd2dSettings_Save(void) {
   for (int i = 0; i < kHd2dFx_Count; i++) if (p.effects_off >> i & 1) fprintf(f, "%s 0\n", kEffectKeys[i]);
   if (p.game_language >= 0) fprintf(f, "game_language %d\n", p.game_language);
   for (int i = 0; i < 5; i++) fprintf(f, "tune%d %d\n", i, p.tune[i]);
-  for (int i = 0; i < 12; i++) if (ControlKeyChanged(i)) fprintf(f, "key%d %d\n", i, GetControlKey(i));
+  for (int i = 0; i < kKeyControls; i++) if (ControlKeyChanged(i)) fprintf(f, "mod%d %d\nkey%d %d\n", i, GetControlKeyMod(i), i, GetControlKey(i));
   for (int i = 0; i < kPadControls; i++) if (ControlButtonChanged(i)) fprintf(f, "pad%d %d\n", i, GetControlButton(i));
   fclose(f);
 }
@@ -668,7 +693,10 @@ extern "C" void Hd2dSettings_Key(int key, int cmd) {
   if (g_page == kKeyList && g_wait >= 0) {
     if (!key) return;  // only keys, a controller has its own place in zelda3.ini
     if (key == SDLK_ESCAPE) { g_wait = -1; return; }
-    g_taken = !SetControlKey(g_wait, key);
+    // A cheat may take two keys, as Ctrl and E: what is held with the key counts, and Ctrl or the like alone is waited out.
+    const bool cheat = g_wait >= 12;
+    if (cheat && key >= SDLK_LCTRL && key <= SDLK_RGUI) return;
+    g_taken = !SetControlKey(g_wait, key, cheat ? SDL_GetModState() : 0);
     if (!g_taken) g_wait = -1, Hd2dSettings_Save();
     return;
   }
@@ -699,8 +727,10 @@ extern "C" void Hd2dSettings_Key(int key, int cmd) {
   else if (key == SDLK_ESCAPE || cmd == kKeys_Settings || (cmd && c == 7)) Back();
   else if (is(SDLK_LEFT, 2) || is(SDLK_RIGHT, 3)) {
     if (!Binding()) Change(page.item[g_row], is(SDLK_LEFT, 2) ? -1 : 1);
+  } else if (is(SDLK_BACKSPACE, 9) && !Binding() && Slider(page.item[g_row])) {
+    Change(page.item[g_row], 0);
   } else if (is(SDLK_RETURN, 5) || (cmd && c == 6) || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
-    if (!Binding()) Change(page.item[g_row], 0);
+    if (!Binding()) { if (!Slider(page.item[g_row])) Change(page.item[g_row], 0); }
     else if (g_row == BindRows()) Back();
     else if (g_page == kPadList || key) g_wait = g_row;
   }
@@ -808,7 +838,7 @@ extern "C" void Hd2dSettings_Draw(unsigned *pixels, int width, int height, int r
     else if (i < BindRows()) pad ? ButtonText(i, value, sizeof(value)) : KeyText(i, value, sizeof(value));
     if (here) for (int k = -2; k < 9; k++) for (int x = 4; x < w - 4; x++) pixels[(y + k) * width + x0 + x] = bar;
     if (here && g_wait >= 0) snprintf(value, sizeof(value), "%s", g_taken ? T("SCHON BELEGT", "ALREADY USED") : pad ? T("KNOPF DR]CKEN", "PRESS A BUTTON") : T("TASTE DR]CKEN", "PRESS A KEY"));
-    hd2d::Text(pixels, width, x0 + 10, y, keys ? i >= BindRows() ? Say(kControls[12]) : i >= 12 ? Say(kBesides[i - 12]) : Say(kControls[i]) : Say(kEntries[page.item[i]].name), here ? white : grey);
+    hd2d::Text(pixels, width, x0 + 10, y, keys ? i >= BindRows() ? Say(kControls[12]) : i >= 12 ? Say(kBesides[!pad ? i - 12 + 3 : i - 12]) : Say(kControls[i]) : Say(kEntries[page.item[i]].name), here ? white : grey);
     hd2d::Text(pixels, width, x0 + w - 10 - hd2d::TextWidth(value), y, value, here ? bright : grey);
   }
   const char *told = Hd2d_TextShown(), *help = told;
@@ -818,6 +848,7 @@ extern "C" void Hd2dSettings_Draw(unsigned *pixels, int width, int height, int r
     else if (g_page == kRulesPage && here_item >= kRule) help = Needs(here_item) ? Needs(here_item) : Say(kEntries[here_item].help);
     else if (g_page == kMain) help = T("ENTER: \\FFNEN   ESC: SCHLIESSEN", "ENTER: OPEN   ESC: CLOSE");
     else if (PageBehind(here_item) >= 0) help = T("ENTER: \\FFNEN   ESC: ZUR]CK", "ENTER: OPEN   ESC: BACK");
+    else if (Slider(here_item)) help = T("Y: STANDARD   ESC: ZUR]CK", "Y: DEFAULT   ESC: BACK");
     else help = T("PFEILE: [NDERN   ESC: ZUR]CK", "ARROWS: CHANGE   ESC: BACK");
   }
   hd2d::Text(pixels, width, x0 + (w - hd2d::TextWidth(help)) / 2, y0 + h - 10, help, colour(0x80, 0x80, 0x90));

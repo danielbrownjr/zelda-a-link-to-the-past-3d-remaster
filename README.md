@@ -233,7 +233,7 @@ Controllers work too, with the buttons in their SNES positions. Press the left s
 | W / O | Cheats: refill life and magic / one more small key |
 | Ctrl+E / Ctrl+K | Cheats: walk through walls / let Link die |
 
-More cheats are under **Esc → Cheats**. What a cheat changed stays in your game when you save.
+The keys W, O and Ctrl+E are off until you turn them on under **Esc → Cheats**, where more cheats are. The three keys can be changed, also to two keys held together, and put on a controller button under **Esc → Controls**. What a cheat changed stays in your game when you save.
 
 Snapshots save the exact moment and are separate from the game's own save files. Everything is stored in the `saves` folder, so back that up if you move to a new version.
 
@@ -314,7 +314,7 @@ Changes to the rules of the game, all off at the start (the low health beep is o
 | **Keys** | | Gives every button of the game a new key. **Enter**, then press the key. Keys that are already taken are refused |
 | **Controller** | | Gives every button of the game a new controller button. Choose a line, confirm, then press the button. Two that are swapped change places; the left stick press cancels and the left stick always walks. Below them, **Quick save**, **Quick load** (both the slot of F1) and **Reset game** can each be put on a free button, such as LT, RT or the right stick press. They start empty; pressing the same button again frees it |
 | **Switch items with L/R** | on | Changes the item without opening the item screen |
-| **Items on L and R** | off | Instead: L and R each use an item of their own, chosen in the item screen and shown beside the counters. X stays the map |
+| **Items on L and R** | off | Instead: L and R each use an item of their own, chosen in the item screen and shown beside the counters. Tap L or R there to put the highlighted item on it, or hold it and move. X stays the map |
 | **Extended inventory** | off | Six columns: shovel and flute, and each bottle, have their own place |
 | **Rumble** | on | Vibration of the controller |
 | **Language of the game** | English | Every [language you have added](#other-languages). Applies from the next text on |
