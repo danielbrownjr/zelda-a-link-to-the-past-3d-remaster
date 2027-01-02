@@ -23,6 +23,7 @@ on:
     - feat/hyrule-art-02-zspr-import
     - fix/hyrule-art-02-r1-sprite-publication
     - feat/hyrule-alpha6-final-01
+    - feat/touch-controls
   pull_request:
   workflow_dispatch:
 
@@ -81,8 +82,9 @@ jobs:
         sh android/tests/run-qualification.sh
         sh android/tests/run-gamepad.sh
         sh android/tests/run-session-lifecycle.sh
+        sh android/tests/run-touch.sh
         python3 android/tests/test-summary.py -v
-        make -j2 test-terrain test-rom-free test-quick-routing test-perf-render test-room-updates test-room-wall test-classic-bg2
+        make -j2 test-terrain test-rom-free test-quick-routing test-touch-routing test-perf-render test-room-updates test-room-wall test-classic-bg2
         MESA_SHADER_CACHE_DIR="$HOME/.cache" python3 tests/compare-floor.py tests/perf-render
         MESA_SHADER_CACHE_DIR="$HOME/.cache" python3 tests/compare-recovery.py tests/perf-render
         cc -std=c17 -I. -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-stick.c -o "$RUNNER_TEMP/test-stick"
@@ -153,7 +155,8 @@ jobs:
       github.ref == 'refs/heads/feat/hyrule-alpha6-prep-02-graphics' ||
       github.ref == 'refs/heads/feat/hyrule-art-02-zspr-import' ||
       github.ref == 'refs/heads/fix/hyrule-art-02-r1-sprite-publication' ||
-      github.ref == 'refs/heads/feat/hyrule-alpha6-final-01'
+      github.ref == 'refs/heads/feat/hyrule-alpha6-final-01' ||
+      github.ref == 'refs/heads/feat/touch-controls'
     # This hosted image includes the Android SDK and its command-line tools.
     runs-on: ubuntu-24.04
     steps:
