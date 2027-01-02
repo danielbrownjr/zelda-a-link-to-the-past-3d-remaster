@@ -16,6 +16,11 @@
 #define USE_BRIDGE 1
 #ifdef POCKET_TOUCH_CONFIG
 #include "android/app/src/main/cpp/touch_session.h"
+#if POCKET_TOUCH_GAMEPLAY
+#include "touch_quick.h"
+#include "hd2d/first_start.h"
+#define TOUCH_LIVE_WHEEL 1
+#endif
 #endif
 #endif
 
@@ -23,7 +28,14 @@ typedef struct {
   float x, y, u, v;
   float opacity, light;
 } Vertex;
-enum { kQuads = 64, kSamplerBinding = 0x8919, kPage = 1024 };
+#ifdef TOUCH_LIVE_WHEEL
+// Up to 120 item glyphs, 15 control glyphs, 20 slot/label quads,
+// two arrows, 12 accents, wheel and the movement control.
+enum { kQuads = 192 };
+#else
+enum { kQuads = 64 };
+#endif
+enum { kSamplerBinding = 0x8919, kPage = 1024 };
 typedef struct {
   Vertex vertices[4 * kQuads];
   unsigned count;
@@ -270,9 +282,42 @@ static bool Program(bool es) {
   return ok != 0;
 }
 
+#ifdef TOUCH_LIVE_WHEEL
+// The final strip of the verified 1024 page is unused. Stamp the existing
+// notice font at 3x here, once per page, before transfer conversion. No
+// text textures, runtime glyph cache or per-frame allocations.
+static TouchAtlasRect Glyph(char c) {
+  return (TouchAtlasRect){2 + (c - '-') * 18, 962, 15, 21};
+}
+
+static const TouchAtlasRect kPlate = {850, 962, 72, 40};
+
+static void StampLabels(unsigned char *rgba) {
+  for (char c = '-'; c <= 'Z'; ++c) {
+    char text[2] = {c, 0};
+    unsigned glyph[7 * 5] = {0};
+    Hd2dText(glyph, 5, 0, 0, text, 1);
+    TouchAtlasRect r = Glyph(c);
+    for (int y = 0; y < r.h; ++y)
+      for (int x = 0; x < r.w; ++x)
+        if (glyph[y / 3 * 5 + x / 3])
+          memset(rgba + 4 * ((r.y + y) * kPage + r.x + x), 255, 4);
+  }
+  // A neutral, bevel-cut field behind the lettering. Invert it on selection.
+  for (int y = 0; y < kPlate.h; ++y) {
+    int inset = y < 5 ? 5 - y : y >= 35 ? y - 34 : 0;
+    memset(rgba + 4 * ((kPlate.y + y) * kPage + kPlate.x + inset),
+           255, 4 * (kPlate.w - 2 * inset));
+  }
+}
+#endif
+
 static bool Upload(bool es) {
-  unsigned char *pixels = Decode(view.theme);
+  unsigned char *pixels = Decode(page.theme);
   if (!pixels) return false;
+#ifdef TOUCH_LIVE_WHEEL
+  StampLabels(pixels);
+#endif
   GLint encoding = GL_LINEAR;
   glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, es ? GL_BACK : GL_BACK_LEFT,
                                        GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &encoding);
@@ -340,9 +385,14 @@ static bool LoadFunctions(bool es) {
 }
 
 static bool Prepare(bool es) {
-  if (page.texture && page.theme == view.theme) return true;
+  int theme = view.theme;
+#ifdef TOUCH_LIVE_WHEEL
+  // In Invisible mode the only drawable is transient item UI.
+  if (view.mode == kTouchInvisible) theme = kTouchClear;
+#endif
+  if (page.texture && page.theme == theme) return true;
   DropPage(true);
-  page.theme = view.theme;
+  page.theme = theme;
   if (!LoadFunctions(es) || !Upload(es) || !Program(es)) return false;
   glGenVertexArrays(1, &page.vao);
   glGenBuffers(1, &page.vbo);
@@ -431,9 +481,8 @@ static void Restore(const State *s, bool drew) {
 
 // Coordinates are physical drawable pixels, origin at top left. A negative
 // extent mirrors the accent, never the target or the letters.
-static void Quad(int part, float x, float y, float w, float h, float angle, float light) {
+static void Sprite(const TouchAtlasRect *a, float x, float y, float w, float h, float angle, float light) {
   if (batch.count == kQuads) return;
-  const TouchAtlasRect *a = &kTouchAtlasRects[part];
   const float u[] = {(a->x + .5f) / kPage, (a->x + a->w - .5f) / kPage};
   const float v[] = {(a->y + .5f) / kPage, (a->y + a->h - .5f) / kPage};
   float c = angle ? cosf(angle) : 1, s = angle ? sinf(angle) : 0;
@@ -448,6 +497,10 @@ static void Quad(int part, float x, float y, float w, float h, float angle, floa
   batch.count++;
 }
 
+static void Quad(int part, float x, float y, float w, float h, float angle, float light) {
+  Sprite(&kTouchAtlasRects[part], x, y, w, h, angle, light);
+}
+
 static void Artwork(int part, float x, float y, float w, float h, float light) {
   const TouchAtlasRect *a = &kTouchAtlasRects[part];
   float scale = fminf(w / a->w, h / a->h);
@@ -459,7 +512,7 @@ static void Artwork(int part, float x, float y, float w, float h, float light) {
 // the two over operations give a combined alpha of at least 90%.
 static void ProtectLabel(int group) {
   if (batch.opacity >= .9f || !batch.count || batch.count == kQuads) return;
-  float x = group == 1 ? .31f : group == 2 ? .175f : .09f;
+  float x = group == kTouchQD ? .28f : group == 1 ? .31f : group == 2 ? .175f : .09f;
   float y = group == 1 ? .17f : .22f;
   Vertex *src = &batch.vertices[(batch.count - 1) * 4];
   Vertex *dst = src + 4;
@@ -477,6 +530,9 @@ static void ProtectLabel(int group) {
 
 static void Unavailable(int part, float x, float y, float w, float h) {
   Artwork(part, x, y, w, h, .58f);
+#ifdef TOUCH_LIVE_WHEEL
+  if (part == kTouchArt_QD) ProtectLabel(kTouchQD);
+#endif
   Artwork(kTouchArt_Mark, x + w * .32f, y + h * .24f, h * .40f, h * .40f, 1);
 }
 
@@ -501,6 +557,90 @@ static void Wheel(float scale) {
   Unavailable(kTouchArt_RT, x + 186 * scale, y - 62 * scale, 70 * scale, 32 * scale);
 }
 
+#ifdef TOUCH_LIVE_WHEEL
+static float LetterScale(float pitch) {
+  // Six 5x7 letters and five gaps fit between both rims. Keep strokes
+  // pixel-aligned whenever the surface has at least 48 pixels per cell.
+  return fmaxf(1, roundf(pitch / 48));
+}
+
+static void Label(float x, float y, float pitch, const char *text, int n, float ink) {
+  float step = LetterScale(pitch);
+  float unit = fminf(step, .74f * pitch / (n * 6 - 1));
+  float w = 5 * unit, h = 7 * fminf(step, .028f * pitch);
+  x -= (n - 1) * 3 * unit;
+  for (int i = 0; i < n; ++i, x += 6 * unit) {
+    if (text[i] < '-' || text[i] > 'Z') continue;
+    TouchAtlasRect glyph = Glyph(text[i]);
+    Sprite(&glyph, roundf(x - w / 2) + w / 2, roundf(y - h / 2) + h / 2, w, h, 0, ink);
+  }
+}
+
+static void Tile(float x, float y, float pitch, const char *text, bool selected, bool enabled) {
+  float p = pitch;
+  Quad(kTouchArt_Slot, x, y, p, p * .86f, 0, enabled ? 1 : .52f);
+  if (!text[0]) {
+    Artwork(kTouchArt_Mark, x, y, p * .29f, p * .29f, 1);
+    return;
+  }
+  int n = (int)strlen(text);
+  int first = n;
+  if (n > 6) {
+    // Prefer a word break, including the second space in "4 GOOD BEE".
+    const char *space = strrchr(text, ' ');
+    first = space ? (int)(space - text) : n / 2;
+  }
+  int second = first + (text[first] == ' ');
+  int longest = first > n - second ? first : n - second;
+  float width = fminf(.80f * p, .08f * p + (longest * 6 - 1) * LetterScale(p));
+  batch.opacity = selected || page.theme == kTouchClear ? 1 : .80f;
+  Sprite(&kPlate, x, y, width, p * (first == n ? .265f : .48f), 0, selected ? 1 : .025f);
+  batch.opacity = 1;
+  float ink = selected ? .01f : enabled ? 1 : .55f;
+  Label(x, first == n ? y : y - .115f * p, p, text, first, ink);
+  if (second < n) Label(x, y + .115f * p, p, text + second, n - second, ink);
+  if (selected) {
+    for (int sx = -1; sx <= 1; sx += 2)
+      for (int sy = -1; sy <= 1; sy += 2)
+        Quad(kTouchArt_Corner, x + sx * .39f * p, y + sy * .35f * p,
+             -sx * .19f * p, -sy * .19f * p, 0, 1);
+  }
+}
+
+static void ItemWheel(const TouchQuickView *q, float sx, float sy) {
+  static const int offsets[8][2] = {{0,-1},{1,-1},{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1}};
+  const float *wheel = TouchSession_Current()->wheel;
+  float cx = wheel[0] * sx, cy = wheel[1] * sy;
+  float dx = wheel[2] * sx, dy = wheel[2] * sy, p = fminf(dx, dy);
+  batch.opacity = 1;
+  Quad(kTouchArt_Wheel, cx, cy, 3 * dx, 3 * dy, 0, 1);
+  for (int i = 0; i < 8; i++) {
+    float x = cx + offsets[i][0] * dx, y = cy + offsets[i][1] * dy;
+    Tile(x, y, p, q->labels[i], i == q->hot, q->labels[i][0] != 0);
+  }
+  int pages = (q->count + 7) / 8;
+  char center[] = "CANCEL 1/1";
+  center[7] += q->page;
+  center[9] += pages - 1;
+  Tile(cx, cy, p, pages ? center : "CANCEL EMPTY", q->pressed == kWheelCancel, true);
+  float rail = cx + 2 * dx * wheel[3];
+  for (int i = -1; i <= 1; i += 2) {
+    int part = i < 0 ? kTouchArt_Prev : kTouchArt_Next;
+    bool down = q->pressed == (i < 0 ? kWheelPrev : kWheelNext);
+    Artwork(part, rail, cy + i * dy, p, p, pages <= 1 ? .5f : 1);
+    if (pages <= 1)
+      Artwork(kTouchArt_Mark, rail, cy + i * dy, p * .41f, p * .41f, 1);
+    else if (down)
+      Artwork(kTouchArt_Press, rail, cy + i * dy - .34f * p, p * .44f, p * .15f, 1);
+  }
+  // The gesture uses a short press for swapping. The tap wheel is
+  // the only state where the rail is a second route to the recent item.
+  bool swap = q->latched && q->swap;
+  Tile(rail, cy, p, "SWAP", swap && q->pressed == kWheelSwap, swap);
+  if (!swap) Artwork(kTouchArt_Mark, rail, cy + .28f * p, .31f * p, .31f * p, 1);
+}
+#endif
+
 static void Compose(const TouchInput *input, int width, int height, uint32_t now) {
   static const int parts[] = {kTouchArt_Select, kTouchArt_Start, kTouchArt_A, kTouchArt_B,
                              kTouchArt_X, kTouchArt_Y, kTouchArt_L, kTouchArt_R};
@@ -513,10 +653,20 @@ static void Compose(const TouchInput *input, int width, int height, uint32_t now
   batch.width = width;
   batch.height = height;
   batch.opacity = view.opacity;
+#ifdef TOUCH_LIVE_WHEEL
+  const TouchQuickView *quick = TouchQuick_View();
+  if (!quick && view.mode == kTouchInvisible) return;  // epoch retired during preparation
+#endif
   for (int i = 0; i < layout->count; i++) {
     const TouchTarget *t = &layout->targets[i];
 #ifdef POCKET_TOUCH_CONFIG
-    int group = !i ? 0 : i < 3 ? 1 : i < 7 ? 2 : 3;
+#ifdef TOUCH_LIVE_WHEEL
+    if (quick && (view.mode == kTouchInvisible || t->control != kTouchMovement)) {
+      view.press[i] = 0;
+      continue;
+    }
+#endif
+    int group = !i ? 0 : i < 3 ? 1 : (i < 7 || t->control == kTouchQD) ? 2 : 3;
     batch.opacity = fmaxf(.20f, view.opacity * TouchSession_Current()->groups[group]);
 #endif
     float x = roundf(t->x * sx), y = roundf(t->y * sy);
@@ -534,6 +684,22 @@ static void Compose(const TouchInput *input, int width, int height, uint32_t now
     }
     bool down = false;
     for (int j = 0; j < s->count; j++) down |= s->contacts[j].target == i;
+    int part;
+    if (t->control == kTouchQD) {
+#ifdef TOUCH_LIVE_WHEEL
+      if (!TouchQuick_Available()) {
+        view.press[i] = 0;
+        Unavailable(kTouchArt_QD, x, y, w, h);
+        continue;
+      }
+      part = kTouchArt_QD;
+      down = TouchQuick_Held();
+#else
+      continue;
+#endif
+    } else {
+      part = parts[t->control - 4];
+    }
     float p = view.press[i];
     p = down ? fminf(1, p + elapsed / 45.f) : fmaxf(0, p - elapsed / 75.f);
     bool immediate = view.theme == kTouchClear;
@@ -543,15 +709,18 @@ static void Compose(const TouchInput *input, int width, int height, uint32_t now
     if (immediate) p = down ? 1 : 0;
     view.press[i] = p;
     float scale = 1 - .06f * p;
-    Artwork(parts[t->control - 4], x, y, w * scale, h * scale, 1 - .16f * p);
+    Artwork(part, x, y, w * scale, h * scale, 1 - .16f * p);
 #ifdef POCKET_TOUCH_CONFIG
-    ProtectLabel(group);
+    ProtectLabel(t->control == kTouchQD ? kTouchQD : group);
 #endif
     if (down) {
       float d = .48f * fminf(w, h);
       Artwork(kTouchArt_Press, x, y - h * .33f, d, d / 3, 1);
     }
   }
+#ifdef TOUCH_LIVE_WHEEL
+  if (quick) ItemWheel(quick, sx, sy);
+#endif
   if (wheel >= 0) Wheel(fminf(sx, sy));
 }
 
@@ -591,14 +760,18 @@ unsigned TouchOverlay_Present(bool es, int width, int height, bool diagnostic) {
     ResetPressed();
     return GL_NO_ERROR;
   }
-  if (view.mode == kTouchInvisible) {
+  bool transient = false;
+#ifdef TOUCH_LIVE_WHEEL
+  transient = TouchQuick_Modal();
+#endif
+  if (view.mode == kTouchInvisible && !transient) {
 #ifdef USE_BRIDGE
     TouchBridge_Presented();
 #endif
     return GL_NO_ERROR;
   }
 #ifdef POCKET_TOUCH_CONFIG
-  if (TouchSession_Hidden(&input->stream, SDL_GetTicks())) {
+  if (!transient && TouchSession_Hidden(&input->stream, SDL_GetTicks())) {
     ResetPressed();
     TouchBridge_Presented();
     return GL_NO_ERROR;
@@ -610,7 +783,7 @@ unsigned TouchOverlay_Present(bool es, int width, int height, bool diagnostic) {
   GLenum error = glGetError();
   if (prepared && !error) {
     Compose(input, width, height, SDL_GetTicks());
-    Draw(width, height);
+    if (batch.count) Draw(width, height);
     error = glGetError();
   }
   if (error != GL_CONTEXT_LOST) {
@@ -628,7 +801,7 @@ unsigned TouchOverlay_Present(bool es, int width, int height, bool diagnostic) {
 #ifdef USE_BRIDGE
   TouchBridge_Presented();
 #endif
-  view.submissions++;
+  if (batch.count) view.submissions++;
   return GL_NO_ERROR;
 }
 #endif
