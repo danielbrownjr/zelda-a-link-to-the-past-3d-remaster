@@ -1,4 +1,5 @@
 """Read-only inspection for verify-apk.sh. Requires Python 3.10+, SDK and NDK tools."""
+import argparse
 from hashlib import sha1, sha256
 from io import BytesIO
 import json
@@ -7,7 +8,6 @@ from pathlib import Path
 import re
 import struct
 import subprocess
-import sys
 from zipfile import BadZipFile, ZipFile, ZIP_STORED
 
 ANDROID_HOME = Path(os.environ["ANDROID_HOME"])
@@ -107,8 +107,13 @@ def manifest(apk, badging):
     return xml
 
 
-def icons(apk, archive, xml):
+def resources(apk, archive, xml, gameplay):
     table = dump(apk, "resources")
+    # This Boolean drives the launcher and session editor, independent of JNI.
+    values = re.findall(r"^ +resource 0x[0-9a-f]+ bool/touch_gameplay\s+\(\) (true|false)$", table, re.M)
+    require(values == [str(gameplay).lower()], "touch gate resource mismatch")
+    print("PASS gameplay touch gate", "on" if gameplay else "off")
+
     application = xml.partition("E: application ")[2].partition("E: ")[0]
     for field, name in (("icon", "ic_launcher"), ("roundIcon", "ic_launcher_round")):
         icon = re.search(rf"resource (0x\w+) mipmap/{name}\s*\n((?: +\(.*\n)+)", table)
@@ -132,7 +137,7 @@ def icons(apk, archive, xml):
         print(f"PASS {field} @mipmap/{name}, 5 legacy densities, adaptive v26, monochrome v33")
 
 
-def inspect_elf(name, data):
+def inspect_elf(name, data, gameplay):
     elf = tool(LLVM / "llvm-readelf", "-h", "-l", "-n", "-d", "-", data=data)
     loads = [line.split() for line in elf.splitlines() if line.strip().startswith("LOAD ")]
     require(re.search(r"Class:\s+ELF64", elf) and re.search(r"Machine:\s+AArch64", elf)
@@ -151,17 +156,23 @@ def inspect_elf(name, data):
                     "Java_com_danielbrownjr_pockethyrule_EngineActivity_interruptQuickDraw",
                     "Java_com_danielbrownjr_pockethyrule_AppStorage_validateAssets",
                     "Java_com_danielbrownjr_pockethyrule_EngineActivity_requestGameSettings",
+                    "Java_com_danielbrownjr_pockethyrule_TouchRuntime_permitted",
                     "Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_enable",
                     "Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_sessionMillis",
                     "Java_com_danielbrownjr_pockethyrule_NativeDiagnostics_poll"}
         require(required <= set(symbols.split()) and "libSDL2.so" in needed, "native engine contract")
         print("PASS engine exports", *sorted(required))
+        nav = {"Java_com_danielbrownjr_pockethyrule_SettingsNavigation_" + method
+               for method in ("submit", "interrupt")}
+        exported = nav.intersection(symbols.split())
+        exact("touch gate JNI exports", exported, nav if gameplay else set())
+        print("PASS touch gate JNI exports", sorted(exported))
     if name.startswith("lib/"):
         print(name, "NEEDED", *sorted(needed))
     return needed
 
 
-def inventory(archive, label, needed):
+def inventory(archive, label, needed, gameplay):
     names = set(archive.namelist())
     require(len(names) == len(archive.infolist()) and archive.testzip() is None, f"{label} ZIP integrity")
     for name in sorted(names):
@@ -178,13 +189,13 @@ def inventory(archive, label, needed):
             if name.endswith(".pyc"):
                 require(magic == b"\xf3\r\r\n", f"expected Python 3.13 bytecode {name}")
             if name.endswith(".so"):
-                needed.update(inspect_elf(name, magic + member.read()))
+                needed.update(inspect_elf(name, magic + member.read(), gameplay))
     return names
 
 
-def payload(archive):
+def payload(archive, gameplay):
     needed = set()
-    names = inventory(archive, "APK", needed)
+    names = inventory(archive, "APK", needed, gameplay)
     require(not any(n.lower().endswith(".zspr") for n in names), "unexpected bundled sprite")
     assets = ARCHIVES | BOOTSTRAP | {"cacert.pem"}
     expected = {PREFIX + name for name in assets | {"build.json"}} | LICENSES | LIBRARIES
@@ -214,7 +225,7 @@ def payload(archive):
     libraries = {n for n in names if n.endswith(".so")}
     for name in sorted(ARCHIVES):
         with ZipFile(BytesIO(archive.read(PREFIX + name))) as nested:
-            entries = inventory(nested, name, needed)
+            entries = inventory(nested, name, needed, gameplay)
             native = {n for n in entries if n.endswith(".so")}
             exact(name + " libraries", native, NATIVE_ARCHIVES.get(name, set()))
             libraries.update(native)
@@ -238,27 +249,28 @@ def payload(archive):
     print("PASS APK integrity, no ROM or generated game data entries")
 
 
-def main(apk, reference=None):
-    badging, signer = signature(apk, 14, "0.1.0-alpha.6")
+def main(apk, reference, gameplay):
+    badging, signer = signature(apk, 15, "0.1.0-alpha.7")
     print("PASS v2 Android Debug signature, certificate SHA-256", signer)
     if reference:
         reference_sha = sha256(reference.read_bytes()).hexdigest()
-        require(reference_sha == "2be2d4f52b243b3713032be4c1f028fe95306456ad3f4c0a972dfb3da03c6b45",
-                "expected the reference alpha.5.6 APK")
-        require(signature(reference, 13, "0.1.0-alpha.5.6")[1] == signer ==
+        require(reference_sha == "43100ee4cde0b30f322a6d80c7ae8d20465897d7d25f08456149c9e05a1eb033",
+                "expected the reference alpha.6 APK")
+        require(signature(reference, 14, "0.1.0-alpha.6")[1] == signer ==
                 "8ac3abd6d440bc72e1e959de48bcf90669ab6f957625cd6fa8c5b39ab57f6201",
-                "alpha.5.6 signer mismatch")
-        print("PASS signer matches reference alpha.5.6 APK, APK SHA-256", reference_sha)
+                "alpha.6 signer mismatch")
+        print("PASS signer matches reference alpha.6 APK, APK SHA-256", reference_sha)
     else:
         print("No reference APK supplied. Local signing continuity unchecked.")
     xml = manifest(apk, badging)
     tool(SDK / "zipalign", "-c", "-P", "16", "4", apk)
     print("PASS 16 KiB APK ZIP alignment")
     with ZipFile(apk) as archive:
-        payload(archive)
-        icons(apk, archive, xml)
+        payload(archive, gameplay)
+        resources(apk, archive, xml, gameplay)
         dex = [archive.read(n) for n in archive.namelist() if re.fullmatch(r"classes\d*\.dex", n)]
-        for cls in ("EngineActivity", "LauncherActivity", "NativeDiagnostics", "GameDiagnostics",
+        for cls in ("TouchEditor", "TouchRuntime", "SettingsNavigation",
+                    "EngineActivity", "LauncherActivity", "NativeDiagnostics", "GameDiagnostics",
                     "RecordingTimestamp", "GameMenu", "ThumbButtons", "DiagnosticStore", "GameImport", "AdventureStore",
                     "LabBank", "LabGesture", "CharacterSprites"):
             name = f"L{PACKAGE.replace('.', '/')}/{cls};".encode()
@@ -275,6 +287,12 @@ def main(apk, reference=None):
 
 if __name__ == "__main__":
     try:
-        main(*(Path(path).resolve(strict=True) for path in sys.argv[1:]))
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--touch", choices=("on", "off"), required=True)
+        parser.add_argument("apk", type=Path)
+        parser.add_argument("reference", type=Path, nargs="?")
+        args = parser.parse_args()
+        main(args.apk.resolve(strict=True), args.reference and args.reference.resolve(strict=True),
+             args.touch == "on")
     except (OSError, BadZipFile, ValueError, KeyError, subprocess.CalledProcessError) as error:
         raise SystemExit(f"APK verification failed: {error}") from None
