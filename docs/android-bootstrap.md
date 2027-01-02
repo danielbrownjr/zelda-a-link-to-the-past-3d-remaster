@@ -1,5 +1,5 @@
 # Pocket Hyrule Android bootstrap
-> This document describes the alpha.1 baseline. Use [Standalone Android gameplay](android-standalone.md) for alpha.2 setup, build and verification.
+> This document describes the alpha.1 baseline. Use [Standalone Android gameplay](android-standalone.md) for current setup, build and verification.
 
 Pocket Hyrule runs the shared game engine and HD-2D renderer through SDL2 on Android. The first screen offers Play or Continue when private game data passes validation. First-run setup offers an asset status check and a Settings screen with an audio preference, a graphics check using synthetic color tiles, and the last native session log.
 
@@ -13,7 +13,7 @@ sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' \
 cd android
 ./prepare-sdl.sh
 ./gradlew :app:assembleDebug
-./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk
+./verify-apk.sh --touch on app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The project pins compile SDK 36, target SDK 35, minimum SDK 26 and NDK r28c. CMake 3.31.5 invokes Ninja with the NDK toolchain. Its source groups mirror the desktop Makefile and produce `libpocket_hyrule.so` linked against the matching SDL 2.32.10 shared library. The setup script checks the official SDL source archive's SHA-256 before extracting it. Both SDL's Java bridge and its native library come from that archive. The debug APK contains MIT, zlib and Opus BSD license notices. Run `./gradlew -PpocketHyruleEmulator :app:assembleDebug` separately to build a disposable x86_64 emulator APK. Both flavors use the same Gradle debug output path.

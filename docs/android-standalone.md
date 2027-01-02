@@ -4,12 +4,12 @@
 
 ## Install and set up
 
-The private ARM64 debug build uses `com.danielbrownjr.pockethyrule`, version `0.1.0-alpha.2`, code 2, Android 8 or later and GLES 3.0 with the additional renderer capabilities below. Check the APK checksum and update over alpha.1 using the same signer. If Android reports an incompatible signature, stop and obtain a matching build. Uninstalling or clearing app storage removes private saves.
+The private ARM64 debug build uses `com.danielbrownjr.pockethyrule`, version `0.1.0-alpha.7`, code 15, Android 8 or later and GLES 3.0 with the additional renderer capabilities below. Check the APK checksum and update over alpha.6 using the same signer. If Android reports an incompatible signature, stop and obtain a matching build. Uninstalling or clearing app storage removes private saves.
 
 1. Open **Import game** and choose your own unmodified USA file in the Android picker. It must be an unpacked 1,048,576-byte file, optionally prefixed by a 512-byte copier header. The desktop compiler identifies this revision by SHA-1 `6d4f10a8b10e10dbe624cb23cf03b88bb8252973` after header removal. The filename alone cannot identify it. Other revisions, archives, randomizer output and prepared data files are unsupported.
 2. Keep the app open during setup. The stages cover reading, preparation, validation and installation. **Cancel import** or Back requests cancellation before installation. An active compiler phase can take time to finish. Android file providers may also take time to stop reading.
 3. Select **Play**. When a readable SRAM file of at least 8,192 bytes exists, **Continue** reopens the same adventure through the game's own file selection. This does not resume an exact frame or guarantee a populated save slot. Use in-game saving before returning to the launcher.
-4. Navigate with the D-pad, logical confirm/back, keyboard or touchscreen. Gameplay uses SDL mappings. Back or pressing both stick buttons together opens a return confirmation. **Resume** keeps the session running. Returning ends the session. Normal gameplay B and Select remain game inputs. Touch navigation is available in the launcher and the graphics check. Gameplay requires a controller or keyboard.
+4. Use [Touch controls](../android/TOUCH_CONTROLS.md), a gamepad or keyboard. Fresh settings show Royal Relic at 82% with Gesture Quick Draw. Pad activity can hide the overlay after 300 ms. Tap a key to reveal it and act. Open Menu, use system Back or press both stick buttons to reach the session menu. Choose **Touch controls → Visible → Apply** to recover. **Resume** keeps the session running.
 
 ## Import and adventure boundaries
 
@@ -55,7 +55,7 @@ cd android
 ./prepare-sdl.sh
 ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
 python3 tests/test-compiler.py
-./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/accepted-alpha.1.apk
+./verify-apk.sh --touch on app/build/outputs/apk/debug/app-debug.apk /path/to/accepted-alpha.6.apk
 ```
 
-The verifier checks package metadata, signature, permissions, icon configurations, archive inventories, ARM64 libraries and 16 KiB alignment. Omit its second argument for a fresh CI checkout with an ephemeral debug key. The launcher tests use Robolectric API 30 under JDK 17. The host native probe substitutes session callbacks and uses synthetic data with the production writer, loader, SRAM operations and diagnostic formatter. The emulator-only Gradle property `-PpocketHyruleEmulator` switches the output to x86_64 at the same APK location. Preserve the ARM64 output before using it.
+The verifier checks package metadata, signature, permissions, icon configurations, archive inventories, ARM64 libraries and 16 KiB alignment. Omit the reference APK for a fresh CI checkout with an ephemeral debug key. The launcher tests use Robolectric API 30 under JDK 17. The host native probe substitutes session callbacks and uses synthetic data with the production writer, loader, SRAM operations and diagnostic formatter. The emulator-only Gradle property `-PpocketHyruleEmulator` switches the output to x86_64 at the same APK location. Preserve the ARM64 output before using it.

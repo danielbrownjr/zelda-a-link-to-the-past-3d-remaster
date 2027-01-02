@@ -5,11 +5,17 @@ during an Android session. System Back also opens the session menu. Choose
 **Visible → Apply** to restore the saved mode without a controller. The Android
 Menu button is independent of the artwork. A graphics check has no game controls.
 
-Ordinary builds allow editing and saving. Gameplay touch remains off.
-The app compiles the configuration interface, but leaves `POCKET_TOUCH_GAMEPLAY`
-at zero. No saved setting, intent, controller event or preview can open that gate.
-The original SDL listener handles game touches. The disposable host
-[session test](../tests/README.md#android-touch-settings-and-recovery) exercises admission.
+Alpha.7 enables gameplay touch. The editor shows **Gameplay touch available**.
+Apply saves your changes. Visible shows the keys, Invisible keeps the same
+touch regions without ordinary artwork, and Disabled passes game touches
+through to SDL. The editor preview never sends game commands.
+
+On a fresh profile, **Hide on pad use** is on. An idle or newly attached pad
+leaves the controls visible. Use a pad button or move a stick past its activity
+threshold to hide idle controls after 300 ms. A held touch keeps them visible.
+Touch a key in its usual place to reveal the controls and act in one press.
+Turn hiding off under **Access** to keep Visible controls on screen. A saved
+choice, including an opt-out, takes precedence over the fresh default.
 
 ## Editing
 
@@ -36,7 +42,7 @@ Choose **Mode → Quick Draw** to set the interaction style. In **Layout**, use
 1 dp arrows and Size slider. QD shares the face-button opacity and group edits.
 Gesture is the default. Apply saves the style and all four layout profiles.
 
-When gameplay touch is enabled for integration tests, use the following controls.
+Check that Quick Draw has an available binding under native Controls.
 
 - **Gesture** — Tap QD to swap recent items. Hold for 250 ms to open the
   wheel. Slide the same finger toward an item and release to equip it. Return
@@ -67,7 +73,7 @@ the exact v1 bytes in the previous record until the next normal update.
 
 A pair of −1 values selects automatic placement. Other anchors are
 fractions of usable travel after insets and target extent. Owners, feedback,
-devices and automatic hiding never persist.
+devices and temporary hidden state never persist. The hide preference does.
 
 Preserve the last valid record in a sibling `.previous` file. Force and
 validate each staged file before replacing it with a same-directory atomic
@@ -76,6 +82,16 @@ admission and offers explicit restoration. Restore and Apply preserve the
 original in a unique sibling archive before publishing a fresh revision.
 Cancel leaves the saved data intact. This protocol does not claim durability
 through power failure on every filesystem.
+
+## Build and verification
+
+Gradle defaults `pocketTouchGameplay` to 1 and passes the same value to the
+editor resource and the native C and C++ target. For a gated-off verification
+build, pass `-PpocketTouchGameplay=0` to Gradle. The editor then reports
+**Preview only. Gameplay touch is off.** The saved configuration remains
+editable. Preferences, controllers and intents cannot change the build gate.
+Check each [ARM64 package](qualification/README.md) with `./verify-apk.sh`
+and the matching `--touch on` or `--touch off` before building the other variant.
 
 ## Session contract
 
@@ -92,10 +108,11 @@ The native router and final presenter share ten rectangles and the modal
 wheel placement. Visible needs a successful presentation. Invisible admits
 the same contacts without drawing ordinary buttons. Disabled stops admission,
 feedback and rendering. Resource failure retires virtual ownership.
-Physical holds remain under the existing input and
-lifecycle rules.
+An action remains held through 10 dp beyond its edge. Farther travel
+releases it until a fresh press. A canceled lift discards the affected
+choice, including Quick Draw. Physical holds remain independent.
 
-Optional hiding watches opened, nonvirtual SDL controllers by instance ID.
+Automatic hiding watches opened, nonvirtual SDL controllers by instance ID.
 Attachment is silent. A new button edge or axis crossing 16,000 starts a
 300 ms grace interval. Axes rearm below 12,000. Active touch owners defer
 hiding. The next valid contact reveals and acts in one gesture. Losing the

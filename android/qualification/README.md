@@ -1,7 +1,8 @@
 # Pocket Hyrule gameplay diagnostics
 
 [Quick Draw](../../docs/quick-draw.md) keeps the [standalone installation and save layout](../../docs/android-standalone.md).
-Update the matching debug-signed alpha.5.6 (code 13) in place with alpha.6 (code 14).
+Update the matching debug-signed alpha.6 (code 14) in place with alpha.7 (code 15).
+[Touch controls](../TOUCH_CONTROLS.md) start Visible with automatic hiding enabled on fresh profiles.
 The [character sprite importer](../../docs/android-character-sprites.md) uses a shared library and a per-save selection.
 Stop on a signature mismatch and keep the existing app and data. Continue uses the existing vanilla profile.
 The alpha.3 Android gameplay defaults remain in effect. They exchange A with B and X with Y relative to alpha.2.
@@ -149,9 +150,9 @@ GNU ld, a C17 compiler with UBSan, JDK 17, Python 3.10+ and the existing
 [Android build environment](../../docs/android-bootstrap.md) with Python 3.13 and SDL prepared.
 The probes use temporary synthetic data and build products. Measure overhead on a quiet host.
 For a local continuity check use the existing private Android user home and the archived
-alpha.5.6 APK (code 13) as the second argument. The verifier checks its exact SHA-256
+alpha.6 APK (code 14) as the final argument. The verifier checks its exact SHA-256
 and requires both signatures to match the pinned update certificate. The candidate must identify
-as alpha.6 (code 14). Confirm the actual upgrade and save continuity separately on the device.
+as alpha.7 (code 15). Confirm the actual upgrade and save continuity separately on the device.
 
 ```sh
 sh android/tests/run-qualification.sh
@@ -166,8 +167,16 @@ test -z "$(git status --porcelain)"
 export QUALIFICATION_COMMIT="$(git rev-parse HEAD)"
 cd android
 ./gradlew --no-daemon --max-workers=2 -PqualificationBuild="$QUALIFICATION_COMMIT" :app:testDebugUnitTest :app:assembleDebug
-./verify-apk.sh app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.5.6.apk
+./verify-apk.sh --touch on app/build/outputs/apk/debug/app-debug.apk /path/to/reference-alpha.6.apk
 ```
+
+For gate verification, rebuild locally with `-PpocketTouchGameplay=0` and
+check that APK with `--touch off`. Check both builds against the opposite
+flag and expect a touch gate rejection. The package verifier checks the
+editor resource and both native SettingsNavigation entry points. Keep
+verification builds out of distribution. A fallback update would need
+separate authorization, the original signer and a higher version code.
+Preserve the saved profiles even when gameplay touch is gated off.
 
 The Robolectric timestamp test writes a synthetic PNG and JSONL export to
 `android/app/build/timestamp-fixture/`. It uses a controlled session clock and
