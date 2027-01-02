@@ -1079,6 +1079,9 @@ void Terrain::LeanTubs() {
 
 // The walls are cut along the lines of each tub, and what lies inside of its rim goes back into the wall,
 // straight into it however steep it stands: four slanted sides and a flat bottom.
+// The way out of a cave is pressed in only a little: the light drawn there stays, and Link stands free before it.
+static constexpr float kCaveDeep = 6;
+
 void Terrain::PressTubs(std::vector<Vertex> *out, const Vertex *begin, const Vertex *end) const {
   constexpr float kRim = 0.1f, kDeep = 11, kRaise = 4;  // the sides go straight back, to the bottom; the frame stands before the wall
   constexpr int kSill = 2;  // the edge of the opening at the floor
@@ -1143,8 +1146,8 @@ void Terrain::PressTubs(std::vector<Vertex> *out, const Vertex *begin, const Ver
       for (auto &p : parts) {
         for (Vertex &q : p) {
           // The frame stands out of the wall; from the wall's own face inside of it the four sides run straight back.
-          const float in = least(t.rim, q.u, q.v), raise = kRaise * unit(from(t.rim, q.u, q.v, kSill) / 2);
-          const float out = in < 0 ? raise * unit(least(t.frame, q.u, q.v)) * unit(-in) : -(t.stairs ? 5 : kDeep) * unit(in / kRim);  // (no deeper than all steps are seen)
+          const float in = least(t.rim, q.u, q.v), raise = t.cave ? 0 : kRaise * unit(from(t.rim, q.u, q.v, kSill) / 2);
+          const float out = in < 0 ? raise * unit(least(t.frame, q.u, q.v)) * unit(-in) : -(t.cave ? kCaveDeep : t.stairs ? 5 : kDeep) * unit(in / kRim);  // (no deeper than all steps are seen)
           if (out > 0) q.x += n[0] * out, q.y += n[1] * out / kStretch, q.z += n[2] * out;
           else q.x += deepx * out, q.z += deepz * out;
         }
@@ -1159,7 +1162,8 @@ void Terrain::PressTubs(std::vector<Vertex> *out, const Vertex *begin, const Ver
             const float deep = from(t.rim, q.u, q.v, kSill), aside = std::min(-from(t.rim, q.u, q.v, post), t.lintel > 16 ? 3.5f : kPost);
             q.u += t.dx * (t.lintel + aside - deep), q.v = t.v0 + 8 + deep;
           }
-        if ((in > 0 && in < kRim) || (in < 0 && outer > 0 && (outer < 1 || in > -1))) {  // a side: the light shows which way it faces
+        if (t.cave) {  // (the drawing stays as it is, with its glow)
+        } else if ((in > 0 && in < kRim) || (in < 0 && outer > 0 && (outer < 1 || in > -1))) {  // a side: the light shows which way it faces
           const float a[3] = { p[1].x - p[0].x, p[1].y - p[0].y, p[1].z - p[0].z }, b[3] = { p[2].x - p[0].x, p[2].y - p[0].y, p[2].z - p[0].z };
           float c[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
           const float l = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
@@ -1170,7 +1174,7 @@ void Terrain::PressTubs(std::vector<Vertex> *out, const Vertex *begin, const Ver
           for (Vertex &q : p) q.material = q.material == kMatSouth ? kMatHollowSouth : kMatHollow;
         }
         // The inside is as dark as the way is drawn, and smooth: drawn steps and dots would bend at its edges.
-        if (in > 0 && !(t.stairs && in >= kRim)) {  // (but steps stay where they are seen: at the back)
+        if (in > 0 && !t.cave && !(t.stairs && in >= kRim)) {  // (but steps stay where they are seen: at the back)
           const float deep = 12.5f, along = t.width / 2 + 0.5f;
           for (Vertex &q : p) q.u = t.x + (t.dz ? along : t.dx * deep), q.v = t.y + (t.dz ? t.dz * deep : along);
         }
@@ -1916,6 +1920,7 @@ void Terrain::BuildOneRoom(const Hd2dScene &all, const Hd2dRoom &room) {
       const int back = dx && y >= 0 ? s.words[cell(x + 2 * dx, y)] & 0x3ff : 0;
       const float lintel = back == 0xb3 ? 20 : 16;
       AddTub(way == 1 ? X + kCell : X, way == 0 ? Y + kCell : Y, L, (float)dx, (float)dy, stairs, tile == 0x9d || tile == 0xb6 || tile == 0xb9, lintel);
+      tubs_.back().cave = way == 3 && first == 0x8e && (s.words[cell(x, y)] & 0x3ff) == 0xc9;
       if (pass == 1 || way == 3) {  // (the frames of two doors side by side may touch, their openings never do)
         const Tub &t = tubs_.back();
         bool taken = false;

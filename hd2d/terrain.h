@@ -225,6 +225,7 @@ private:
     float x, y, width;                   // where the way meets the floor, and how wide it is
     bool stairs;                         // steps are drawn in it, they are seen at its back
     float lintel;                        // how far in the drawn frame at its back begins
+    bool cave;                           // the way out of a cave, into the light that is drawn there
     float rim[4][3], frame[4][3];        // the opening and the stone frame around it: a * u + b * v - c is how far inside an edge
   };
   std::vector<Tub> tubs_;
