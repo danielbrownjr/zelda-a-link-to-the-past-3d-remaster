@@ -11,6 +11,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.Locale;
@@ -77,9 +78,11 @@ final class CharacterSprites {
 
         private synchronized void publish(Path stage, Path destination) throws IOException {
             check();
-            // A hard link on the same private filesystem atomically publishes complete
-            // bytes and cannot replace a file that appeared after the inventory check.
-            Files.createLink(destination, stage);
+            // ATOMIC_MOVE can replace a target. The launcher is the sole writer
+            // and holds the store lock through this final check and the move.
+            if (!Files.notExists(destination, LinkOption.NOFOLLOW_LINKS))
+                throw new IOException("Destination exists");
+            Files.move(stage, destination, StandardCopyOption.ATOMIC_MOVE);
             committed = true;
         }
     }
@@ -192,8 +195,7 @@ final class CharacterSprites {
         if (duplicate != null) return duplicate;
         if (count == CAPACITY) throw new Invalid("Look of Link already has its maximum of 31 custom characters.");
 
-        // A killed process can leave an unpublished partial file or an extra link.
-        // Neither has a sprite extension. Unlink before creating a fresh inode.
+        // Discard an interrupted stage before creating a fresh file.
         Files.deleteIfExists(stage);
         try {
             Files.write(stage, data, StandardOpenOption.CREATE_NEW, StandardOpenOption.SYNC);
@@ -201,7 +203,7 @@ final class CharacterSprites {
             job.publish(stage, dir.resolve(name + ".zspr"));
             return name;
         } finally {
-            // A leftover staging link is harmless. Never report a committed import as failed.
+            // A failed move may leave a stage. Preserve the original error if cleanup fails.
             try { Files.deleteIfExists(stage); } catch (IOException | SecurityException ignored) {}
         }
     }

@@ -13,4 +13,14 @@ javac --release 17 -Xlint:all -Werror -d "$work" \
     "$android/app/src/main/java/com/danielbrownjr/pockethyrule/CharacterSprites.java" \
     "$android/app/src/test/java/com/danielbrownjr/pockethyrule/ZsprFixture.java" \
     "$android/tests/CharacterSpritesTest.java"
+# A normal host can create hard links even when Android cannot. Check
+# production bytecode separately from the optional legacy recovery fixture.
+javap -p -c -classpath "$work" com.danielbrownjr.pockethyrule.CharacterSprites \
+    'com.danielbrownjr.pockethyrule.CharacterSprites$Import' > "$work/importer.txt"
+if grep -Fq 'java/nio/file/Files.createLink:' "$work/importer.txt"; then
+    echo "Sprite publication must not require hard links" >&2
+    exit 1
+fi
+grep -Fq 'java/nio/file/StandardCopyOption.ATOMIC_MOVE:' "$work/importer.txt"
+echo "PASS production importer requests ATOMIC_MOVE without Files.createLink"
 java -cp "$work" com.danielbrownjr.pockethyrule.CharacterSpritesTest "$work"

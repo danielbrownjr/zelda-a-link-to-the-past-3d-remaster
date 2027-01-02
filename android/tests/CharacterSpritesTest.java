@@ -6,12 +6,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HexFormat;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 public final class CharacterSpritesTest {
     private static final byte[] WREN = ZsprFixture.create(2);
@@ -243,11 +248,72 @@ public final class CharacterSpritesTest {
         Files.write(stage, new byte[13]); // Process killed while writing.
         install(root, "Wren.zspr", WREN);
         Path installed = dir.resolve("Wren.zspr");
-        Files.createLink(stage, installed); // Process killed after link but before cleanup.
+        // Older builds could leave a second link after publication. Keep that
+        // recovery check where supported and also allow link-denied hosts.
+        try {
+            Files.createLink(stage, installed);
+        } catch (UnsupportedOperationException | FileSystemException unavailable) {
+            System.out.println("SKIP legacy hard-link fixture, testing a complete unpublished stage");
+            Files.write(stage, WREN);
+        }
         install(root, "Another.zspr", ZsprFixture.create(3));
         require(count(dir) == 2 && Files.notExists(stage), "stale stage");
         require(Arrays.equals(Files.readAllBytes(installed), WREN), "damaged committed inode");
         System.out.println("PASS link and storage failures, partial stage, restart after atomic publication");
+    }
+
+    private enum Boundary { FILE, DANGLING_LINK, CANCEL, INTERRUPT, MISSING_STAGE }
+
+    private static void publication(Path root, Boundary fault) throws Exception {
+        Files.createDirectory(root);
+        install(root, "Existing.zspr", WREN);
+        Path dir = root.resolve("figuren"), stage = dir.resolve(".incoming"), target = dir.resolve("New.zspr");
+        var job = new CharacterSprites.Import();
+        byte[] other = ZsprFixture.create(3);
+        var task = new FutureTask<IOException>(() -> {
+            try {
+                job.install(root.toFile(), "New.zspr", new ByteArrayInputStream(other));
+                throw new AssertionError("Unexpected publication for " + fault);
+            } catch (IOException expected) {
+                return expected;
+            }
+        });
+        Thread writer = new Thread(task);
+        // Hold the publication monitor until the real installer has finished
+        // its inventory and readback. No timing guesses or production hooks.
+        synchronized (job) {
+            writer.start();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (writer.getState() != Thread.State.BLOCKED ||
+                    Arrays.stream(writer.getStackTrace()).noneMatch(f -> f.getMethodName().equals("publish"))) {
+                require(!task.isDone() && System.nanoTime() < deadline, "did not reach publication");
+                writer.join(5);
+            }
+            require(Arrays.equals(Files.readAllBytes(stage), other), "staged bytes");
+            switch (fault) {
+                case FILE -> Files.write(target, WREN);
+                case DANGLING_LINK -> Files.createSymbolicLink(target, Path.of("absent"));
+                case CANCEL -> require(job.cancel(), "cancel refused before move");
+                case INTERRUPT -> writer.interrupt();
+                case MISSING_STAGE -> Files.delete(stage);
+            }
+        }
+        IOException error = task.get(10, TimeUnit.SECONDS);
+        require(!(error instanceof CharacterSprites.Invalid) && job.cancel(), "reported committed or invalid");
+        require(Files.notExists(stage, LinkOption.NOFOLLOW_LINKS), "abandoned stage");
+        require(Arrays.equals(Files.readAllBytes(dir.resolve("Existing.zspr")), WREN), "old sprite changed");
+        if (fault == Boundary.FILE)
+            require(Arrays.equals(Files.readAllBytes(target), WREN), "late destination replaced");
+        else if (fault == Boundary.DANGLING_LINK)
+            require(Files.readSymbolicLink(target).equals(Path.of("absent")), "dangling link replaced");
+        else
+            require(Files.notExists(target, LinkOption.NOFOLLOW_LINKS), "published after failure");
+        if (fault == Boundary.MISSING_STAGE) {
+            require(error instanceof NoSuchFileException, "expected move failure");
+            require("New".equals(install(root, "New.zspr", other)), "retry after failed move");
+            require(Arrays.equals(Files.readAllBytes(target), other), "retry bytes");
+        }
+        System.out.println("PASS publication boundary " + fault);
     }
 
     private static void isolation(Path root) throws IOException {
@@ -277,6 +343,7 @@ public final class CharacterSpritesTest {
         streams(work.resolve("streams"));
         identity(work.resolve("identity"));
         recovery(work.resolve("recovery"));
+        for (Boundary fault : Boundary.values()) publication(work.resolve(fault.name()), fault);
         isolation(work.resolve("isolation"));
     }
 }
