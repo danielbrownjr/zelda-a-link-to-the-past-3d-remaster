@@ -131,3 +131,30 @@ test-room-wall: tests/room-wall.c $(OBJS)
 	$(CC) $(CFLAGS) -c $< -o "$$work/wall.o"; \
 	$(CXX) "$$work/wall.o" $(OBJS) -o "$$work/check" $(LDFLAGS) $(SDLFLAGS) -Wl,--wrap=main; \
 	cd "$$work"; ./check
+
+# Opt-in host renderer and offscreen SDL probes. Never reuse the test defines
+# or their object files for desktop or Android gameplay.
+TOUCH_SAMPLES ?= 10000
+TOUCH_FLAGS = -DPOCKET_TOUCH_PRESENTATION=1 -Iandroid/app/src/main/cpp
+TOUCH_OBJECTS = $(filter-out src/main.o src/opengl.o src/touch_overlay.o,$(OBJS))
+.PHONY: test-touch-overlay test-touch-presentation
+test-touch-overlay: tests/main-under-test.o src/opengl.o $(TOUCH_OBJECTS)
+	@set -eu; work=$$(mktemp -d); trap 'rm -rf -- "$$work"' EXIT; \
+	jdk=$${JAVA_HOME:-$$(dirname "$$(dirname "$$(readlink -f "$$(command -v javac)")")")}; \
+	for unit in tests/touch-overlay.c android/app/src/main/cpp/touch_input.c android/app/src/main/cpp/touch_bridge.c; do \
+	  $(CC) $(CFLAGS) $(TOUCH_FLAGS) -DPOCKET_TOUCH_BRIDGE_FIXTURE=1 -DPOCKET_TOUCH_TEST_LAYOUT=1 \
+	    -I"$$jdk/include" -I"$$jdk/include/linux" -c "$$unit" -o "$$work/$$(basename "$$unit").o"; \
+	done; \
+	$(CXX) "$$work/"*.o $^ -o "$$work/probe" $(LDFLAGS) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc $(SDLFLAGS); \
+	export SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=1 POCKET_TOUCH_ASSETS="$$PWD/android/app/src/main/assets/touch"; \
+	cd "$$work"; ./probe gl $(TOUCH_SAMPLES); MESA_GLES_VERSION_OVERRIDE=3.0 ./probe gles $(TOUCH_SAMPLES)
+
+test-touch-presentation: tests/main-under-test.o $(TOUCH_OBJECTS)
+	@set -eu; work=$$(mktemp -d); trap 'rm -rf -- "$$work"' EXIT; \
+	for unit in src/opengl.c src/touch_overlay.c android/app/src/main/cpp/touch_input.c; do \
+	  $(CC) $(CFLAGS) $(TOUCH_FLAGS) -c "$$unit" -o "$$work/$$(basename "$$unit").o"; \
+	done; \
+	$(CXX) -std=c++17 $(CFLAGS) $(TOUCH_FLAGS) tests/touch-presentation.cpp "$$work/"*.o $^ \
+	  -o "$$work/show" $(LDFLAGS) -Wl,--wrap=Hd2dScene_Capture,--wrap=Hd2dStage_Capture,--wrap=Hd2d_Draw,--wrap=Hd2d_DrawFlat \
+	  -Wl,--wrap=GlslShader_Render,--wrap=SDL_GL_SwapWindow,--wrap=Hd2dStates_Frame $(SDLFLAGS); \
+	$(PYTHON) tests/touch-presentation.py "$$work/show" $(if $(TOUCH_OUTPUT),--output "$(TOUCH_OUTPUT)")

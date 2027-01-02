@@ -153,3 +153,20 @@ use synthetic MotionEvents and a recording transport. Their API 33 canceled
 pointer flag case checks the translation rule on the test SDK. Surface
 delivery, device input latency and physical lifecycle behavior remain
 unverified by these host checks.
+
+## Native touch presentation
+
+Use the Linux prerequisites above, JDK 17 (set `JAVA_HOME` if needed), and Mesa with offscreen desktop GL and GLES 3.0 plus indexed draw buffers. The atlas check uses Pillow 11.0.0. See the [editable source and color contract](../android/touch-art/README.md) for an optional full rerasterization check.
+
+```sh
+python3 android/touch-art/prepare.py --verify
+make -j2 test-touch-overlay
+make test-touch-presentation
+make test-touch-presentation TOUCH_OUTPUT="$PWD/../touch-captures"
+```
+
+The final command is optional. It requires a new output directory and writes [40 lossless implementation captures](touch-presentation-scenes/README.md). Both probes compile disposable test objects. No game assets, user saves, devices or APKs are needed. The Android renderer includes the final pass, with touch gated off by default. Only the bounded test build admits synthetic controls. The preview wheel has no gameplay bindings.
+
+The first probe sends actual events through the native queue and checks owner state, geometry, premultiplied edges, state restoration, resource failure and context replacement. It uses an 800 × 375 drawable. Each profile measures 10,000 calls per state after 40 warmup calls. The counters cover application allocation calls linked through GNU ld and GL texture and draw entry points. The timings report rendering thread CPU time, excluding asynchronous GPU work, swap and display pacing. The assertions require zero allocations or uploads, one draw per visible batch including the optional wheel, and none when hidden or disabled. Use `TOUCH_SAMPLES=100` only for a short diagnostic run.
+
+The second probe brackets the final pass with readbacks at the preview boundary and immediately before swap. It checks the production presenters, clean slot thumbnail, stock notices and physical wheel, diagnostic exclusion, shader failure, viewport and replacement context. Input geometry is in the shared 800 × 375 test plane. Safe insets, layout editing, production settings, touch item selection and physical device performance remain separate qualification work.
