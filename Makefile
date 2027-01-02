@@ -55,8 +55,7 @@ tests/main-under-test.o: src/main.o Makefile
 tests/test-app.o: tests/test-app.cpp $(wildcard tests/*.inc) $(wildcard hd2d/*.h src/*.h snes/*.h)
 	$(CXX) -std=c++17 -c $(CFLAGS) $< -o $@
 
-tests/hyrule-test: tests/test-app.o tests/main-under-test.o $(filter-out src/main.o,$(OBJS))
-	$(CXX) $^ -o $@ $(LDFLAGS) -Wl,--wrap=Hd2dScene_Capture -Wl,--wrap=Hd2dStage_Capture -Wl,--wrap=SDL_GL_GetAttribute -Wl,--wrap=realloc \
+HARNESS_WRAP = -Wl,--wrap=Hd2dScene_Capture -Wl,--wrap=Hd2dStage_Capture -Wl,--wrap=SDL_GL_GetAttribute -Wl,--wrap=realloc \
 	  -Wl,--wrap=Hd2dScene_SetView -Wl,--wrap=Hd2dScene_Ahead -Wl,--wrap=Hd2dScene_CaptureAhead \
 	  -Wl,--wrap=SDL_GameControllerFromInstanceID -Wl,--wrap=SDL_GameControllerGetAttached \
 	  -Wl,--wrap=SDL_GameControllerHasAxis -Wl,--wrap=SDL_GameControllerGetAxis \
@@ -68,7 +67,10 @@ tests/hyrule-test: tests/test-app.o tests/main-under-test.o $(filter-out src/mai
 	  -Wl,--wrap=DecompressAnimatedOverworldTiles -Wl,--wrap=OverworldLoadScreensPaletteSet \
 	  -Wl,--wrap=Intro_InitializeMemory_darken -Wl,--wrap=Overworld_LoadAllPalettes -Wl,--wrap=LoadOverworldSongs \
 	  -Wl,--wrap=Palette_SpecialOw -Wl,--wrap=Sprite_OverworldReloadAll_justLoad_Seamless \
-	  -Wl,--wrap=Gfx_SpritesLoaded -Wl,--wrap=Gfx_SpriteColoursLoaded -Wl,--wrap=Sprite_ListOfArea $(SDLFLAGS)
+	  -Wl,--wrap=Gfx_SpritesLoaded -Wl,--wrap=Gfx_SpriteColoursLoaded -Wl,--wrap=Sprite_ListOfArea
+
+tests/hyrule-test: tests/test-app.o tests/main-under-test.o $(filter-out src/main.o,$(OBJS))
+	$(CXX) $^ -o $@ $(LDFLAGS) $(HARNESS_WRAP) $(SDLFLAGS)
 
 # ROM-free terrain checks. Use production mesh builders without the game entry point.
 test-terrain: tests/terrain-test.out tests/terrain-heights.out
@@ -162,15 +164,64 @@ test-touch-presentation: tests/main-under-test.o $(TOUCH_OBJECTS)
 # Same surface snapshot, transport and renderer as the Android application.
 # The opt-in switch is confined to disposable host objects.
 .PHONY: test-touch-session
-test-touch-session: tests/main-under-test.o src/opengl.o $(TOUCH_OBJECTS)
+test-touch-session: tests/main-under-test.o src/opengl.o $(filter-out src/quick_draw.o,$(TOUCH_OBJECTS))
 	@set -eu; work=$$(mktemp -d); trap 'rm -rf -- "$$work"' EXIT; \
 	jdk=$${JAVA_HOME:-$$(dirname "$$(dirname "$$(readlink -f "$$(command -v javac)")")")}; \
 	export SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=1 POCKET_TOUCH_ASSETS="$$PWD/android/app/src/main/assets/touch"; \
 	for gate in 0 1; do \
-	  for unit in tests/touch-session.c android/app/src/main/cpp/touch_input.c android/app/src/main/cpp/touch_bridge.c; do \
+	  for unit in tests/touch-session.c src/quick_draw.c android/app/src/main/cpp/touch_input.c android/app/src/main/cpp/touch_bridge.c; do \
 	    $(CC) $(CFLAGS) $(TOUCH_FLAGS) -DPOCKET_TOUCH_BRIDGE_FIXTURE=1 -DPOCKET_TOUCH_CONFIG=1 -DPOCKET_TOUCH_GAMEPLAY=$$gate \
 	      -I"$$jdk/include" -I"$$jdk/include/linux" -c "$$unit" -o "$$work/$$(basename "$$unit").o"; \
 	  done; \
 	  $(CXX) "$$work/"*.o $^ -o "$$work/session" $(LDFLAGS) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc $(SDLFLAGS); \
 	  (cd "$$work"; MESA_GLES_VERSION_OVERRIDE=3.0 ./session); \
 	done
+
+# Run the actual step recorder and replay reader with a test-only integrated controller.
+.PHONY: test-touch-quick
+test-touch-quick: tests/main-under-test.o src/opengl.o $(filter-out src/quick_draw.o,$(TOUCH_OBJECTS))
+	@set -eu; work=$$(mktemp -d); trap 'rm -rf -- "$$work"' EXIT; \
+	jdk=$${JAVA_HOME:-$$(dirname "$$(dirname "$$(readlink -f "$$(command -v javac)")")")}; \
+	flags="-DPOCKET_TOUCH_BRIDGE_FIXTURE=1 -DPOCKET_TOUCH_CONFIG=1 -DPOCKET_TOUCH_GAMEPLAY=1"; \
+	for unit in src/quick_draw.c src/touch_overlay.c android/app/src/main/cpp/touch_input.c \
+	  android/app/src/main/cpp/touch_bridge.c android/app/src/main/cpp/touch_session.c; do \
+	  $(CC) $(CFLAGS) $(TOUCH_FLAGS) $$flags -I"$$jdk/include" -I"$$jdk/include/linux" \
+	    -c "$$unit" -o "$$work/$$(basename "$$unit").o"; \
+	done; \
+	$(CXX) -std=c++17 $(CFLAGS) $(TOUCH_FLAGS) $$flags -DTOUCH_QUICK_TEST=1 tests/test-app.cpp \
+	  "$$work/"*.o $^ -o "$$work/quick" $(LDFLAGS) $(HARNESS_WRAP) $(SDLFLAGS); \
+	$(PYTHON) tests/touch-quick.py "$$work/quick"
+
+# Host GLES with the integrated touch owner. Optional TOUCH_WHEEL_OUTPUT
+# names an existing absolute directory for raw PPM readbacks.
+.PHONY: test-touch-wheel
+test-touch-wheel: tests/main-under-test.o src/opengl.o $(filter-out src/quick_draw.o,$(TOUCH_OBJECTS))
+	@set -eu; work=$$(mktemp -d); trap 'rm -rf -- "$$work"' EXIT; \
+	jdk=$${JAVA_HOME:-$$(dirname "$$(dirname "$$(readlink -f "$$(command -v javac)")")")}; \
+	for unit in tests/touch-wheel.c src/quick_draw.c android/app/src/main/cpp/touch_input.c \
+	  android/app/src/main/cpp/touch_bridge.c android/app/src/main/cpp/touch_session.c; do \
+	  $(CC) $(CFLAGS) $(TOUCH_FLAGS) -DPOCKET_TOUCH_BRIDGE_FIXTURE=1 -DPOCKET_TOUCH_CONFIG=1 -DPOCKET_TOUCH_GAMEPLAY=1 \
+	    -I"$$jdk/include" -I"$$jdk/include/linux" -c "$$unit" -o "$$work/$$(basename "$$unit").o"; \
+	done; \
+	$(CXX) "$$work/"*.o $^ -o "$$work/wheel" $(LDFLAGS) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc $(SDLFLAGS); \
+	export SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=1 POCKET_TOUCH_ASSETS="$$PWD/android/app/src/main/assets/touch"; \
+	scenes="$$PWD/tests/touch-presentation-scenes"; cd "$$work"; \
+	MESA_GLES_VERSION_OVERRIDE=3.0 ./wheel "$$scenes" $(TOUCH_SAMPLES) "$(TOUCH_WHEEL_OUTPUT)"
+
+.PHONY: test-settings-navigation
+test-settings-navigation: tests/main-under-test.o $(filter-out src/main.o hd2d/settings.o,$(OBJS))
+	@set -e; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \
+	flags="-DPOCKET_TOUCH_CONFIG=1 -DPOCKET_TOUCH_GAMEPLAY=1 -Iandroid/app/src/main/cpp"; \
+	$(CC) $(CFLAGS) $$flags -c android/app/src/main/cpp/settings_navigation.c -o "$$work/menu.o"; \
+	$(CC) $(CFLAGS) $$flags -c tests/test-settings-navigation.c -o "$$work/test.o"; \
+	$(CXX) -std=c++17 $(CFLAGS) $$flags -D__ANDROID__ -DSDL_MAIN_HANDLED -c hd2d/settings.cpp -o "$$work/settings.o"; \
+	$(CXX) "$$work/"*.o $^ -o "$$work/menu" $(LDFLAGS) -Wl,--wrap=Hd2dStates_Time $(SDLFLAGS); \
+	cd "$$work" && ./menu
+
+.PHONY: test-touch-menus
+test-touch-menus: tests/main-under-test.o $(filter-out src/main.o,$(OBJS))
+	@set -e; work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \
+	$(CC) $(CFLAGS) -Iandroid/app/src/main/cpp -c tests/test-touch-menus.c -o "$$work/test.o"; \
+	$(CC) $(CFLAGS) -c android/app/src/main/cpp/touch_input.c -o "$$work/input.o"; \
+	$(CXX) "$$work/"*.o $^ -o "$$work/menus" $(LDFLAGS) $(SDLFLAGS); \
+	cd "$$work" && ./menus

@@ -660,7 +660,13 @@ extern "C" int SDLCALL __wrap_SDL_GL_GetAttribute(SDL_GLattr attr, int *value) {
 #include "states-cases.inc"
 
 static void TestViewPolicy(const RendererFuncs *draw);
+#ifdef TOUCH_QUICK_TEST
+static void TestTouchQuick(const RendererFuncs *draw);
+#define QuickProbe TestTouchQuick
+#else
 static void TestQuickDraw(const RendererFuncs *draw);
+#define QuickProbe TestQuickDraw
+#endif
 static void CheckFallbackPolicy();
 
 #include "knight.inc"
@@ -711,7 +717,7 @@ static void TestGraphics(const char *mode, const char *shader_path) {
       TestV15Graphics(funcs, gles);
       CheckFallbackPolicy();
     } else if (std::strcmp(mode, "quick-draw-gl") == 0) {
-      TestQuickDraw(&funcs);
+      QuickProbe(&funcs);
     } else if (std::strcmp(mode, "view-policy-skip") == 0) {
       TestViewPolicy(&funcs);
     } else if (std::strcmp(mode, "post-effects") == 0) {
@@ -2542,6 +2548,9 @@ static void TestPackedWords() {
 }
 
 #include "quick-draw.inc"
+#ifdef TOUCH_QUICK_TEST
+#include "touch-quick.inc"
+#endif
 
 int main(int argc, char **argv) {
   Require(argc >= 2, "choose a test");
@@ -2560,7 +2569,7 @@ int main(int argc, char **argv) {
   else if (std::strcmp(argv[1], "quick-refinement") == 0)
     TestQuickRefinement();
   else if (std::strcmp(argv[1], "quick-draw") == 0)
-    TestQuickDraw(nullptr);
+    QuickProbe(nullptr);
   else if (std::strcmp(argv[1], "view-policy") == 0)
     TestViewPolicy(nullptr);
   else if (std::strcmp(argv[1], "boundaries") == 0)

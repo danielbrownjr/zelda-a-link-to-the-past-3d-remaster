@@ -87,6 +87,7 @@ jobs:
         python3 android/tests/test-summary.py -v
         make -j2 test-terrain test-rom-free test-quick-routing test-touch-routing test-perf-render test-room-updates test-room-wall test-classic-bg2
         make test-touch-overlay test-touch-presentation test-touch-session
+        make test-touch-quick test-touch-wheel test-settings-navigation test-touch-menus
         MESA_SHADER_CACHE_DIR="$HOME/.cache" python3 tests/compare-floor.py tests/perf-render
         MESA_SHADER_CACHE_DIR="$HOME/.cache" python3 tests/compare-recovery.py tests/perf-render
         cc -std=c17 -I. -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all tests/test-stick.c -o "$RUNNER_TEMP/test-stick"

@@ -44,6 +44,49 @@ static uint64_t Down(float x, float y, int time) {
   return token;
 }
 
+#if POCKET_TOUCH_GAMEPLAY
+#include "src/quick_draw.h"
+#include "src/types.h"
+#include "src/variables.h"
+
+static void NoEquip(uint8 *data, int n) {
+  (void)data;
+  (void)n;
+  assert(!"opening the wheel may not equip");
+}
+
+static void RevealQuick(void) {
+  TouchSnapshot saved = config;
+  config.layout.targets[config.layout.count++] = (TouchTarget){kTouchQD,535,214,56,56};
+  memcpy(config.wheel, (float[]){535,214,52,-1}, sizeof(config.wheel));
+  config.tap_select = true;
+  attached = 2;
+  main_module_index = 9;
+  link_item_bow = 1;
+  QuickDraw_Step(0, NoEquip);
+  Install(kTouchVisible);
+  SDL_Event e = {.type = SDL_CONTROLLERBUTTONDOWN};
+  e.cbutton.which = 11;
+  TouchSession_Controller(&e);
+  assert(devices.waiting && TouchSession_Hidden(&TouchBridge_View()->stream, devices.since + 300));
+  Present(0);
+  uint64_t token = Down(535, 214, 200500);
+  assert(!devices.hidden && TouchQuick_Held() && !TouchBridge_Peek());
+  TouchPacket up = {.action = kTouchUp, .device = 2, .count = 1, .changed = 1, .points = {{1,535,214}}};
+  assert(TouchBridge_Post(token, 200550, &up));
+  assert(SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_USEREVENT, SDL_LASTEVENT) == 1);
+  assert(TouchBridge_Event(&e) && TouchQuick_Modal());
+  Present(1);
+  TouchBridge_Invalidate(token);
+  assert(!TouchBridge_Peek() && !TouchQuick_View() && !TouchBridge_TakeTick());
+  attached = 0;
+  config = saved;
+  Install(kTouchVisible);
+  puts("PASS first QD contact reveals and opens after physical auto-hide");
+}
+#endif
+
+
 static void Modes(void) {
   for (int from = 0; from < 3; ++from) {
     for (int to = 0; to < 3; ++to) {
@@ -245,6 +288,9 @@ int main(void) {
   if (POCKET_TOUCH_GAMEPLAY) {
     Modes();
     AutoHide();
+#if POCKET_TOUCH_GAMEPLAY
+    RevealQuick();
+#endif
     Recovery();
     Budget("configured", kTouchVisible, false, 10000);
   } else {
