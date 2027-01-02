@@ -2626,7 +2626,8 @@ static void DrawAsleep(Hd2dScene *s, int k) {
 
 // Returns the sprites of the game it has drawn, one bit each.
 static int CaptureFar(Hd2dScene *s) {
-  if (!g_far_on) return 0;
+  // The story and the credits use the places of the enemies in their own way: a state there need not be one.
+  if (!g_far_on || main_module_index == 20 || main_module_index == 26) return 0;
   // On stairs and while falling the picture still shows the old room.
   if (player_is_indoors && (RoomHere() != s->rooms[s->here].number || (main_module_index == 7 && submodule_index > 2 && submodule_index != 5 && submodule_index != 15))) return 0;
   int done = 0;
