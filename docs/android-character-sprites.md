@@ -1,6 +1,6 @@
 # Import a character on Android
 
-ART-02 is a separate ARM64 debug candidate based on alpha.5.5. It uses the same package name and signing policy. Code 12 replaces a matching code 11 installation in place. They cannot coexist under this package name. Android normally blocks a return to a lower version code. Keep the existing installation and its private data if the signer or code is wrong.
+The ARM64 alpha.6 candidate (code 14) includes the reviewed ART-02-R1 importer. It updates the matching debug-signed alpha.5.6 (code 13) in place. If the signer or version is unexpected, stop and keep the installed app and its private data.
 
 1. Finish saving and return to the launcher. In **Settings**, select **Import Character Sprite**. Choose one unpacked player `.zspr` document in Android Files. The launcher reports the installed name.
 2. Start the adventure from the launcher. Load the intended save, then open **Settings → Ground, Link → Look of Link** in the game and change the value to that name. The menu displays uppercase letters.

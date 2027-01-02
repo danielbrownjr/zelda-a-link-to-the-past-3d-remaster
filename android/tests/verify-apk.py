@@ -231,7 +231,7 @@ def payload(archive):
 
 
 def main(apk, reference=None):
-    badging, signer = signature(apk, 13, "0.1.0-alpha.5.6")
+    badging, signer = signature(apk, 14, "0.1.0-alpha.6")
     print("PASS v2 Android Debug signature, certificate SHA-256", signer)
     if reference:
         reference_sha = sha256(reference.read_bytes()).hexdigest()

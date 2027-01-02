@@ -1,7 +1,7 @@
 # Pocket Hyrule gameplay diagnostics
 
 [Quick Draw](../../docs/quick-draw.md) keeps the [standalone installation and save layout](../../docs/android-standalone.md).
-Update alpha.5.6 (code 13) over the matching debug-signed alpha.5.5 performance build (code 11).
+Update the matching debug-signed alpha.5.6 (code 13) in place with alpha.6 (code 14).
 The [character sprite importer](../../docs/android-character-sprites.md) uses a shared library and a per-save selection.
 Stop on a signature mismatch and keep the existing app and data. Continue uses the existing vanilla profile.
 The alpha.3 Android gameplay defaults remain in effect. They exchange A with B and X with Y relative to alpha.2.
@@ -29,7 +29,7 @@ and the separate graphics check retain their existing mappings.
 ## Identifying an export
 
 The picker proposes a name such as
-`PocketHyrule-alpha.5.6-20270101T182214Z-a02bcbe87f1418cb-diagnostics.jsonl`.
+`PocketHyrule-alpha.6-20270101T182214Z-a02bcbe87f1418cb-diagnostics.jsonl`.
 It uses the recording's version, UTC start time to the second and a random tag generated once
 per file. This distinguishes starts within one second. The writer samples the device wall clock
 when it starts. Clock errors affect that label. Later clock, time zone or language changes
@@ -150,16 +150,18 @@ GNU ld, a C17 compiler with UBSan, JDK 17, Python 3.10+ and the existing
 The probes use temporary synthetic data and build products. Measure overhead on a quiet host.
 For a local continuity check use the existing private Android user home and the archived
 alpha.5.6 APK (code 13) as the second argument. The verifier checks its exact SHA-256
-and requires both signatures to match the pinned update certificate. Preparation builds
-retain the alpha.5.6 version and code. This check alone does not qualify an upgrade.
+and requires both signatures to match the pinned update certificate. The candidate must identify
+as alpha.6 (code 14). Confirm the actual upgrade and save continuity separately on the device.
 
 ```sh
 sh android/tests/run-qualification.sh
 sh android/tests/run-diagnostic-bridge.sh
+sh android/tests/run-character-sprites.sh
 sh android/tests/run-gamepad.sh
 sh android/tests/run-session-lifecycle.sh
 python3 android/tests/test-summary.py -v
-make -j2 test-terrain test-rom-free test-quick-routing
+make -j2 test-terrain test-rom-free test-quick-routing test-room-updates test-room-wall test-classic-bg2
+python3 android/tests/run-lab-persistence.py
 test -z "$(git status --porcelain)"
 export QUALIFICATION_COMMIT="$(git rev-parse HEAD)"
 cd android
