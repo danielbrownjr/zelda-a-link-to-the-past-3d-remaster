@@ -335,6 +335,38 @@ public final class LauncherActivityTest {
         return title;
     }
 
+    @Test public void lateSpriteResultCannotTakeOverPendingDiagnosticExport() throws Exception {
+        SpriteProvider provider = new SpriteProvider(activity);
+        Files.write(provider.document, ZsprFixture.create(2));
+        DiagnosticStore.start(activity, null, 250, Instant.parse("2027-01-01T18:22:14Z").toEpochMilli()).close(400);
+        Path files = activity.getFilesDir().toPath();
+        byte[] expected = Files.readAllBytes(files.resolve("diagnostics/recording-0.jsonl"));
+        focusSprite();
+        int sprite = pickSprite();
+        deliverSprite(sprite, Activity.RESULT_CANCELED, null);
+
+        move(View.FOCUS_UP, "Export latest recording");
+        press(KeyEvent.KEYCODE_BUTTON_A);
+        awaitExport(() -> shadowOf(activity).peekNextStartedActivityForResult() != null);
+        var export = shadowOf(activity).getNextStartedActivityForResult();
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, export.intent.getAction());
+        assertTrue(export.intent.getStringExtra(Intent.EXTRA_TITLE).contains("-20270101T182214Z-"));
+        controller.recreate();
+        activity = controller.get();
+        Uri destination = Uri.parse("content://local/after-rotation");
+        ByteArrayOutputStream copy = new ByteArrayOutputStream();
+        shadowOf(activity.getContentResolver()).registerOutputStreamSupplier(destination, () -> copy);
+        controller.pause();
+        activity.onActivityResult(sprite, Activity.RESULT_OK, new Intent().setData(SPRITE_DOC));
+        activity.onActivityResult(export.requestCode, Activity.RESULT_OK, new Intent().setData(destination));
+        controller.resume();
+        awaitExport(() -> visible("Latest recording exported"));
+        awaitValidation();
+        assertArrayEquals(expected, copy.toByteArray());
+        assertFalse(Files.exists(files.resolve("figuren/Finch.zspr")));
+        assertFocus("Export latest recording");
+    }
+
     @Test public void pickerKeepsRecordingIdentityThroughCancelRepeatRotationAndLegacyExport()
             throws Exception {
         long start = Instant.parse("2027-01-01T18:22:14Z").toEpochMilli();
