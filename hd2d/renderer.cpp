@@ -1742,6 +1742,7 @@ void Renderer::UploadCover(const Hd2dScene &s) {
     for (int k = 0; k < 16 && used[i]; k++) now.push_back(s.vram[(s.cover_tile_addr + i * 16 + k) & 0x7fff]);
   now.insert(now.end(), s.cgram, s.cgram + 128);
   now.insert(now.end(), s.cover_water, s.cover_water + 1024);
+  now.push_back(s.cover_wall);
   const int left = s.bg1_x, top = s.bg1_y;
   if (s.cover_cut) {
     now.push_back(left), now.push_back(top);
@@ -1752,6 +1753,7 @@ void Renderer::UploadCover(const Hd2dScene &s) {
   std::vector<uint32_t> px(512 * 512, 0);
   for (int i = 0; i < 512 * 512; i++) {
     const int x = i & 511, y = i >> 9, t = now[(y >> 3) * 64 + (x >> 3)], row = t & 0x8000 ? 7 - (y & 7) : y & 7, k = t & 0x4000 ? x & 7 : 7 - (x & 7);
+    if (s.cover_wall && !(t & 0x2000)) continue;  // only high-priority foreground tiles
     const int at = s.cover_tile_addr + (t & 0x3ff) * 16 + row, low = s.vram[at & 0x7fff] >> k, high = s.vram[(at + 8) & 0x7fff] >> k;
     const int c = (low & 1) | (low >> 8 & 1) << 1 | (high & 1) << 2 | (high >> 8 & 1) << 3;
     if (s.cover_cut) {  // what is above or below the 2D picture is like its border
@@ -3129,7 +3131,7 @@ bool Renderer::Draw(GLuint flat_tex, int flat_w, int flat_h, GLuint target, int 
   const uint32_t fixed = Rgba(s.cover_fixed);
   const bool covers = s.cover_on && !own_fog;
   cover_share_ = slowly ? fade(cover_share_, covers) : covers, rain_share_ = slowly ? fade(rain_share_, s.rain) : s.rain;
-  if (covers || !cover_share_) cover_ = { !covers ? 0.0f : s.cover_dark ? -1.0f : s.cover_half ? 0.5f : 1.0f, (float)s.cover_x, (float)s.cover_y, { (fixed & 255) / 255.0f, (fixed >> 8 & 255) / 255.0f, (fixed >> 16 & 255) / 255.0f }, s.cover_figures != 0 };
+  if (covers || !cover_share_) cover_ = { !covers ? 0.0f : s.cover_wall ? 2.0f : s.cover_dark ? -1.0f : s.cover_half ? 0.5f : 1.0f, (float)s.cover_x, (float)s.cover_y, { (fixed & 255) / 255.0f, (fixed >> 8 & 255) / 255.0f, (fixed >> 16 & 255) / 255.0f }, s.cover_figures != 0 };
   scene_sh_->Set("uCoverMix", cover_.mix), scene_sh_->Set("uCoverShare", cover_share_), scene_sh_->Set("uCoverFigures", cover_.figures ? 1.0f : 0.0f);
   scene_sh_->Set("uCoverAt", cover_.x, cover_.y), scene_sh_->Set("uRain", rain_share_);
   if (!Hd2d_Shows(kHd2dFx_Water) || terrain_.indoors()) wet_ = 0;

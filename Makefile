@@ -105,3 +105,11 @@ test-room-updates: tests/room-updates.cpp tests/main-under-test.o $(filter-out s
 	@set -eu; work=$$(mktemp -d); trap 'rm -f "$$work/check"; rmdir "$$work"' EXIT; \
 	$(CXX) -std=c++17 $(CFLAGS) $^ -o "$$work/check" $(LDFLAGS) $(SDLFLAGS); \
 	cd "$$work"; ./check
+
+# ROM-free native collision, PPU and HD room capture (GNU linker wrapping).
+.PHONY: test-room-wall
+test-room-wall: tests/room-wall.c $(OBJS)
+	@set -eu; work=$$(mktemp -d); trap 'rm -f "$$work/wall.o" "$$work/check"; rmdir "$$work"' EXIT; \
+	$(CC) $(CFLAGS) -c $< -o "$$work/wall.o"; \
+	$(CXX) "$$work/wall.o" $(OBJS) -o "$$work/check" $(LDFLAGS) $(SDLFLAGS) -Wl,--wrap=main; \
+	cd "$$work"; ./check

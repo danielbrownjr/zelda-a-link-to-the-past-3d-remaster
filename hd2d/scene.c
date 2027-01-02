@@ -2590,6 +2590,35 @@ static int LooksTo(int k) {
   return (soldier ? sprite_head_dir[k] : sprite_D[k]) & 3;
 }
 
+// The room stays on screen under the dungeon menus, messages and the
+// first part of a swoon. Do not use a departing room's tags on its successor.
+static bool ResidentWallRoom(const Hd2dScene *s, const Ppu *ppu) {
+  if (!player_is_indoors || !s->indoors || !s->num_rooms) return false;
+  const int mod = main_module_index, sub = submodule_index;
+  int room = dungeon_room_index;
+  if (mod == 7) {
+    // Stay in this room. Exclude stairs to another room, falls, water
+    // effects, warps and cutscenes that replace the room or its layers.
+    if (!(sub <= 5 || (sub >= 8 && sub <= 10) || sub == 15 || sub == 16 ||
+          sub == 20 || sub == 22 || sub == 23)) return false;
+    if (sub == 2) {
+      // LoadNextRoom replaces the header and dungeon_room_index2 in step 1.
+      // Wait for State12 to finish the transfer and restore the layers.
+      if (subsubmodule_index < 2) room = dungeon_room_index2;
+      else if (subsubmodule_index < 13) return false;
+    }
+  } else if (mod == 14) {
+    if (saved_module_for_menu != 7) return false;
+  } else if (mod != 18 || sub > 3) return false;
+  if (ppu->screenWindowed[0] & 1) {
+    // The spotlight clips BG1 and BG2 together. The final scene already
+    // has this iris. A separate BG1 window cannot be drawn as a solid wall.
+    const bool iris = (mod == 7 && sub == 15) || (mod == 18 && sub == 3);
+    if (!iris || !(ppu->screenWindowed[0] & 2) || (ppu->windowsel & 255) != 0x33) return false;
+  }
+  return s->rooms[0].number == room;
+}
+
 static const Hd2dScene *Capture(void) {
   static Hd2dScene s;
   static bool was_warp;
@@ -2637,6 +2666,13 @@ static const Hd2dScene *Capture(void) {
   s.hud_x = ppu->bgLayer[2].hScroll, s.hud_y = ppu->bgLayer[2].vScroll;
   s.hud_on = ppu->screenEnabled[0] & 4;
   const BgLayer *cover = &ppu->bgLayer[0];
+  // A sliding dungeon wall uses BG1 on the main screen. Keep it separate
+  // from the room mesh so the existing cover scroll follows every pixel.
+  s.cover_wall = ResidentWallRoom(&s, ppu) &&
+      dung_hdr_bg2_properties == 3 && (dung_hdr_collision == 1 || dung_hdr_collision == 2) &&
+      ((unsigned)(dung_hdr_tag[0] - 0x1c) < 2 || (unsigned)(dung_hdr_tag[1] - 0x1c) < 2) &&
+      (ppu->screenEnabled[0] & 3) == 3 && !(ppu->screenEnabled[1] & 1) &&
+      !(ppu->mosaicEnabled & 1) && !ppu->subtractColor;
   s.cover_dark = player_is_indoors && ppu->subtractColor;
   s.cover_on = (ppu->screenEnabled[1] & 1) && !(ppu->screenEnabled[0] & 1) && (ppu->mathEnabled & 2) && ppu->addSubscreen && (s.cover_dark || !ppu->subtractColor);
   s.dark = s.cover_dark && (ppu->mathEnabled & 2) && dung_want_lights_out;
@@ -2645,6 +2681,7 @@ static const Hd2dScene *Capture(void) {
                                                         submodule_index == 18 || submodule_index == 19);
   s.lamp = s.dark && s.cover_on && (hdr_dungeon_dark_with_lantern || (changing_room && s.lamp));
   if (s.dark) s.cover_on = false;
+  if (s.cover_wall) s.cover_on = true;
   // The shadow of the bridge is a flat picture over the camp. On its walls the hard edges of it look like steps.
   if (SpecialArea() == 3) s.cover_on = false;
   s.cover_behind = (ppu->screenEnabled[1] & 1) && !(ppu->screenEnabled[0] & 1) && (ppu->mathEnabled & 0x22) == 0x20 && ppu->addSubscreen && !ppu->subtractColor;

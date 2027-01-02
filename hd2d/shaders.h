@@ -709,7 +709,9 @@ void main() {
       vec4 beside = texelFetch(uCover, ivec2(floor(spot + 0.01) + floor(wet.yz * 0.9 + 0.5) + uCoverAt) & 511, 0);
       if (beside.a > 0.5 && beside.a < 0.9) over = beside;
     }
-    if (uCoverMix < 0.0) t.rgb = max(t.rgb - (over.a > 0.5 ? over.rgb : uCoverFixed) * uCoverShare, vec3(0));  // the dark around the light of the lamp
+    if (uCoverMix > 1.5) {  // opaque wall on the floor, never over actors or props
+      if (mat < 0.1 && over.a > 0.5) t.rgb = over.rgb;
+    } else if (uCoverMix < 0.0) t.rgb = max(t.rgb - (over.a > 0.5 ? over.rgb : uCoverFixed) * uCoverShare, vec3(0));  // the dark around the light of the lamp
     else if (over.a > 0.5 && !(over.a < 0.9 && mat > 0.1 && mat < 0.28)) {  // no water on the rock around a room
       t.rgb = mix(t.rgb, min((t.rgb + over.rgb) * uCoverMix, vec3(1)), uCoverShare);
       if (over.a < 0.9 && !(mat > 0.1 && mat < 0.28)) pool = true, surface = spot;  // deep water in a palace

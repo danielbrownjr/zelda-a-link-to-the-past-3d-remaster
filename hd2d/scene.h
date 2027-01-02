@@ -215,6 +215,7 @@ typedef struct Hd2dScene {
   int to_x0, to_y0, to_w;     // which will be x0, y0 and w then
   bool cover_stays;           // the drawing of that picture is just being exchanged, the old one is still shown
   bool cover_on, cover_half;  // half: mean value of both pictures, else their sum
+  bool cover_wall;            // opaque foreground tiles on a moving wall
   bool cover_dark;            // it is subtracted: the dark in caves
   bool dark;                  // a dark room: cover_fixed is taken off every colour, less with every lit torch
   bool lamp;                  // and Link's lamp is on. The game cuts its light out of the cover, here it is a real one.
