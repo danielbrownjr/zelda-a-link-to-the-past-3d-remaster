@@ -23,6 +23,15 @@ static struct {
 
 static TouchInput input;
 static uint32_t applied;
+static _Atomic bool enabled = POCKET_TOUCH_TEST_LAYOUT != 0;
+
+#ifdef POCKET_TOUCH_PRESENTATION
+static _Atomic bool presented;
+
+void TouchBridge_Presented(void) {
+  atomic_store(&presented, true);
+}
+#endif
 
 static uint64_t Token(void) {
   return (uint64_t)producer.session << 32 | producer.generation;
@@ -37,6 +46,9 @@ void TouchBridge_Invalidate(uint64_t token) {
 uint64_t TouchBridge_Begin(int width, int height, int64_t uptime) {
   uint32_t g = atomic_load(&generation);
   if (!(g & 1)) return 0;
+#ifdef POCKET_TOUCH_PRESENTATION
+  if (!atomic_load(&presented)) return 0;
+#endif
   if (width <= 0 || height <= 0 || uptime < 0) {
     TouchBridge_Invalidate(Token());
     return 0;
@@ -109,14 +121,28 @@ static void Synchronize(void) {
   atomic_store(&read_pos, pos);
 }
 
+void TouchBridge_SetEnabled(bool allow) {
+  TouchBridge_SetActive(false);
+  atomic_store(&enabled, POCKET_TOUCH_TEST_LAYOUT && allow);
+}
+
+const TouchInput *TouchBridge_View(void) {
+  if (!POCKET_TOUCH_TEST_LAYOUT) return NULL;
+  Synchronize();
+  return (applied & 1) ? &input : NULL;
+}
+
 void TouchBridge_SetActive(bool active) {
-  if (!POCKET_TOUCH_TEST_LAYOUT) return;
+  if (!POCKET_TOUCH_TEST_LAYOUT || (active && !atomic_load(&enabled))) return;
   if (active == (bool)(atomic_load(&generation) & 1)) return;
   if (active) {
     if (!marker) marker = SDL_RegisterEvents(1);
     if (marker == (Uint32)-1 || !TouchInput_Configure(&input, &kTouchTestLayout)) return;
     atomic_store(&opened, SDL_GetTicks64());
   } else {
+#ifdef POCKET_TOUCH_PRESENTATION
+    atomic_store(&presented, false);
+#endif
     TouchInput_Configure(&input, NULL);
   }
   atomic_fetch_add(&generation, 1);
@@ -158,7 +184,7 @@ JNIEXPORT jboolean JNICALL
 Java_com_danielbrownjr_pockethyrule_TouchSurfaceBridge_enabled(JNIEnv *env, jclass type) {
   (void)env;
   (void)type;
-  return POCKET_TOUCH_TEST_LAYOUT ? JNI_TRUE : JNI_FALSE;
+  return atomic_load(&enabled) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jlong JNICALL

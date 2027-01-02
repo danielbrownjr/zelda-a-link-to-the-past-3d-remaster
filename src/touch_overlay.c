@@ -1,0 +1,539 @@
+// Final presentation only. Desktop builds opt in solely in ROM-free fixtures.
+#ifdef POCKET_TOUCH_PRESENTATION
+#include "touch_overlay.h"
+#include "android/touch-art/atlas.h"
+#include "third_party/gl_core/gl_core_3_1.h"
+#include "third_party/stb/stb_image.h"
+#include <SDL.h>
+#include <math.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(__ANDROID__) || defined(POCKET_TOUCH_BRIDGE_FIXTURE)
+#include "android/app/src/main/cpp/touch_bridge.h"
+#define USE_BRIDGE 1
+#endif
+
+typedef struct {
+  float x, y, u, v;
+  float opacity, light;
+} Vertex;
+enum { kQuads = 64, kSamplerBinding = 0x8919, kPage = 1024 };
+typedef struct {
+  Vertex vertices[4 * kQuads];
+  unsigned count;
+  float width, height, opacity;
+} Batch;
+
+static Batch batch;
+static struct {
+  GLuint texture, program, vao, vbo, ebo;
+  int theme;
+  bool srgb;
+  void (GL_APIENTRY *bind_sampler)(GLuint, GLuint);
+  void (GL_APIENTRY *disable_i)(GLenum, GLuint);
+  void (GL_APIENTRY *blend_i)(GLuint, GLenum, GLenum, GLenum, GLenum);
+  void (GL_APIENTRY *equation_i)(GLuint, GLenum, GLenum);
+} page;
+static struct {
+  int mode, theme;
+  bool analog;
+  float opacity;
+  unsigned submissions;
+  uint32_t last;
+  float press[kTouchMaxTargets];
+} view = {
+#if defined(USE_BRIDGE) && POCKET_TOUCH_TEST_LAYOUT
+  .mode = kTouchVisible,
+#endif
+  .theme = kTouchRoyal, .opacity = .88f
+};
+static int wheel = -1;
+#if !defined(USE_BRIDGE)
+static TouchInput fixture;
+static bool test_diagnostic;
+TouchInput *TouchOverlay_TestInput(void) { return &fixture; }
+void TouchOverlay_TestDiagnostic(bool active) { test_diagnostic = active; }
+void TouchOverlay_TestWheel(int sector) { wheel = (unsigned)sector < 8 ? sector : -1; }
+#endif
+
+enum { kVertexBytes = sizeof(batch.vertices), kIndexBytes = kQuads * 6 * sizeof(uint16_t) };
+_Static_assert(2 * sizeof(Batch) + 2 * kIndexBytes <= 65536, "overlay geometry budget");
+_Static_assert(kPage * kPage * 4 + kVertexBytes + kIndexBytes <= 4608 * 1024, "overlay GPU budget");
+
+unsigned TouchOverlay_Submissions(void) { return view.submissions; }
+
+static void ResetPressed(void) {
+  memset(view.press, 0, sizeof(view.press));
+  view.last = 0;
+}
+
+bool TouchOverlay_Configure(int mode, int theme, bool analog, float opacity) {
+  bool valid = (unsigned)mode <= kTouchInvisible && (unsigned)theme < kTouchThemeCount &&
+               opacity >= .05f && opacity <= 1;
+#ifdef USE_BRIDGE
+  if (!POCKET_TOUCH_TEST_LAYOUT && mode != kTouchDisabled) valid = false;
+#endif
+  if (!valid) mode = kTouchDisabled;
+  if (view.mode != mode || !valid) {
+#ifdef USE_BRIDGE
+    TouchBridge_SetEnabled(mode != kTouchDisabled);
+#else
+    TouchInput_Configure(&fixture, mode == kTouchDisabled ? NULL : &kTouchTestLayout);
+#endif
+    ResetPressed();
+    wheel = -1;
+  }
+  view.mode = mode;
+  if (valid) {
+    view.theme = theme;
+    view.analog = analog;
+    view.opacity = opacity;
+  }
+  return valid;
+}
+
+static void DropPage(bool current) {
+  if (current) {
+    if (page.program) glDeleteProgram(page.program);
+    if (page.texture) glDeleteTextures(1, &page.texture);
+    if (page.vao) glDeleteVertexArrays(1, &page.vao);
+    if (page.vbo) glDeleteBuffers(1, &page.vbo);
+    if (page.ebo) glDeleteBuffers(1, &page.ebo);
+  }
+  memset(&page, 0, sizeof(page));
+}
+
+void TouchOverlay_Release(bool current) {
+  DropPage(current);
+  TouchOverlay_Suspend();
+}
+
+void TouchOverlay_Suspend(void) {
+  ResetPressed();
+  wheel = -1;
+#ifdef USE_BRIDGE
+  TouchBridge_SetActive(false);
+#else
+  TouchInput_Cancel(&fixture);
+#endif
+}
+
+// The package and source SHA-256 comparison is enforced by verify-apk.py.
+// These inexpensive integrity checks reject an incomplete or mismatched page.
+static uint32_t Check(const unsigned char *p, size_t size) {
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < size; i++) h = (h ^ p[i]) * 16777619u;
+  return h;
+}
+
+static unsigned char *Decode(int theme) {
+  const char *root = "touch";
+#ifndef __ANDROID__
+  root = getenv("POCKET_TOUCH_ASSETS");
+  if (!root) return NULL;
+#endif
+  char path[1024];
+  int len = snprintf(path, sizeof(path), "%s/%s.png", root, kTouchAtlasNames[theme]);
+  if (len < 0 || (size_t)len >= sizeof(path)) return NULL;
+  SDL_RWops *file = SDL_RWFromFile(path, "rb");
+  if (!file) return NULL;
+  size_t n = kTouchAtlasBytes[theme];
+  unsigned char *bytes = n <= 1024 * 1024 && SDL_RWsize(file) == (Sint64)n ? malloc(n) : NULL;
+  bool read = bytes && SDL_RWread(file, bytes, 1, n) == n;
+  SDL_RWclose(file);
+  int w, h, channels;
+  unsigned char *pixels = NULL;
+  if (read && Check(bytes, n) == kTouchAtlasFileFNV[theme] &&
+      stbi_info_from_memory(bytes, (int)n, &w, &h, &channels) && w == kPage && h == kPage && channels == 4) {
+    pixels = stbi_load_from_memory(bytes, (int)n, &w, &h, &channels, 4);
+    if (pixels && Check(pixels, kPage * kPage * 4) != kTouchAtlasFNV[theme]) {
+      stbi_image_free(pixels);
+      pixels = NULL;
+    }
+  }
+  free(bytes);
+  return pixels;
+}
+
+// GLES converts writes to an sRGB surface automatically. Core GL converts
+// only when FRAMEBUFFER_SRGB is enabled. Never change the game's transfer mode.
+// Unassociate display RGB, decode, premultiply in linear light and encode once
+// for the sRGB texture unit. The lookup table exists only during preparation.
+static bool LinearPage(unsigned char *pixels) {
+  unsigned char *lut = malloc(256 * 256);
+  if (!lut) return false;
+  for (int a = 0; a < 256; ++a) {
+    for (int c = 0; c <= a; ++c) {
+      double v = a ? (double)c / a : 0;
+      double f = (v <= .04045 ? v / 12.92 : pow((v + .055) / 1.055, 2.4)) * a / 255;
+      double s = f <= .0031308 ? 12.92 * f : 1.055 * pow(f, 1 / 2.4) - .055;
+      lut[a * 256 + c] = (unsigned char)lround(255 * s);
+    }
+  }
+  for (int i = 0; i < kPage * kPage * 4; i += 4) {
+    int a = pixels[i + 3];
+    for (int c = 0; c < 3; ++c) {
+      if (pixels[i + c] > a) { free(lut); return false; }
+      pixels[i + c] = lut[a * 256 + pixels[i + c]];
+    }
+  }
+  free(lut);
+  return true;
+}
+
+static GLuint Compile(GLenum kind, bool es, const char *body) {
+  GLuint shader = glCreateShader(kind);
+  if (!shader) return 0;
+  const char *parts[] = {es ? "#version 300 es\nprecision highp float;\n" : "#version 330 core\n", body};
+  glShaderSource(shader, 2, parts, NULL);
+  glCompileShader(shader);
+  GLint ok = 0;
+  glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+  if (ok) return shader;
+  glDeleteShader(shader);
+  return 0;
+}
+
+static bool Program(bool es) {
+  GLuint vs = Compile(GL_VERTEX_SHADER, es,
+    "layout(location=0) in vec4 corner; layout(location=1) in vec2 tint;"
+    "out vec2 uv; out vec2 shade;"
+    "void main(){gl_Position=vec4(corner.xy,0.,1.);uv=corner.zw;shade=tint;}");
+  GLuint fs = Compile(GL_FRAGMENT_SHADER, es,
+    "uniform sampler2D atlas; in vec2 uv; in vec2 shade; out vec4 result;"
+    "void main(){vec4 p=texture(atlas,uv);result=vec4(p.rgb*shade.y,p.a)*shade.x;}");
+  GLint ok = 0;
+  if (vs && fs && (page.program = glCreateProgram()) != 0) {
+    glAttachShader(page.program, vs);
+    glAttachShader(page.program, fs);
+    glLinkProgram(page.program);
+    glGetProgramiv(page.program, GL_LINK_STATUS, &ok);
+  }
+  if (vs) glDeleteShader(vs);
+  if (fs) glDeleteShader(fs);
+  return ok != 0;
+}
+
+static bool Upload(bool es) {
+  unsigned char *pixels = Decode(view.theme);
+  if (!pixels) return false;
+  GLint encoding = GL_LINEAR;
+  glGetFramebufferAttachmentParameteriv(GL_DRAW_FRAMEBUFFER, es ? GL_BACK : GL_BACK_LEFT,
+                                       GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING, &encoding);
+  page.srgb = encoding == GL_SRGB && (es || glIsEnabled(GL_FRAMEBUFFER_SRGB));
+  if (page.srgb && !LinearPage(pixels)) {
+    stbi_image_free(pixels);
+    return false;
+  }
+  glGenTextures(1, &page.texture);
+  if (!page.texture) { stbi_image_free(pixels); return false; }
+  glBindTexture(GL_TEXTURE_2D, page.texture);
+  GLint pbo, row, x, y, alignment;
+  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &pbo);
+  glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row);
+  glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &x);
+  glGetIntegerv(GL_UNPACK_SKIP_ROWS, &y);
+  glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+  glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexImage2D(GL_TEXTURE_2D, 0, page.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8,
+               kPage, kPage, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+  stbi_image_free(pixels);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, row);
+  glPixelStorei(GL_UNPACK_SKIP_PIXELS, x);
+  glPixelStorei(GL_UNPACK_SKIP_ROWS, y);
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
+  return true;
+}
+
+// The engine also writes lighting into attachment one. Only change index zero.
+// On GL 3.3 without indexed blending, equations and factors are global.
+static bool LoadFunctions(bool es) {
+  GLint major, minor;
+  glGetIntegerv(GL_MAJOR_VERSION, &major);
+  glGetIntegerv(GL_MINOR_VERSION, &minor);
+  bool core = es ? major > 3 || (major == 3 && minor >= 2) : major >= 4;
+  const char *suffix = "";
+  if (es && !core) {
+    if (SDL_GL_ExtensionSupported("GL_EXT_draw_buffers_indexed")) suffix = "EXT";
+    else if (SDL_GL_ExtensionSupported("GL_OES_draw_buffers_indexed")) suffix = "OES";
+    else return false;
+  }
+  page.bind_sampler = SDL_GL_GetProcAddress("glBindSampler");
+  char name[64];
+  snprintf(name, sizeof(name), "glDisablei%s", suffix);
+  page.disable_i = SDL_GL_GetProcAddress(name);
+  if (!page.bind_sampler || !page.disable_i || !glEnablei || !glColorMaski) return false;
+  if (es || core || SDL_GL_ExtensionSupported("GL_ARB_draw_buffers_blend")) {
+    if (!es && !core) suffix = "ARB";
+    snprintf(name, sizeof(name), "glBlendFuncSeparatei%s", suffix);
+    page.blend_i = SDL_GL_GetProcAddress(name);
+    snprintf(name, sizeof(name), "glBlendEquationSeparatei%s", suffix);
+    page.equation_i = SDL_GL_GetProcAddress(name);
+    if (!page.blend_i || !page.equation_i) return false;
+  }
+  return true;
+}
+
+static bool Prepare(bool es) {
+  if (page.texture && page.theme == view.theme) return true;
+  DropPage(true);
+  page.theme = view.theme;
+  if (!LoadFunctions(es) || !Upload(es) || !Program(es)) return false;
+  glGenVertexArrays(1, &page.vao);
+  glGenBuffers(1, &page.vbo);
+  glGenBuffers(1, &page.ebo);
+  if (!page.vao || !page.vbo || !page.ebo) return false;
+  uint16_t indices[kQuads * 6];
+  for (int i = 0; i < kQuads; i++) {
+    static const int corners[] = {0, 1, 2, 0, 2, 3};
+    for (int j = 0; j < 6; j++) indices[i * 6 + j] = 4 * i + corners[j];
+  }
+  glBindVertexArray(page.vao);
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, page.ebo);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
+  glBindBuffer(GL_ARRAY_BUFFER, page.vbo);
+  glBufferData(GL_ARRAY_BUFFER, kVertexBytes, NULL, GL_DYNAMIC_DRAW);
+  glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), NULL);
+  glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void *)offsetof(Vertex, opacity));
+  glEnableVertexAttribArray(0);
+  glEnableVertexAttribArray(1);
+  return true;
+}
+
+static const GLenum kSwitches[] = {
+  GL_SCISSOR_TEST, GL_STENCIL_TEST, GL_DEPTH_TEST, GL_CULL_FACE,
+  GL_RASTERIZER_DISCARD, GL_SAMPLE_ALPHA_TO_COVERAGE, GL_SAMPLE_COVERAGE
+};
+
+typedef struct {
+  GLint viewport[4], clip[4], program, vao, vbo, fb, active, tex, sampler;
+  GLint src, dst, src_alpha, dst_alpha, rgb, alpha;
+  GLboolean flags[SDL_arraysize(kSwitches)], blend, mask[4];
+} State;
+
+static void Save(State *s) {
+  glGetIntegerv(GL_CURRENT_PROGRAM, &s->program);
+  glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &s->vao);
+  glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &s->vbo);
+  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &s->fb);
+  glGetIntegerv(GL_VIEWPORT, s->viewport);
+  glGetIntegerv(GL_SCISSOR_BOX, s->clip);
+  glGetIntegerv(GL_BLEND_SRC_RGB, &s->src);
+  glGetIntegerv(GL_BLEND_DST_RGB, &s->dst);
+  glGetIntegerv(GL_BLEND_SRC_ALPHA, &s->src_alpha);
+  glGetIntegerv(GL_BLEND_DST_ALPHA, &s->dst_alpha);
+  glGetIntegerv(GL_BLEND_EQUATION_RGB, &s->rgb);
+  glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &s->alpha);
+  glGetBooleanv(GL_COLOR_WRITEMASK, s->mask);
+  s->blend = glIsEnabled(GL_BLEND);
+  for (unsigned i = 0; i < SDL_arraysize(kSwitches); i++) s->flags[i] = glIsEnabled(kSwitches[i]);
+  glGetIntegerv(GL_ACTIVE_TEXTURE, &s->active);
+  glActiveTexture(GL_TEXTURE0);
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, &s->tex);
+  glGetIntegerv(kSamplerBinding, &s->sampler);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+}
+
+static void Blend(GLint src, GLint dst, GLint sa, GLint da, GLint rgb, GLint alpha) {
+  if (page.blend_i) {
+    page.blend_i(0, src, dst, sa, da);
+    page.equation_i(0, rgb, alpha);
+  } else {
+    glBlendFuncSeparate(src, dst, sa, da);
+    glBlendEquationSeparate(rgb, alpha);
+  }
+}
+
+static void Restore(const State *s, bool drew) {
+  if (drew) {
+    glViewport(s->viewport[0], s->viewport[1], s->viewport[2], s->viewport[3]);
+    glScissor(s->clip[0], s->clip[1], s->clip[2], s->clip[3]);
+    for (unsigned i = 0; i < SDL_arraysize(kSwitches); i++) {
+      if (s->flags[i]) glEnable(kSwitches[i]); else glDisable(kSwitches[i]);
+    }
+    if (!s->blend) page.disable_i(GL_BLEND, 0);
+    Blend(s->src, s->dst, s->src_alpha, s->dst_alpha, s->rgb, s->alpha);
+    glColorMaski(0, s->mask[0], s->mask[1], s->mask[2], s->mask[3]);
+    page.bind_sampler(0, s->sampler);
+    glUseProgram(s->program);
+  }
+  glBindVertexArray(s->vao);  // element binding is part of the VAO
+  glBindBuffer(GL_ARRAY_BUFFER, s->vbo);
+  glBindTexture(GL_TEXTURE_2D, s->tex);
+  glActiveTexture(s->active);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, s->fb);
+}
+
+// Coordinates are physical drawable pixels, origin at top left. A negative
+// extent mirrors the accent, never the target or the letters.
+static void Quad(int part, float x, float y, float w, float h, float angle, float light) {
+  if (batch.count == kQuads) return;
+  const TouchAtlasRect *a = &kTouchAtlasRects[part];
+  const float u[] = {(a->x + .5f) / kPage, (a->x + a->w - .5f) / kPage};
+  const float v[] = {(a->y + .5f) / kPage, (a->y + a->h - .5f) / kPage};
+  float c = angle ? cosf(angle) : 1, s = angle ? sinf(angle) : 0;
+  for (int i = 0; i < 4; ++i) {
+    int r = i == 1 || i == 2, b = i >= 2;
+    float dx = (r - .5f) * w, dy = (b - .5f) * h;
+    batch.vertices[batch.count * 4 + i] = (Vertex){
+      2 * (x + c * dx - s * dy) / batch.width - 1, 1 - 2 * (y + s * dx + c * dy) / batch.height,
+      u[r], v[b], batch.opacity, light
+    };
+  }
+  batch.count++;
+}
+
+static void Artwork(int part, float x, float y, float w, float h, float light) {
+  const TouchAtlasRect *a = &kTouchAtlasRects[part];
+  float scale = fminf(w / a->w, h / a->h);
+  Quad(part, x, y, a->w * scale, a->h * scale, 0, light);
+}
+
+static void Unavailable(int part, float x, float y, float w, float h) {
+  Artwork(part, x, y, w, h, .58f);
+  Artwork(kTouchArt_Mark, x + w * .32f, y + h * .24f, h * .40f, h * .40f, 1);
+}
+
+// Preview-only wheel. No command, item selection or ownership path.
+static void Wheel(float scale) {
+  float x = batch.width / 2, y = batch.height * .47f;
+  Artwork(kTouchArt_Wheel, x, y, 222 * scale, 222 * scale, 1);
+  for (int i = 0; i < 8; ++i) {
+    float angle = i * .78539816f;
+    float cx = x + 78 * scale * sinf(angle), cy = y - 78 * scale * cosf(angle);
+    Artwork(kTouchArt_Slot, cx, cy, 50 * scale, 24 * scale, wheel == i ? 1 : .72f);
+    if (i != wheel) continue;
+    for (int sx = -1; sx <= 1; sx += 2)
+      for (int sy = -1; sy <= 1; sy += 2)
+        Quad(kTouchArt_Corner, cx + sx * 22 * scale, cy + sy * 10 * scale,
+             -sx * 14 * scale, -sy * 14 * scale, 0, 1);
+  }
+  Artwork(kTouchArt_QD, x, y, 56 * scale, 56 * scale, 1);
+  Artwork(kTouchArt_Prev, x - 142 * scale, y, 46 * scale, 32 * scale, 1);
+  Artwork(kTouchArt_Next, x + 142 * scale, y, 46 * scale, 32 * scale, 1);
+  Unavailable(kTouchArt_LT, x - 186 * scale, y - 62 * scale, 70 * scale, 32 * scale);
+  Unavailable(kTouchArt_RT, x + 186 * scale, y - 62 * scale, 70 * scale, 32 * scale);
+}
+
+static void Compose(const TouchInput *input, int width, int height, uint32_t now) {
+  static const int parts[] = {kTouchArt_Select, kTouchArt_Start, kTouchArt_A, kTouchArt_B,
+                             kTouchArt_X, kTouchArt_Y, kTouchArt_L, kTouchArt_R};
+  const TouchStream *s = &input->stream;
+  const TouchLayout *layout = &input->layout;
+  float sx = (float)width / layout->width, sy = (float)height / layout->height;
+  uint32_t elapsed = view.last ? now - view.last : 45;
+  view.last = now;
+  batch.count = 0;
+  batch.width = width;
+  batch.height = height;
+  batch.opacity = view.opacity;
+  for (int i = 0; i < layout->count; i++) {
+    const TouchTarget *t = &layout->targets[i];
+    float x = roundf(t->x * sx), y = roundf(t->y * sy);
+    float w = t->width * sx, h = t->height * sy;
+    if (t->control == kTouchMovement) {
+      float d = fminf(w, h);
+      float angle = s->sector * .78539816f;
+      float dx = s->movement ? sinf(angle) * d : 0, dy = s->movement ? -cosf(angle) * d : 0;
+      Artwork(view.analog ? kTouchArt_StickBase : kTouchArt_Dpad, x, y, d, d, 1);
+      if (view.analog)
+        Artwork(kTouchArt_StickCap, x + .24f * dx, y + .24f * dy, .48f * d, .48f * d, 1);
+      if (s->movement)
+        Quad(kTouchArt_Accent, x + .34f * dx, y + .34f * dy, .22f * d, .22f * d, angle, 1);
+      continue;
+    }
+    bool down = false;
+    for (int j = 0; j < s->count; j++) down |= s->contacts[j].target == i;
+    float p = view.press[i];
+    p = down ? fminf(1, p + elapsed / 45.f) : fmaxf(0, p - elapsed / 75.f);
+    if (view.theme == kTouchClear) p = down ? 1 : 0;
+    view.press[i] = p;
+    float scale = 1 - .06f * p;
+    Artwork(parts[t->control - 4], x, y, w * scale, h * scale, 1 - .16f * p);
+    if (down) {
+      float d = .48f * fminf(w, h);
+      Artwork(kTouchArt_Press, x, y - h * .33f, d, d / 3, 1);
+    }
+  }
+  if (wheel >= 0) Wheel(fminf(sx, sy));
+}
+
+static void Draw(int width, int height) {
+  glViewport(0, 0, width, height);
+  glScissor(0, 0, width, height);
+  glEnable(GL_SCISSOR_TEST);
+  for (unsigned i = 1; i < SDL_arraysize(kSwitches); i++) glDisable(kSwitches[i]);
+  glColorMaski(0, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+  glEnablei(GL_BLEND, 0);
+  Blend(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_FUNC_ADD, GL_FUNC_ADD);
+  glUseProgram(page.program);
+  page.bind_sampler(0, 0);
+  glBindTexture(GL_TEXTURE_2D, page.texture);
+  glBindVertexArray(page.vao);
+  glBindBuffer(GL_ARRAY_BUFFER, page.vbo);
+  glBufferSubData(GL_ARRAY_BUFFER, 0, batch.count * 4 * sizeof(Vertex), batch.vertices);
+  glDrawElements(GL_TRIANGLES, batch.count * 6, GL_UNSIGNED_SHORT, NULL);
+}
+
+unsigned TouchOverlay_Present(bool es, int width, int height, bool diagnostic) {
+  if (view.mode == kTouchDisabled) return GL_NO_ERROR;
+#ifdef USE_BRIDGE
+  const TouchInput *input = TouchBridge_View();
+#else
+  const TouchInput *input = &fixture;
+  diagnostic |= test_diagnostic;
+#endif
+  if (diagnostic || width <= 0 || height <= 0) {
+    TouchOverlay_Suspend();
+    return GL_NO_ERROR;
+  }
+  if (!input || !input->layout.count) {
+    ResetPressed();
+    return GL_NO_ERROR;
+  }
+  if (view.mode == kTouchInvisible) {
+#ifdef USE_BRIDGE
+    TouchBridge_Presented();
+#endif
+    return GL_NO_ERROR;
+  }
+  State state;
+  Save(&state);
+  bool prepared = Prepare(es);
+  GLenum error = glGetError();
+  if (prepared && !error) {
+    Compose(input, width, height, SDL_GetTicks());
+    Draw(width, height);
+    error = glGetError();
+  }
+  if (error != GL_CONTEXT_LOST) {
+    Restore(&state, prepared);
+    GLenum restore = glGetError();
+    if (!error || restore == GL_CONTEXT_LOST) error = restore;
+  }
+  if (!prepared || error) {
+    // Explicit reconfiguration is required after a failure. No per-frame retry.
+    TouchOverlay_Configure(kTouchDisabled, kTouchRoyal, false, 1);
+    DropPage(error != GL_CONTEXT_LOST);
+    if (!error) SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "Touch artwork unavailable. Touch disabled.");
+    return error;
+  }
+#ifdef USE_BRIDGE
+  TouchBridge_Presented();
+#endif
+  view.submissions++;
+  return GL_NO_ERROR;
+}
+#endif

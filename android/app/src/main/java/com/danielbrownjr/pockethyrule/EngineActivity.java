@@ -81,6 +81,10 @@ public final class EngineActivity extends SDLActivity implements SurfaceHolder.C
         // Preserve the original listener and intercept cancellation before SDL maps it to up.
         return new SDLSurface(context) {
             @Override public boolean onTouch(View view, MotionEvent event) {
+                if (!TouchSurfaceBridge.NATIVE.available()) {
+                    touch.interrupt();
+                    return super.onTouch(view, event);
+                }
                 boolean ready = resumed && hasWindowFocus() && mIsSurfaceReady && returnDialog == null;
                 return touch.handle(event, getWidth(), getHeight(), ready) || super.onTouch(view, event);
             }

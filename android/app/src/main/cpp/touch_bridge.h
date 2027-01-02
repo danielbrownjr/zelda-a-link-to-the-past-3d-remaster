@@ -11,6 +11,13 @@
 
 // Game thread. Closing admission retires virtual state, never physical state.
 void TouchBridge_SetActive(bool active);
+// Game thread only. Retire the entire epoch before making the surface pass through.
+void TouchBridge_SetEnabled(bool enabled);
+const TouchInput *TouchBridge_View(void);
+#ifdef POCKET_TOUCH_PRESENTATION
+// A newly opened epoch cannot accept a down until its first eligible frame.
+void TouchBridge_Presented(void);
+#endif
 bool TouchBridge_Event(const SDL_Event *event);
 uint16_t TouchBridge_Peek(void);
 int TouchBridge_Sample(int physical);

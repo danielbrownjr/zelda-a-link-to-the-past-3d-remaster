@@ -88,10 +88,10 @@ static void InterruptedStart(Uint32 event) {
   }
   assert(PocketLifecycle_Frame(&s, g_window, &deadline, &skipped) == kPocketFrameReady);
   assert(now == deadline && !skipped && sets == before);
-  SwapWindow();
+  SwapWindow(800, 375);
   now += 10;
   assert(PocketLifecycle_Frame(&s, g_window, &deadline, &skipped) == kPocketFrameReady);
-  SwapWindow();
+  SwapWindow(800, 375);
   assert(deadline == now - 10 && sets == before + 1 && success == accepted + 1);
 }
 
@@ -104,8 +104,8 @@ int main(void) {
   int skipped = 0;
   assert(PocketLifecycle_Frame(&s, g_window, &deadline, &skipped) == kPocketFrameReady);
   g_hd2d_prefs.vsync = 0;
-  SwapWindow();
-  SwapWindow();
+  SwapWindow(800, 375);
+  SwapWindow(800, 375);
   assert(sets == 1 && swaps == 2 && surface_interval == 0 && manual && !success);
 
   Event(&s, SDL_APP_DIDENTERBACKGROUND, 0);
@@ -122,7 +122,7 @@ int main(void) {
   assert(sets == 1 && SDL_GL_GetSwapInterval() == 0 && surface_interval == 1);
   current = true;
   assert(PocketLifecycle_Frame(&s, g_window, &deadline, &skipped) == kPocketFrameReady);
-  SwapWindow();
+  SwapWindow(800, 375);
   assert(surface_interval == 0 && sets == 2 && policy == 0 && success == 1);
   assert(now == deadline && !skipped);
   puts("PASS same GL context, new surface, stale SDL interval 0, surface 1 restored to 0");
@@ -134,12 +134,12 @@ int main(void) {
   skipped = 2;
   g_hd2d_prefs.vsync = 1;
   assert(PocketLifecycle_Frame(&s, g_window, &deadline, &skipped) == kPocketFrameReady);
-  SwapWindow();
+  SwapWindow(800, 375);
   assert(now == deadline && skipped == 0 && policy == 1 && sets == 3 && success == 2);
   now += 10;
   Event(&s, SDL_WINDOWEVENT, SDL_WINDOWEVENT_FOCUS_GAINED);
   assert(PocketLifecycle_Frame(&s, g_window, &deadline, &skipped) == kPocketFrameReady);
-  SwapWindow();
+  SwapWindow(800, 375);
   assert(sets == 3 && deadline == now - 10 && swaps == 5);
   puts("PASS coalesced background and foreground, current preference, duplicate focus ignored");
 
@@ -147,20 +147,20 @@ int main(void) {
   Event(&s, SDL_WINDOWEVENT, SDL_WINDOWEVENT_FOCUS_GAINED);
   reject = true;
   assert(PocketLifecycle_Frame(&s, g_window, NULL, NULL) == kPocketFrameReady);
-  for (int i = 0; i < 32; ++i) SwapWindow();
+  for (int i = 0; i < 32; ++i) SwapWindow(800, 375);
   assert(sets == 4 && failures == 1 && success == 2 && policy == -1 && swaps == 37);
   reject = false;
   Event(&s, SDL_WINDOWEVENT, SDL_WINDOWEVENT_FOCUS_LOST);
   Event(&s, SDL_WINDOWEVENT, SDL_WINDOWEVENT_FOCUS_GAINED);
   assert(PocketLifecycle_Frame(&s, g_window, NULL, NULL) == kPocketFrameReady);
-  SwapWindow();
+  SwapWindow(800, 375);
   assert(sets == 5 && success == 3 && policy == 1 && manual);
   g_config.disable_frame_delay = true;
   g_hd2d_prefs.vsync = 0;
   Event(&s, SDL_APP_DIDENTERBACKGROUND, 0);
   Event(&s, SDL_APP_DIDENTERFOREGROUND, 0);
   assert(PocketLifecycle_Frame(&s, g_window, &deadline, &skipped) == kPocketFrameReady);
-  SwapWindow();
+  SwapWindow(800, 375);
   assert(sets == 6 && policy == 1 && !manual && !g_hd2d_prefs.vsync && success == 4);
   puts("PASS failure reported once, no retry storm, retry on resume, limiter settings intact");
 

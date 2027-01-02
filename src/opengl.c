@@ -8,6 +8,9 @@
 #include "opengl.h"
 #include "qualification.h"
 #include "gpu_timer.h"
+#ifdef POCKET_TOUCH_PRESENTATION
+#include "touch_overlay.h"
+#endif
 #include "glsl_shader.h"
 #include "config.h"
 #include "hd2d/hd2d.h"
@@ -72,9 +75,32 @@ static bool ReportGraphicsErrors(const char *operation) {
 
 // Waiting for the screen keeps pictures whole. The main loop still keeps the time: a picture that comes late
 // is followed by one left out, and on a faster screen the game is not faster.
-static void SwapWindow(void) {
+static void SwapWindow(int width, int height) {
   if (OpenGLRenderer_ContextLost()) return;
   bool draw_error = ReportGraphicsErrors("frame draw failed");
+#ifdef POCKET_TOUCH_PRESENTATION
+  // Every successful path has now resolved the game, notices and clean save preview.
+  // Keep a failed presentation from leaving a live, unseen virtual controller.
+  const bool diagnostic =
+#ifdef __ANDROID__
+      g_diagnostic_scene != NULL;
+#else
+      false;
+#endif
+  if (!draw_error) {
+    unsigned error = TouchOverlay_Present(g_opengl_es, width, height, diagnostic);
+    if (error) {
+      fprintf(stderr, "Touch overlay disabled (GL 0x%x).\n", error);
+      if (error == GL_CONTEXT_LOST) g_context_lost = true;
+      draw_error = true;
+    }
+  } else {
+    TouchOverlay_Release(!g_context_lost);
+  }
+#else
+  (void)width;
+  (void)height;
+#endif
 #ifdef __ANDROID__
   if (g_diagnostic_scene) g_diagnostic_rendered = g_was_3d && !draw_error;
 #else
@@ -376,6 +402,9 @@ static bool OpenGLRenderer_Init(SDL_Window *window) {
 }
 
 static void OpenGLRenderer_Release(bool current) {
+#ifdef POCKET_TOUCH_PRESENTATION
+  TouchOverlay_Release(current);
+#endif
 #ifdef POCKET_MEASURE
   GpuTimer_Release(current);
   Qual_GpuCapability(false);
@@ -472,15 +501,25 @@ bool OpenGLRenderer_RecreateContext(void) {
   return OpenGLRenderer_Init(window);
 }
 
+static void SkippedPresentation(void) {
+#ifdef POCKET_TOUCH_PRESENTATION
+  TouchOverlay_Suspend();
+#endif
+}
+
 static void OpenGLRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pitch) {
   *pixels = NULL;
   *pitch = 0;
   if (!g_context || width <= 0 || height <= 0 || width > INT_MAX / 4 ||
-      (size_t)height > SIZE_MAX / 4 / (size_t)width) return;
+      (size_t)height > SIZE_MAX / 4 / (size_t)width) {
+    SkippedPresentation();
+    return;
+  }
   const size_t size = (size_t)width * height;
   if (size > g_screen_buffer_size) {
     uint8 *buffer = realloc(g_screen_buffer, size * 4);
     if (!buffer) {
+      SkippedPresentation();
       fprintf(stderr, "Could not allocate the 2D frame buffer.\n");
       return;
     }
@@ -507,7 +546,10 @@ static void OpenGLRenderer_SubmitDraw(void) {
   int drawable_width, drawable_height;
 
   SDL_GL_GetDrawableSize(g_window, &drawable_width, &drawable_height);
-  if (drawable_width <= 0 || drawable_height <= 0) return;
+  if (drawable_width <= 0 || drawable_height <= 0) {
+    SkippedPresentation();
+    return;
+  }
   
   int viewport_width = drawable_width, viewport_height = drawable_height;
 
@@ -545,6 +587,7 @@ static void OpenGLRenderer_SubmitDraw(void) {
   }
 
   if (ReportGraphicsErrors("frame upload failed")) {
+    SkippedPresentation();
     g_texture.width = g_texture.height = 0;
     return;
   }
@@ -574,7 +617,7 @@ static void OpenGLRenderer_SubmitDraw(void) {
     // The menu lies in the middle, each of its pixels as large as a whole number of pixels of the window.
     int dot = drawable_height / 224 > 1 ? drawable_height / 224 : 1;
     Hd2dStates_Frame(drawable_height, 0, 0, drawable_width, drawable_height, (drawable_width - 256 * dot) / 2, (drawable_height - 224 * dot) / 2, dot, dot);
-    SwapWindow();
+    SwapWindow(drawable_width, drawable_height);
     return;
   }
 
@@ -583,7 +626,7 @@ static void OpenGLRenderer_SubmitDraw(void) {
 #endif
   if (g_glsl_shader == NULL && Hd2d_DrawFlat(g_texture.gl_texture, g_draw_height, 0, drawable_width, drawable_height, viewport_x, viewport_y, viewport_width, viewport_height)) {
     ShowStates(drawable_height, viewport_x, viewport_y, viewport_width, viewport_height);
-    SwapWindow();
+    SwapWindow(drawable_width, drawable_height);
     return;
   }
   if (OpenGLRenderer_ContextLost()) return;
@@ -598,7 +641,7 @@ static void OpenGLRenderer_SubmitDraw(void) {
   if (g_glsl_shader) {
     if (GlslShader_Render(g_glsl_shader, &g_texture, viewport_x, viewport_y, viewport_width, viewport_height)) {
       ShowStates(drawable_height, viewport_x, viewport_y, viewport_width, viewport_height);
-      SwapWindow();
+      SwapWindow(drawable_width, drawable_height);
       return;
     }
     GlslShader_Destroy(g_glsl_shader, true);
@@ -611,7 +654,7 @@ static void OpenGLRenderer_SubmitDraw(void) {
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
   ShowStates(drawable_height, viewport_x, viewport_y, viewport_width, viewport_height);
-  SwapWindow();
+  SwapWindow(drawable_width, drawable_height);
 }
 
 static void OpenGLRenderer_EndDraw(void) {
